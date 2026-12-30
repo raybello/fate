@@ -25,4 +25,10 @@
     max_slew: 0.02,
     // Farther off than this many ticks, the clock jumps instead of slewing.
     jump_ticks: 30.0,
+    // Another vehicle nearer than this is posed, every predicted or replayed
+    // tick, where the server had it (or will have it) at that tick, so
+    // contacts with it come out as on the server; farther off it is only
+    // drawn interpolated. It stays posed so until this share farther again.
+    contact_radius_m: 12.0,
+    contact_release: 1.5,
 )

@@ -169,7 +169,7 @@ impl ClientPersist {
     }
 
     /// Attaches an opened store whose session nonce is `nonce`.
-    fn attach_opened(
+    pub fn attach_opened(
         &mut self,
         app: &mut App,
         meta: solo_meta::SoloMeta,

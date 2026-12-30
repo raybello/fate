@@ -1,0 +1,59 @@
+# The playtest's public front (FATE-67, ADR 0018): the store and every
+# match's WebSocket fallback behind one TLS name each, for browser testers
+# on the https:// web page. scripts/playtest-host.sh starts it with the
+# variables below; nothing here names a host.
+#
+#   FATE_STORE_SITE  the store's site address, for example
+#                    http://fate-store.example.com:8088 (behind the tunnel)
+#                    or https://store.localhost:8443 (local stand-in)
+#   FATE_PLAY_SITE   the matches' site address, the same way
+#   FATE_STORE_PORT  the store's port on this machine (3012)
+#   FATE_STORE_DB    the store's database (fate-meta)
+#   FATE_TLS         "tls internal" for the local stand-in, empty behind the
+#                    tunnel (Cloudflare holds the certificate)
+#   FATE_BIND        the address to listen on (127.0.0.1: only the tunnel
+#                    and this machine reach it)
+#   FATE_CADDY_DATA  Caddy's own folder (the local CA of the stand-in)
+{
+	admin off
+	auto_https disable_redirects
+	persist_config off
+	skip_install_trust
+	storage file_system {$FATE_CADDY_DATA}
+}
+
+{$FATE_STORE_SITE} {
+	bind {$FATE_BIND}
+	{$FATE_TLS}
+	# Only what a player's client calls (spacetimedb-sdk 2.19: a sign-in
+	# token, then one WebSocket to the database). Publishing a module, SQL and
+	# every other database stay on this machine.
+	@client path /v1/ping /v1/identity /v1/identity/websocket-token /v1/database/{$FATE_STORE_DB}/subscribe
+	handle @client {
+		reverse_proxy 127.0.0.1:{$FATE_STORE_PORT}
+	}
+	handle {
+		respond "not for players" 403
+	}
+}
+
+{$FATE_PLAY_SITE} {
+	bind {$FATE_BIND}
+	{$FATE_TLS}
+	# /m/<ws_port>/play-ws goes to that port's /play-ws on this machine. Only
+	# WebSocket upgrades, and only the ephemeral ports the orchestrator's
+	# servers get (32768 to 65535: macOS uses 49152 up, Linux 32768 up), so
+	# the route cannot reach the store, Plane or another service's fixed port.
+	@match {
+		path_regexp m ^/m/(3276[89]|327[7-9][0-9]|32[89][0-9]{2}|3[3-9][0-9]{3}|[45][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])/play-ws$
+		header Connection *Upgrade*
+		header Upgrade websocket
+	}
+	handle @match {
+		rewrite * /play-ws
+		reverse_proxy 127.0.0.1:{re.m.1}
+	}
+	handle {
+		respond "not a match address" 404
+	}
+}

@@ -2135,6 +2135,7 @@ name = "fate-game"
 version = "0.1.0"
 dependencies = [
  "bevy_ecs",
+ "bincode",
  "fate-core",
  "fate-meta",
  "fate-meta-memory",

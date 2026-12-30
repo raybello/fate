@@ -56,6 +56,14 @@ struct Loop {
     save_wait_from: f64,
     /// Saved and reloading into another scene (FATE-53): the scene stops.
     switching: bool,
+    /// `demo` is still the empty one the title menu runs on (FATE-65).
+    loading: bool,
+    /// The scene's rehearsal in a worker, and until when the scene waits for
+    /// it, ms since navigation.
+    rehearsal: Option<(crate::rehearse::Rehearsal, f64)>,
+    /// Frames left that stream nothing: the scene just appeared or started,
+    /// which is work enough (FATE-65).
+    settling: u32,
 }
 
 /// Where the save store is.
@@ -63,6 +71,8 @@ struct Loop {
 enum SaveState {
     /// Opening; the scene waits (at most [`SAVE_WAIT_MS`]).
     Pending,
+    /// Open, and being attached a step a frame; the scene waits.
+    Attaching,
     /// Attached, or the scene keeps no saves.
     Ready,
     /// IndexedDB failed or did not open in time (private mode, storage
@@ -73,6 +83,14 @@ enum SaveState {
 /// How long the scene waits for the save store before playing without it,
 /// ms. A first-visit open is usually well under a second.
 const SAVE_WAIT_MS: f64 = 3000.0;
+
+/// How long the scene waits, once it is in, for its rehearsal to finish, ms.
+/// It is usually done by then; a player who starts at once waits a moment
+/// in place of a stutter.
+const REHEARSAL_WAIT_MS: f64 = 2000.0;
+
+/// Frames that stream nothing after the scene appears, and after it starts.
+const SETTLE_FRAMES: u32 = 3;
 
 /// The notice when saves are off.
 const SAVES_OFF: &str =
@@ -131,10 +149,77 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
         renderer.lighting = l;
     }
     let t_renderer = now();
+    canvas.set_attribute("data-backend", renderer.backend().name())?;
+    // Sound (FATE-39): the mixer runs now; Web Audio starts on the first gesture.
+    let audio = crate::web_audio::WebAudio::new(&window)?;
+    let storage = window.local_storage().ok().flatten();
+    let saved = storage
+        .as_ref()
+        .and_then(|s| s.get_item(SETTINGS_KEY).ok().flatten());
+    let preset_in_url = window.location().search()?.contains("preset=");
+    let mut ui = GameUi::new(
+        &mut renderer,
+        saved.as_deref(),
+        Box::new(move |text| {
+            if let Some(s) = &storage {
+                let _ = s.set_item(SETTINGS_KEY, text);
+            }
+        }),
+        false,
+    );
+    // `?preset=` wins over the saved setting, for tests and screenshots.
+    if preset_in_url {
+        renderer.set_preset(cfg.preset);
+    }
+    ui.pixels_per_point = dpr as f32;
+    // Off until there is a scene to show it over.
+    ui.show_hud = false;
+    ui.demo_hud = opts.hud == "demo";
+    if opts.playtest {
+        ui.set_missions(crate::Playtest::builtin().mission_rows());
+    }
+    if let Some(m) = &opts.menu {
+        ui.open_screen(m).map_err(err)?;
+    }
+    let mut empty = Demo::empty(&opts.scene);
+    empty.show_overlay = false;
+    let t_ui = now();
+
+    let state = Rc::new(RefCell::new(Loop {
+        renderer,
+        demo: empty,
+        ui,
+        status: format!("WEB  ISOLATED {}", if isolated { "YES" } else { "NO" }),
+        last: None,
+        pad: [false; 16],
+        locked: false,
+        cpu_ms: 0.0,
+        frame_log: std::collections::VecDeque::new(),
+        frame_log_buf: String::new(),
+        frames: 0,
+        audio,
+        save: SaveState::Ready,
+        save_wait_from: 0.0,
+        switching: false,
+        loading: true,
+        rehearsal: None,
+        settling: 0,
+    }));
+    listen(&window, &document, &canvas, &state)?;
     // The sim's models the scene declares stream in first (FATE-132).
-    let fetched = crate::sim_models::fetch(&crate::sim_models::for_scene(&opts.scene)).await;
+    let models = crate::sim_models::for_scene(&opts.scene);
+    crate::sim_models::request(&models);
+    // The title menu covers the scene, so it shows now and the scene loads
+    // behind it (FATE-65). Anything else waits for its scene.
+    let title_first = opts.playtest && opts.menu.as_deref() == Some("title");
+    if title_first {
+        run_frames(&window, &canvas, &state)?;
+        crate::demo::next_frame().await;
+    }
+    let fetched = crate::sim_models::fetch(&models).await;
     let t_models = now();
-    let mut demo = match &opts.join {
+    // A networked match connects before its scene is built.
+    let session = match &opts.join {
         Some(addr) => {
             // A networked match (FATE-57): the network worker owns the
             // WebTransport session (or the WebSocket fallback).
@@ -158,119 +243,95 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
                 })?;
             let players =
                 fate_game::scenarios::make(&opts.scene).map_or(1, |s| usize::from(s.players()));
-            let session = crate::demo::NetSession::new(players, Box::new(link));
-            Demo::networked(&mut renderer, &opts.scene, opts.seed, session).map_err(err)?
+            Some(crate::demo::NetSession::new(players, Box::new(link)))
         }
-        None => Demo::with_mode(&mut renderer, &opts.scene, opts.seed, opts.play).map_err(err)?,
+        None => None,
+    };
+    if title_first {
+        let r = crate::rehearse::Rehearsal::start(&window, &opts.scene, opts.seed, &models);
+        state.borrow_mut().rehearsal = r.map(|r| (r, f64::INFINITY));
+    }
+    // Behind the menu, a slice in what each frame leaves; with no menu there
+    // are no frames yet, and the slice is all of it.
+    let mut load = match session {
+        Some(net) => crate::demo::SceneLoad::networked(&opts.scene, opts.seed, net),
+        None => crate::demo::SceneLoad::new(&opts.scene, opts.seed, opts.play),
+    }
+    .map_err(err)?;
+    let mut demo = loop {
+        let slice = crate::demo::task_slice();
+        let step = load.step(&mut state.borrow_mut().renderer, &slice);
+        if let Some(demo) = step.map_err(err)? {
+            break demo;
+        }
+        crate::demo::next_frame().await;
+    };
+    let save_slot = {
+        let s = &mut *state.borrow_mut();
+        if let Some(s) = demo.showcase.as_mut() {
+            s.flash_on = opts.flash;
+        }
+        demo.attach_audio(s.audio.mixer.clone());
+        // Scenes with an inventory (test.scavenge, Mission 1) load and save it
+        // in IndexedDB (FATE-34), each in its own slot. Opening the database can
+        // take seconds on a first visit (the browser sets up the origin's
+        // storage), so the UI and the frame loop do not wait for it: the store
+        // is attached when it opens, and the scene does not step until then, so
+        // a saved checkpoint resumes before play (FATE-37). `data-save` says
+        // whether a save was found.
+        let save_slot = demo.inventory_grams().is_some().then(|| demo.save_slot());
+        // `?account=workbench` (FATE-136, the workbench capture): the scripted
+        // account in a store in memory, so no IndexedDB. The row of its pattern
+        // offer goes on the canvas for the script.
+        let save_slot = match opts.account.as_deref() {
+            Some("workbench") => {
+                let row = demo.seed_workbench_account().map_err(err)?;
+                let _ = canvas.set_attribute("data-workbench-offer", &row.to_string());
+                None
+            }
+            _ => save_slot,
+        };
+        if opts.hud.starts_with("reticle_") {
+            s.ui.reticle_preview = Some(opts.hud.clone());
+            demo.set_chase_focus();
+            if opts.hud.ends_with("_sky") {
+                demo.chase.look_up = 8.0;
+                demo.chase.look_ahead = 14.0;
+            } else if opts.hud.ends_with("_ground") {
+                demo.chase.look_up = 0.0;
+                demo.chase.look_ahead = 12.0;
+            }
+        }
+        s.ui.show_hud = opts.hud != "off";
+        demo.show_overlay = !s.ui.show_hud;
+        if let Some(activity) = demo.pick_at_start() {
+            s.ui.open_roster(fate_ui::roster::RosterMode::Pick { activity });
+        }
+        s.demo = demo;
+        s.loading = false;
+        s.settling = SETTLE_FRAMES;
+        if let Some((_, until)) = &mut s.rehearsal {
+            *until = now() + REHEARSAL_WAIT_MS;
+        }
+        if save_slot.is_some() {
+            s.save = SaveState::Pending;
+            s.save_wait_from = now();
+        }
+        save_slot
     };
     let t_scene = now();
-    if let Some(s) = demo.showcase.as_mut() {
-        s.flash_on = opts.flash;
-    }
-    canvas.set_attribute("data-backend", renderer.backend().name())?;
-    // Sound (FATE-39): the mixer runs now; Web Audio starts on the first gesture.
-    let audio = crate::web_audio::WebAudio::new(&window)?;
-    demo.attach_audio(audio.mixer.clone());
-    let t_audio = now();
-    // Scenes with an inventory (test.scavenge, Mission 1) load and save it
-    // in IndexedDB (FATE-34), each in its own slot. Opening the database can
-    // take seconds on a first visit (the browser sets up the origin's
-    // storage), so the UI and the frame loop do not wait for it: the store
-    // is attached when it opens, and the scene does not step until then, so
-    // a saved checkpoint resumes before play (FATE-37). `data-save` says
-    // whether a save was found.
-    let save_slot = demo.inventory_grams().is_some().then(|| demo.save_slot());
-    // `?account=workbench` (FATE-136, the workbench capture): the scripted
-    // account in a store in memory, so no IndexedDB. The row of its pattern
-    // offer goes on the canvas for the script.
-    let save_slot = match opts.account.as_deref() {
-        Some("workbench") => {
-            let row = demo.seed_workbench_account().map_err(err)?;
-            let _ = canvas.set_attribute("data-workbench-offer", &row.to_string());
-            None
-        }
-        _ => save_slot,
-    };
-
-    let storage = window.local_storage().ok().flatten();
-    let saved = storage
-        .as_ref()
-        .and_then(|s| s.get_item(SETTINGS_KEY).ok().flatten());
-    let preset_in_url = window.location().search()?.contains("preset=");
-    let mut ui = GameUi::new(
-        &mut renderer,
-        saved.as_deref(),
-        Box::new(move |text| {
-            if let Some(s) = &storage {
-                let _ = s.set_item(SETTINGS_KEY, text);
-            }
-        }),
-        false,
-    );
-    // `?preset=` wins over the saved setting, for tests and screenshots.
-    if preset_in_url {
-        renderer.set_preset(cfg.preset);
-    }
-    ui.pixels_per_point = dpr as f32;
-    ui.show_hud = opts.hud != "off";
-    ui.demo_hud = opts.hud == "demo";
-    if opts.hud.starts_with("reticle_") {
-        ui.reticle_preview = Some(opts.hud.clone());
-        demo.set_chase_focus();
-        if opts.hud.ends_with("_sky") {
-            demo.chase.look_up = 8.0;
-            demo.chase.look_ahead = 14.0;
-        } else if opts.hud.ends_with("_ground") {
-            demo.chase.look_up = 0.0;
-            demo.chase.look_ahead = 12.0;
-        }
-    }
-    demo.show_overlay = !ui.show_hud;
-    if let Some(activity) = demo.pick_at_start() {
-        ui.open_roster(fate_ui::roster::RosterMode::Pick { activity });
-    }
-    if opts.playtest {
-        ui.set_missions(crate::Playtest::builtin().mission_rows());
-    }
-    if let Some(m) = &opts.menu {
-        ui.open_screen(m).map_err(err)?;
-    }
-    let t_ui = now();
     tracing::info!(
         "start-up (ms since navigation): wasm ready {t_start:.0}, renderer {t_renderer:.0}, \
-         sim models {t_models:.0} ({fetched}), scene {} {t_scene:.0}, audio {t_audio:.0}, ui {t_ui:.0}",
+         ui {t_ui:.0}, sim models {t_models:.0} ({fetched}), scene {} {t_scene:.0}",
         opts.scene,
     );
     // For load-time reports: the same phases on the canvas.
     let _ = canvas.set_attribute(
         "data-startup-ms",
         &format!(
-            "wasm={t_start:.0},renderer={t_renderer:.0},models={t_models:.0},scene={t_scene:.0},audio={t_audio:.0},ui={t_ui:.0}"
+            "wasm={t_start:.0},renderer={t_renderer:.0},ui={t_ui:.0},models={t_models:.0},scene={t_scene:.0}"
         ),
     );
-
-    let state = Rc::new(RefCell::new(Loop {
-        renderer,
-        demo,
-        ui,
-        status: format!("WEB  ISOLATED {}", if isolated { "YES" } else { "NO" }),
-        last: None,
-        pad: [false; 16],
-        locked: false,
-        cpu_ms: 0.0,
-        frame_log: std::collections::VecDeque::new(),
-        frame_log_buf: String::new(),
-        frames: 0,
-        audio,
-        save: if save_slot.is_some() {
-            SaveState::Pending
-        } else {
-            SaveState::Ready
-        },
-        save_wait_from: now(),
-        switching: false,
-    }));
-    listen(&window, &document, &canvas, &state)?;
     if let Some(slot) = save_slot {
         let (state, canvas) = (state.clone(), canvas.clone());
         let saves_off = opts.saves_off;
@@ -300,19 +361,26 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
             } else {
                 crate::idb::IdbStore::open_slots(&[&snap, &journal]).await
             };
-            let mut s = state.borrow_mut();
             // Too late: the scene already started without saves.
-            if s.save != SaveState::Pending {
+            if state.borrow().save != SaveState::Pending {
                 return;
             }
+            // Attaching takes tens of ms in all, so each part gets a frame
+            // that streams nothing else (FATE-65).
+            state.borrow_mut().save = SaveState::Attaching;
             if let Ok(m) = meta {
+                crate::demo::next_frame().await;
                 let storage = crate::demo::solo_meta::SlotStorage::new(Box::new(m), "profile-0");
-                if let Err(e) = s.demo.attach_meta(Box::new(storage), "profile-0") {
+                let open = crate::demo::solo_meta::SoloMeta::open(Box::new(storage), "profile-0");
+                crate::demo::next_frame().await;
+                let attached = open.and_then(|m| state.borrow_mut().demo.attach_opened_meta(m));
+                if let Err(e) = attached {
                     web_sys::console::warn_1(&e.into());
                 }
             }
+            crate::demo::next_frame().await;
             let found = match opened {
-                Ok(store) => match s.demo.attach_save(Box::new(store)) {
+                Ok(store) => match state.borrow_mut().demo.attach_save(Box::new(store)) {
                     Ok(found) => Some(found),
                     Err(e) => {
                         web_sys::console::warn_1(&e.into());
@@ -324,6 +392,10 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
                     None
                 }
             };
+            crate::demo::next_frame().await;
+            state.borrow_mut().demo.prepare();
+            crate::demo::next_frame().await;
+            let mut s = state.borrow_mut();
             match found {
                 Some(found) => {
                     s.save = SaveState::Ready;
@@ -355,11 +427,23 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
         });
     }
 
+    if !title_first {
+        run_frames(&window, &canvas, &state)?;
+    }
+    Ok(())
+}
+
+/// Starts the frame loop.
+fn run_frames(
+    window: &web_sys::Window,
+    canvas: &web_sys::HtmlCanvasElement,
+    state: &Rc<RefCell<Loop>>,
+) -> Result<(), JsValue> {
     /// The rAF callback, shared so it can schedule itself again.
     type FrameCallback = Rc<RefCell<Option<Closure<dyn FnMut(f64)>>>>;
     let cb: FrameCallback = Rc::new(RefCell::new(None));
     let next = cb.clone();
-    let win = window.clone();
+    let (win, canvas, state) = (window.clone(), canvas.clone(), state.clone());
     *cb.borrow_mut() = Some(Closure::new(move |now_ms: f64| {
         frame(&win, &canvas, &mut state.borrow_mut(), now_ms);
         if let Some(f) = next.borrow().as_ref() {
@@ -384,6 +468,8 @@ fn now_since_nav(win: &web_sys::Window) -> f64 {
 fn frame(win: &web_sys::Window, canvas: &web_sys::HtmlCanvasElement, s: &mut Loop, now_ms: f64) {
     let t0 = win.performance().map_or(0.0, |p| p.now());
     crate::demo::begin_frame_budget(t0);
+    crate::demo::hold_streaming(s.settling > 0 || s.save == SaveState::Attaching);
+    s.settling = s.settling.saturating_sub(1);
     let dt = s.last.map_or(fate_core::DT_F64, |t| (now_ms - t) / 1e3);
     s.last = Some(now_ms);
     let dpr = win.device_pixel_ratio();
@@ -422,8 +508,20 @@ fn frame(win: &web_sys::Window, canvas: &web_sys::HtmlCanvasElement, s: &mut Loo
         s.ui.notice(SAVES_OFF);
         let _ = canvas.set_attribute("data-save", "unavailable");
     }
-    s.demo.paused =
-        (s.demo.playing() && s.ui.menu.is_open()) || s.save == SaveState::Pending || s.switching;
+    let was_paused = s.demo.paused;
+    let t = now_since_nav(win);
+    if (s.rehearsal.as_ref()).is_some_and(|(r, until)| r.done() || t > *until) {
+        s.rehearsal = None;
+        let _ = canvas.set_attribute("data-rehearsed-ms", &format!("{t:.0}"));
+    }
+    s.demo.paused = (s.demo.playing() && s.ui.menu.is_open())
+        || matches!(s.save, SaveState::Pending | SaveState::Attaching)
+        || s.rehearsal.is_some()
+        || s.switching;
+    if was_paused && !s.demo.paused {
+        s.settling = SETTLE_FRAMES;
+        crate::demo::hold_streaming(true);
+    }
     let mut f = s.demo.frame(&mut s.renderer, dt, &s.status);
     let req = s.ui.end(&mut s.renderer, &mut f, &mut s.demo);
     // The lock needs a click to take (see `mousedown`); a menu gives it back.
@@ -518,13 +616,18 @@ fn frame(win: &web_sys::Window, canvas: &web_sys::HtmlCanvasElement, s: &mut Loo
             &format!("{:.2}", s.demo.vfx_warm_max_ms),
         );
     }
-    if detail_done && !canvas.has_attribute("data-terrain-detail-ms") {
+    if detail_done && !s.loading && !canvas.has_attribute("data-terrain-detail-ms") {
         let _ = canvas.set_attribute("data-terrain-detail-ms", &format!("{since_nav:.0}"));
     }
     // When each frame ran and what it cost, the first 1,800 frames, for
     // load-time reports.
     log_frame_ms(win, since_nav, spent);
-    if !canvas.has_attribute("data-models-ms")
+    // The first with the scene in it.
+    if !s.loading && !canvas.has_attribute("data-scene-ms") {
+        let _ = canvas.set_attribute("data-scene-ms", &format!("{since_nav:.0}"));
+    }
+    if !s.loading
+        && !canvas.has_attribute("data-models-ms")
         && crate::demo::assets::pending_models() + crate::demo::showcase::preparing() == 0
     {
         let _ = canvas.set_attribute("data-models-ms", &format!("{since_nav:.0}"));
