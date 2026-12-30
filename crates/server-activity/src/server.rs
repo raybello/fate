@@ -418,7 +418,7 @@ impl ActivityServer {
                 hits,
                 wrecked,
                 world: std::mem::take(&mut self.world_wanted)
-                    .then(|| Arc::new(fate_game::rewind::capture_world(&mut self.host.app.world))),
+                    .then(|| Arc::new(fate_game::rewind::capture_world(&self.host.app.world))),
                 activity,
             }));
         }
