@@ -3,6 +3,15 @@
 # certificate's hash, then falls back to the WebSocket with WebTransport
 # hidden and with QUIC unanswered (scripts/transport-web.mjs). Runs on
 # changes to the protocol or transport, and by hand. Not a required check.
+#
+# The mixed match (FATE-67, the Phase 3 gate's row 1): one activity server
+# with --listen, desktop players (fate-dev-client) and browser players (the
+# probe in headless Chrome, some forced to WSS) in one match for 60 s; every
+# player must decode snapshots at 30 Hz and the server keep 60 Hz
+# (scripts/mixed-match.mjs). 6 and 6 on pull requests; the gate's 15 and 15
+# by hand:
+#
+#   gh workflow run web-transport.yml -R raybello/fate -f gate_full=true
 name: Web transport
 
 on:
@@ -10,10 +19,17 @@ on:
     paths:
       - "crates/net/**"
       - "crates/transport/**"
+      - "crates/server-activity/**"
       - "data/net.ron"
       - "scripts/transport-web*"
+      - "scripts/mixed-match.mjs"
       - ".github/workflows/web-transport.yml"
   workflow_dispatch:
+    inputs:
+      gate_full:
+        description: "Mixed match at the gate's size: 15 desktop and 15 browser players"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -57,3 +73,51 @@ jobs:
         with:
           name: transport-web
           path: transport-web.jsonl
+
+  mixed:
+    name: mixed match (desktop and browser players)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: web-transport
+      - name: wasm32 target
+        run: rustup target add wasm32-unknown-unknown
+      - name: Read wasm-bindgen version from Cargo.lock
+        id: wb
+        run: |
+          v=$(cargo metadata --format-version 1 --locked \
+            | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "wasm-bindgen"))')
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+      - name: Install wasm-bindgen CLI
+        uses: ./.github/actions/install-tool
+        with:
+          tool: wasm-bindgen@${{ steps.wb.outputs.version }}
+      - name: Build the probe page
+        run: scripts/transport-web-build.sh
+      - name: Build the activity server and the desktop client
+        run: |
+          cargo build --release -p fate-server-activity
+          cargo build --release -p fate-transport --bin fate-dev-client
+      - name: playwright-core
+        run: npm install --no-save --prefix /tmp/webperf playwright-core
+      - name: Desktop and browser players in one match
+        env:
+          CHROME: /usr/bin/google-chrome
+          FATE_GATE_FULL: ${{ inputs.gate_full && '1' || '0' }}
+        run: |
+          set -o pipefail
+          node scripts/mixed-match.mjs | tee mixed-match.jsonl
+          {
+            echo "## Mixed match"
+            echo '```'
+            tail -n 1 mixed-match.jsonl
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: mixed-match
+          path: mixed-match.jsonl
