@@ -1,6 +1,8 @@
 //! The authoritative tick.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
+use std::time::Instant;
 
 use bevy_ecs::message::{MessageCursor, Messages};
 use bevy_ecs::prelude::{Entity, World};
@@ -9,11 +11,11 @@ use fate_game::activity::{self, ActivityDef, MatchClock};
 use fate_game::damage::VehicleWrecked;
 use fate_game::lag_comp::{LagHistory, LagRewind};
 use fate_game::quarry::QuarryRun;
-use fate_game::replicate::{NetIds, replicas};
+use fate_game::replicate::{NetIds, replica_hashes, replicas};
 use fate_game::sim_host::SimHost;
 use fate_game::vehicle::{BUTTON_HANDBRAKE, DriverInput, Vehicles};
 use fate_game::weapons::{KILL_CREDIT_TICKS, LastHits, Team};
-use fate_replay::{HashLine, Header, Recorder, Replay};
+use fate_replay::{Checkpoint, HashLine, Header, Recorder, Replay, SessionEvent, SessionKind};
 
 use crate::aim_watch::AimWatch;
 use crate::clock::{TickTimer, TickTimes};
@@ -24,12 +26,11 @@ use crate::lifecycle::{Census, Lifecycle, Phase, ticks};
 use crate::link::{Link, LinkEvent, Reply, Snapshot};
 use crate::metrics::{Sample, Shared};
 use crate::rules::{ActivityEvent, ActivityRules, MatchResults, Party, PlayerResult, rules_for};
-use crate::session::{Refusal, Sessions, Slot};
+use crate::session::{Refusal, Sessions, Slot, Token};
 
 /// Players an instance holds at most (design plan).
 pub const MAX_PLAYERS: usize = 30;
-/// Ticks between snapshots: 30 Hz (07b §1).
-pub const SNAPSHOT_EVERY: u32 = 2;
+pub use fate_game::replicate::SNAPSHOT_EVERY;
 /// Ticks between recorded state hashes (07b §9).
 pub const HASH_EVERY: u32 = 60;
 /// Ticks between metric samples.
@@ -70,6 +71,17 @@ pub struct ActivityServer {
     recorder: Recorder,
     hashes: Vec<HashLine>,
     metrics: Option<Shared>,
+    /// Slots whose vehicle was wrecked while the match ran (FATE-61).
+    wrecked: BTreeSet<usize>,
+    /// Ticks the match ran.
+    played: u32,
+    /// The replay is a match replay (FATE-64): joins, leaves and
+    /// checkpoints go in its match log.
+    match_replay: bool,
+    /// The account last seated in each slot, for the match log.
+    seated: Vec<u64>,
+    /// Time spent on the match log's checkpoints, for the recording cost.
+    pub checkpoint_time: std::time::Duration,
     activity: String,
     /// Slots a player took at some point.
     joined: Vec<bool>,
@@ -77,6 +89,23 @@ pub struct ActivityServer {
     ended: Option<(u32, EndReason)>,
     /// How long each tick took.
     pub times: TickTimes,
+}
+
+/// One seated player at the end, for the match report (FATE-61).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Standing {
+    /// The slot.
+    pub slot: usize,
+    /// Who sat there: the account in their join token.
+    pub token: Token,
+    /// Their team, if the activity has teams.
+    pub team: Option<u8>,
+    /// Their score from the activity's rules.
+    pub score: f32,
+    /// Still connected at the end.
+    pub connected: bool,
+    /// Their vehicle was wrecked during the match.
+    pub wrecked: bool,
 }
 
 impl ActivityServer {
@@ -147,6 +176,11 @@ impl ActivityServer {
             recorder,
             hashes: Vec::new(),
             metrics: None,
+            wrecked: BTreeSet::new(),
+            played: 0,
+            match_replay: false,
+            seated: vec![0; players],
+            checkpoint_time: std::time::Duration::ZERO,
             activity: def.id.clone(),
             joined: vec![false; players],
             started: None,
@@ -159,6 +193,26 @@ impl ActivityServer {
     /// that: matchmaking knows who is coming (FATE-60).
     pub fn expect_players(&mut self, players: usize) {
         self.lifecycle.expect_players(players);
+    }
+
+    /// Records a match replay (format version 4, FATE-64): `match_id` of
+    /// activity `id`, whose settings hash to `config_hash`. Joins, leaves and
+    /// a checkpoint every [`HASH_EVERY`] ticks go in its match log, so
+    /// `fate-tools replay verify` can check it with no `.hashes` file.
+    pub fn record_match(&mut self, match_id: u64, id: &str, config_hash: u64) {
+        self.recorder.start_match(match_id, id, config_hash);
+        self.match_replay = true;
+    }
+
+    fn log_session(&mut self, tick: u32, slot: usize, kind: SessionKind) {
+        if self.match_replay {
+            self.recorder.record_session(SessionEvent {
+                tick,
+                slot: slot as u8,
+                account: self.seated[slot],
+                kind,
+            });
+        }
     }
 
     /// Publishes metrics to `shared` once a second.
@@ -189,6 +243,35 @@ impl ActivityServer {
     /// Scores by player slot.
     pub fn scores(&self) -> Vec<f32> {
         (0..self.players()).map(|s| self.rules.score(s)).collect()
+    }
+
+    /// Seconds the match ran (the Running phase).
+    pub fn played_s(&self) -> u32 {
+        self.played / TICK_HZ
+    }
+
+    /// Everyone who had a slot, with their score: the match report's lines.
+    pub fn standings(&self) -> Vec<Standing> {
+        self.sessions
+            .slots()
+            .iter()
+            .enumerate()
+            .filter_map(|(slot, s)| {
+                let (token, connected) = match *s {
+                    Slot::Empty => return None,
+                    Slot::Connected { token, .. } => (token, true),
+                    Slot::Held { token, .. } => (token, false),
+                };
+                Some(Standing {
+                    slot,
+                    token,
+                    team: self.sessions.team(slot),
+                    score: self.rules.score(slot),
+                    connected,
+                    wrecked: self.wrecked.contains(&slot),
+                })
+            })
+            .collect()
     }
 
     /// Aim snaps logged.
@@ -242,8 +325,13 @@ impl ActivityServer {
         LagHistory::record(world, done);
         for e in wrecks(world, &mut self.wrecks, t) {
             if playing {
+                let ActivityEvent::Wrecked { victim, .. } = &e;
+                self.wrecked.extend(victim.slot);
                 self.rules.on_event(&e);
             }
+        }
+        if playing {
+            self.played += 1;
         }
         if playing {
             self.rules.on_tick(t, world);
@@ -295,10 +383,17 @@ impl ActivityServer {
             }));
         }
         if done.is_multiple_of(HASH_EVERY) {
-            self.hashes.push(HashLine {
-                tick: done,
-                hash: self.host.hash(),
-            });
+            let hash = self.host.hash();
+            self.hashes.push(HashLine { tick: done, hash });
+            if self.match_replay {
+                let t0 = Instant::now();
+                self.recorder.record_checkpoint(Checkpoint {
+                    tick: done,
+                    hash,
+                    objects: replica_hashes(&self.host.app.world),
+                });
+                self.checkpoint_time += t0.elapsed();
+            }
         }
         let mut cost = timer.stop();
         cost.boosted = self
@@ -323,8 +418,11 @@ impl ActivityServer {
                 LinkEvent::Join { conn, pass } => {
                     let phase = self.phase();
                     let open = phase.open() || (self.late_join && phase.playing());
+                    let account = pass.token.0;
                     match self.sessions.join(conn, pass, t, open) {
                         Ok((joined, replaced)) => {
+                            self.seated[joined.slot] = account;
+                            self.log_session(t, joined.slot, SessionKind::Join);
                             self.joined[joined.slot] = true;
                             // In after the start (late, or back within the
                             // grace window): they need the world as it is.
@@ -353,6 +451,7 @@ impl ActivityServer {
                 }
                 LinkEvent::Lost(conn) => {
                     if let Some(slot) = self.sessions.lost(conn, t) {
+                        self.log_session(t, slot, SessionKind::Lost);
                         tracing::info!(tick = t, slot, "player dropped");
                     }
                 }
@@ -376,6 +475,7 @@ impl ActivityServer {
     /// Gives up slots past their grace and enters the phase of tick `t`.
     fn move_on(&mut self, t: u32) {
         for slot in self.sessions.expire(t) {
+            self.log_session(t, slot, SessionKind::Left);
             tracing::info!(tick = t, slot, "player did not come back");
         }
         let census = Census {

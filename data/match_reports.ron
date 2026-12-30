@@ -1,0 +1,15 @@
+// How an activity server delivers its match report (FATE-61, spec 07b §8).
+// Every number is tunable. The report goes to the meta store's
+// report_match_result once the match ends. If the store cannot be reached,
+// the server tries again after first_retry_s, doubling each time up to
+// longest_retry_s, for give_up_s in all (Plane: 10 minutes). The report is
+// written to spool_dir/<match id>.bin before the first try and removed once
+// the store has taken it, so `fate-tools admin replay-report` can send what
+// is left. Sending a report twice is safe: the match id makes it idempotent.
+(
+    version: 1,
+    first_retry_s: 1.0,
+    longest_retry_s: 60.0,
+    give_up_s: 600.0,
+    spool_dir: "/var/lib/fate/reports",
+)
