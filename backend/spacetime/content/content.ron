@@ -4098,8 +4098,8 @@
                 fixed: [((45284), 8, 15), ((15702), 2, 5), ((60049), 0, 2), ((37793), 1, 2)],
             ),
             (419078410): (
-                file: (version: 1, source: "enemy.hollow_drone.t2", origin: None, drops: (base: 1, per_drop: 0, max: 1), entries: [(weight: 65, pool: ["mat.scrap_steel", "mat.copper_wire"], rarity: None, amount: Some((2, 4)), exotic_perk: None), (weight: 20, pool: ["mat.polymer", "mat.glass"], rarity: None, amount: Some((1, 3)), exotic_perk: None), (weight: 15, pool: ["tire.all_terrain", "tire.street", "panel.armour_*"], rarity: Some(Generic), amount: None, exotic_perk: None)], legendary_double_options: false, fixed: []),
-                entries: [(weight: 65, pool: Material(materials: [(45284), (60049)], min: 2, max: 4)), (weight: 20, pool: Material(materials: [(46887), (37793)], min: 1, max: 3)), (weight: 15, pool: Items(archetypes: [((3950845488), 0), ((2034146297), 1), ((2955425999), 1)], rarity: {Common: 60, Uncommon: 28, Rare: 10, Legendary: 2, Exotic: 0}, exotic_perk: None))],
+                file: (version: 1, source: "enemy.hollow_drone.t2", origin: None, drops: (base: 1, per_drop: 0, max: 1), entries: [(weight: 65, pool: ["mat.scrap_steel", "mat.copper_wire"], rarity: None, amount: Some((3, 5)), exotic_perk: None), (weight: 20, pool: ["mat.polymer", "mat.glass"], rarity: None, amount: Some((2, 3)), exotic_perk: None), (weight: 15, pool: ["tire.all_terrain", "tire.street", "panel.armour_*"], rarity: Some(Generic), amount: None, exotic_perk: None)], legendary_double_options: false, fixed: []),
+                entries: [(weight: 65, pool: Material(materials: [(45284), (60049)], min: 3, max: 5)), (weight: 20, pool: Material(materials: [(46887), (37793)], min: 2, max: 3)), (weight: 15, pool: Items(archetypes: [((3950845488), 0), ((2034146297), 1), ((2955425999), 1)], rarity: {Common: 60, Uncommon: 28, Rare: 10, Legendary: 2, Exotic: 0}, exotic_perk: None))],
                 fixed: [],
             ),
             (524147685): (
@@ -4108,13 +4108,13 @@
                 fixed: [],
             ),
             (648661026): (
-                file: (version: 1, source: "salvage.abandoned.t2", origin: None, drops: (base: 2, per_drop: 0, max: 2), entries: [(weight: 94, pool: ["mat.scrap_steel", "mat.rubber", "mat.copper_wire", "mat.polymer"], rarity: None, amount: Some((5, 10)), exotic_perk: None), (weight: 6, pool: ["tire.all_terrain", "tire.street"], rarity: Some(Generic), amount: None, exotic_perk: None)], legendary_double_options: false, fixed: []),
-                entries: [(weight: 94, pool: Material(materials: [(45284), (15702), (60049), (37793)], min: 5, max: 10)), (weight: 6, pool: Items(archetypes: [((2034146297), 1), ((2955425999), 1)], rarity: {Common: 60, Uncommon: 28, Rare: 10, Legendary: 2, Exotic: 0}, exotic_perk: None))],
+                file: (version: 1, source: "salvage.abandoned.t2", origin: None, drops: (base: 1, per_drop: 0, max: 1), entries: [(weight: 92, pool: ["mat.scrap_steel", "mat.rubber", "mat.copper_wire", "mat.polymer"], rarity: None, amount: Some((19, 27)), exotic_perk: None), (weight: 8, pool: ["tire.all_terrain", "tire.street"], rarity: Some(Generic), amount: None, exotic_perk: None)], legendary_double_options: false, fixed: []),
+                entries: [(weight: 92, pool: Material(materials: [(45284), (15702), (60049), (37793)], min: 19, max: 27)), (weight: 8, pool: Items(archetypes: [((2034146297), 1), ((2955425999), 1)], rarity: {Common: 60, Uncommon: 28, Rare: 10, Legendary: 2, Exotic: 0}, exotic_perk: None))],
                 fixed: [],
             ),
             (703723646): (
-                file: (version: 1, source: "salvage.crate.t1", origin: None, drops: (base: 2, per_drop: 0, max: 2), entries: [(weight: 85, pool: ["mat.scrap_steel", "mat.copper_wire", "mat.polymer", "mat.glass"], rarity: None, amount: Some((2, 5)), exotic_perk: None), (weight: 15, pool: ["tire.all_terrain", "tire.street", "panel.armour_*"], rarity: Some(Generic), amount: None, exotic_perk: None)], legendary_double_options: false, fixed: []),
-                entries: [(weight: 85, pool: Material(materials: [(45284), (60049), (46887), (37793)], min: 2, max: 5)), (weight: 15, pool: Items(archetypes: [((3950845488), 0), ((2034146297), 1), ((2955425999), 1)], rarity: {Common: 60, Uncommon: 28, Rare: 10, Legendary: 2, Exotic: 0}, exotic_perk: None))],
+                file: (version: 1, source: "salvage.crate.t1", origin: None, drops: (base: 1, per_drop: 0, max: 1), entries: [(weight: 75, pool: ["mat.scrap_steel", "mat.copper_wire", "mat.polymer", "mat.glass"], rarity: None, amount: Some((10, 15)), exotic_perk: None), (weight: 25, pool: ["tire.all_terrain", "tire.street", "panel.armour_*"], rarity: Some(Generic), amount: None, exotic_perk: None)], legendary_double_options: false, fixed: []),
+                entries: [(weight: 75, pool: Material(materials: [(45284), (60049), (46887), (37793)], min: 10, max: 15)), (weight: 25, pool: Items(archetypes: [((3950845488), 0), ((2034146297), 1), ((2955425999), 1)], rarity: {Common: 60, Uncommon: 28, Rare: 10, Legendary: 2, Exotic: 0}, exotic_perk: None))],
                 fixed: [],
             ),
             (999017836): (
@@ -4133,8 +4133,8 @@
                 fixed: [],
             ),
             (1133332804): (
-                file: (version: 1, source: "salvage.supply.t4", origin: None, drops: (base: 2, per_drop: 0, max: 2), entries: [(weight: 45, pool: ["mat.polymer", "mat.copper_wire", "mat.glass", "mat.scrap_steel"], rarity: None, amount: Some((5, 10)), exotic_perk: None), (weight: 55, pool: ["tire.all_terrain", "tire.street", "panel.armour_*"], rarity: Some(Weights({Common: 10, Uncommon: 90})), amount: None, exotic_perk: None)], legendary_double_options: false, fixed: []),
-                entries: [(weight: 45, pool: Material(materials: [(45284), (60049), (46887), (37793)], min: 5, max: 10)), (weight: 55, pool: Items(archetypes: [((3950845488), 0), ((2034146297), 1), ((2955425999), 1)], rarity: {Common: 10, Uncommon: 90}, exotic_perk: None))],
+                file: (version: 1, source: "salvage.supply.t4", origin: None, drops: (base: 1, per_drop: 0, max: 1), entries: [(weight: 40, pool: ["mat.polymer", "mat.copper_wire", "mat.glass", "mat.scrap_steel"], rarity: None, amount: Some((40, 52)), exotic_perk: None), (weight: 60, pool: ["tire.all_terrain", "tire.street", "panel.armour_*"], rarity: Some(Weights({Common: 10, Uncommon: 90})), amount: None, exotic_perk: None)], legendary_double_options: false, fixed: []),
+                entries: [(weight: 40, pool: Material(materials: [(45284), (60049), (46887), (37793)], min: 40, max: 52)), (weight: 60, pool: Items(archetypes: [((3950845488), 0), ((2034146297), 1), ((2955425999), 1)], rarity: {Common: 10, Uncommon: 90}, exotic_perk: None))],
                 fixed: [],
             ),
             (1255751060): (
@@ -4143,13 +4143,13 @@
                 fixed: [],
             ),
             (1261578429): (
-                file: (version: 1, source: "salvage.abandoned.t3", origin: None, drops: (base: 2, per_drop: 0, max: 2), entries: [(weight: 92, pool: ["mat.scrap_steel", "mat.rubber", "mat.copper_wire", "mat.polymer"], rarity: None, amount: Some((6, 12)), exotic_perk: None), (weight: 8, pool: ["tire.all_terrain", "tire.street"], rarity: Some(Weights({Common: 50, Uncommon: 50})), amount: None, exotic_perk: None)], legendary_double_options: false, fixed: []),
-                entries: [(weight: 92, pool: Material(materials: [(45284), (15702), (60049), (37793)], min: 6, max: 12)), (weight: 8, pool: Items(archetypes: [((2034146297), 1), ((2955425999), 1)], rarity: {Common: 50, Uncommon: 50}, exotic_perk: None))],
+                file: (version: 1, source: "salvage.abandoned.t3", origin: None, drops: (base: 1, per_drop: 0, max: 1), entries: [(weight: 88, pool: ["mat.scrap_steel", "mat.rubber", "mat.copper_wire", "mat.polymer"], rarity: None, amount: Some((25, 35)), exotic_perk: None), (weight: 12, pool: ["tire.all_terrain", "tire.street"], rarity: Some(Weights({Common: 50, Uncommon: 50})), amount: None, exotic_perk: None)], legendary_double_options: false, fixed: []),
+                entries: [(weight: 88, pool: Material(materials: [(45284), (15702), (60049), (37793)], min: 25, max: 35)), (weight: 12, pool: Items(archetypes: [((2034146297), 1), ((2955425999), 1)], rarity: {Common: 50, Uncommon: 50}, exotic_perk: None))],
                 fixed: [],
             ),
             (1374287688): (
-                file: (version: 1, source: "enemy.hollow_drone.t3", origin: None, drops: (base: 2, per_drop: 0, max: 2), entries: [(weight: 60, pool: ["mat.scrap_steel", "mat.copper_wire"], rarity: None, amount: Some((3, 5)), exotic_perk: None), (weight: 20, pool: ["mat.polymer", "mat.glass"], rarity: None, amount: Some((2, 3)), exotic_perk: None), (weight: 20, pool: ["tire.all_terrain", "tire.street", "panel.armour_*"], rarity: Some(Weights({Common: 50, Uncommon: 50})), amount: None, exotic_perk: None)], legendary_double_options: false, fixed: []),
-                entries: [(weight: 60, pool: Material(materials: [(45284), (60049)], min: 3, max: 5)), (weight: 20, pool: Material(materials: [(46887), (37793)], min: 2, max: 3)), (weight: 20, pool: Items(archetypes: [((3950845488), 0), ((2034146297), 1), ((2955425999), 1)], rarity: {Common: 50, Uncommon: 50}, exotic_perk: None))],
+                file: (version: 1, source: "enemy.hollow_drone.t3", origin: None, drops: (base: 2, per_drop: 0, max: 2), entries: [(weight: 60, pool: ["mat.scrap_steel", "mat.copper_wire"], rarity: None, amount: Some((4, 5)), exotic_perk: None), (weight: 20, pool: ["mat.polymer", "mat.glass"], rarity: None, amount: Some((2, 3)), exotic_perk: None), (weight: 20, pool: ["tire.all_terrain", "tire.street", "panel.armour_*"], rarity: Some(Weights({Common: 50, Uncommon: 50})), amount: None, exotic_perk: None)], legendary_double_options: false, fixed: []),
+                entries: [(weight: 60, pool: Material(materials: [(45284), (60049)], min: 4, max: 5)), (weight: 20, pool: Material(materials: [(46887), (37793)], min: 2, max: 3)), (weight: 20, pool: Items(archetypes: [((3950845488), 0), ((2034146297), 1), ((2955425999), 1)], rarity: {Common: 50, Uncommon: 50}, exotic_perk: None))],
                 fixed: [],
             ),
             (1746585234): (
@@ -4158,8 +4158,8 @@
                 fixed: [((45284), 2, 6)],
             ),
             (1950792183): (
-                file: (version: 1, source: "enemy.hollow_drone.t4", origin: None, drops: (base: 2, per_drop: 0, max: 2), entries: [(weight: 50, pool: ["mat.scrap_steel", "mat.copper_wire"], rarity: None, amount: Some((5, 8)), exotic_perk: None), (weight: 20, pool: ["mat.polymer", "mat.glass"], rarity: None, amount: Some((3, 4)), exotic_perk: None), (weight: 30, pool: ["tire.all_terrain", "tire.street", "panel.armour_*"], rarity: Some(Weights({Common: 30, Uncommon: 70})), amount: None, exotic_perk: None)], legendary_double_options: false, fixed: []),
-                entries: [(weight: 50, pool: Material(materials: [(45284), (60049)], min: 5, max: 8)), (weight: 20, pool: Material(materials: [(46887), (37793)], min: 3, max: 4)), (weight: 30, pool: Items(archetypes: [((3950845488), 0), ((2034146297), 1), ((2955425999), 1)], rarity: {Common: 30, Uncommon: 70}, exotic_perk: None))],
+                file: (version: 1, source: "enemy.hollow_drone.t4", origin: None, drops: (base: 2, per_drop: 0, max: 2), entries: [(weight: 50, pool: ["mat.scrap_steel", "mat.copper_wire"], rarity: None, amount: Some((6, 8)), exotic_perk: None), (weight: 20, pool: ["mat.polymer", "mat.glass"], rarity: None, amount: Some((3, 4)), exotic_perk: None), (weight: 30, pool: ["tire.all_terrain", "tire.street", "panel.armour_*"], rarity: Some(Weights({Common: 30, Uncommon: 70})), amount: None, exotic_perk: None)], legendary_double_options: false, fixed: []),
+                entries: [(weight: 50, pool: Material(materials: [(45284), (60049)], min: 6, max: 8)), (weight: 20, pool: Material(materials: [(46887), (37793)], min: 3, max: 4)), (weight: 30, pool: Items(archetypes: [((3950845488), 0), ((2034146297), 1), ((2955425999), 1)], rarity: {Common: 30, Uncommon: 70}, exotic_perk: None))],
                 fixed: [],
             ),
             (2432264031): (
@@ -4168,8 +4168,8 @@
                 fixed: [],
             ),
             (2702737411): (
-                file: (version: 1, source: "salvage.supply.t3", origin: None, drops: (base: 2, per_drop: 0, max: 2), entries: [(weight: 55, pool: ["mat.polymer", "mat.copper_wire", "mat.glass", "mat.scrap_steel"], rarity: None, amount: Some((4, 8)), exotic_perk: None), (weight: 45, pool: ["tire.all_terrain", "tire.street", "panel.armour_*"], rarity: Some(Weights({Common: 30, Uncommon: 70})), amount: None, exotic_perk: None)], legendary_double_options: false, fixed: []),
-                entries: [(weight: 55, pool: Material(materials: [(45284), (60049), (46887), (37793)], min: 4, max: 8)), (weight: 45, pool: Items(archetypes: [((3950845488), 0), ((2034146297), 1), ((2955425999), 1)], rarity: {Common: 30, Uncommon: 70}, exotic_perk: None))],
+                file: (version: 1, source: "salvage.supply.t3", origin: None, drops: (base: 1, per_drop: 0, max: 1), entries: [(weight: 50, pool: ["mat.polymer", "mat.copper_wire", "mat.glass", "mat.scrap_steel"], rarity: None, amount: Some((25, 35)), exotic_perk: None), (weight: 50, pool: ["tire.all_terrain", "tire.street", "panel.armour_*"], rarity: Some(Weights({Common: 30, Uncommon: 70})), amount: None, exotic_perk: None)], legendary_double_options: false, fixed: []),
+                entries: [(weight: 50, pool: Material(materials: [(45284), (60049), (46887), (37793)], min: 25, max: 35)), (weight: 50, pool: Items(archetypes: [((3950845488), 0), ((2034146297), 1), ((2955425999), 1)], rarity: {Common: 30, Uncommon: 70}, exotic_perk: None))],
                 fixed: [],
             ),
             (3177449342): (
@@ -4183,13 +4183,13 @@
                 fixed: [],
             ),
             (3474017225): (
-                file: (version: 1, source: "salvage.abandoned.t1", origin: None, drops: (base: 2, per_drop: 0, max: 2), entries: [(weight: 96, pool: ["mat.scrap_steel", "mat.rubber", "mat.copper_wire", "mat.polymer"], rarity: None, amount: Some((4, 8)), exotic_perk: None), (weight: 4, pool: ["tire.all_terrain", "tire.street"], rarity: Some(Generic), amount: None, exotic_perk: None)], legendary_double_options: false, fixed: []),
-                entries: [(weight: 96, pool: Material(materials: [(45284), (15702), (60049), (37793)], min: 4, max: 8)), (weight: 4, pool: Items(archetypes: [((2034146297), 1), ((2955425999), 1)], rarity: {Common: 60, Uncommon: 28, Rare: 10, Legendary: 2, Exotic: 0}, exotic_perk: None))],
+                file: (version: 1, source: "salvage.abandoned.t1", origin: None, drops: (base: 1, per_drop: 0, max: 1), entries: [(weight: 95, pool: ["mat.scrap_steel", "mat.rubber", "mat.copper_wire", "mat.polymer"], rarity: None, amount: Some((15, 22)), exotic_perk: None), (weight: 5, pool: ["tire.all_terrain", "tire.street"], rarity: Some(Generic), amount: None, exotic_perk: None)], legendary_double_options: false, fixed: []),
+                entries: [(weight: 95, pool: Material(materials: [(45284), (15702), (60049), (37793)], min: 15, max: 22)), (weight: 5, pool: Items(archetypes: [((2034146297), 1), ((2955425999), 1)], rarity: {Common: 60, Uncommon: 28, Rare: 10, Legendary: 2, Exotic: 0}, exotic_perk: None))],
                 fixed: [],
             ),
             (3500147502): (
-                file: (version: 1, source: "salvage.crate.t4", origin: None, drops: (base: 3, per_drop: 0, max: 3), entries: [(weight: 75, pool: ["mat.scrap_steel", "mat.copper_wire", "mat.polymer", "mat.glass"], rarity: None, amount: Some((4, 8)), exotic_perk: None), (weight: 25, pool: ["tire.all_terrain", "tire.street", "panel.armour_*"], rarity: Some(Weights({Common: 30, Uncommon: 70})), amount: None, exotic_perk: None)], legendary_double_options: false, fixed: []),
-                entries: [(weight: 75, pool: Material(materials: [(45284), (60049), (46887), (37793)], min: 4, max: 8)), (weight: 25, pool: Items(archetypes: [((3950845488), 0), ((2034146297), 1), ((2955425999), 1)], rarity: {Common: 30, Uncommon: 70}, exotic_perk: None))],
+                file: (version: 1, source: "salvage.crate.t4", origin: None, drops: (base: 2, per_drop: 0, max: 2), entries: [(weight: 65, pool: ["mat.scrap_steel", "mat.copper_wire", "mat.polymer", "mat.glass"], rarity: None, amount: Some((14, 19)), exotic_perk: None), (weight: 35, pool: ["tire.all_terrain", "tire.street", "panel.armour_*"], rarity: Some(Weights({Common: 30, Uncommon: 70})), amount: None, exotic_perk: None)], legendary_double_options: false, fixed: []),
+                entries: [(weight: 65, pool: Material(materials: [(45284), (60049), (46887), (37793)], min: 14, max: 19)), (weight: 35, pool: Items(archetypes: [((3950845488), 0), ((2034146297), 1), ((2955425999), 1)], rarity: {Common: 30, Uncommon: 70}, exotic_perk: None))],
                 fixed: [],
             ),
             (3569355399): (
@@ -4213,18 +4213,18 @@
                 fixed: [],
             ),
             (3949397791): (
-                file: (version: 1, source: "salvage.abandoned.t4", origin: None, drops: (base: 2, per_drop: 0, max: 2), entries: [(weight: 90, pool: ["mat.scrap_steel", "mat.rubber", "mat.copper_wire", "mat.polymer"], rarity: None, amount: Some((7, 14)), exotic_perk: None), (weight: 10, pool: ["tire.all_terrain", "tire.street"], rarity: Some(Weights({Common: 30, Uncommon: 70})), amount: None, exotic_perk: None)], legendary_double_options: false, fixed: []),
-                entries: [(weight: 90, pool: Material(materials: [(45284), (15702), (60049), (37793)], min: 7, max: 14)), (weight: 10, pool: Items(archetypes: [((2034146297), 1), ((2955425999), 1)], rarity: {Common: 30, Uncommon: 70}, exotic_perk: None))],
+                file: (version: 1, source: "salvage.abandoned.t4", origin: None, drops: (base: 1, per_drop: 0, max: 1), entries: [(weight: 85, pool: ["mat.scrap_steel", "mat.rubber", "mat.copper_wire", "mat.polymer"], rarity: None, amount: Some((31, 43)), exotic_perk: None), (weight: 15, pool: ["tire.all_terrain", "tire.street"], rarity: Some(Weights({Common: 30, Uncommon: 70})), amount: None, exotic_perk: None)], legendary_double_options: false, fixed: []),
+                entries: [(weight: 85, pool: Material(materials: [(45284), (15702), (60049), (37793)], min: 31, max: 43)), (weight: 15, pool: Items(archetypes: [((2034146297), 1), ((2955425999), 1)], rarity: {Common: 30, Uncommon: 70}, exotic_perk: None))],
                 fixed: [],
             ),
             (3949842870): (
-                file: (version: 1, source: "salvage.crate.t3", origin: None, drops: (base: 3, per_drop: 0, max: 3), entries: [(weight: 78, pool: ["mat.scrap_steel", "mat.copper_wire", "mat.polymer", "mat.glass"], rarity: None, amount: Some((3, 6)), exotic_perk: None), (weight: 22, pool: ["tire.all_terrain", "tire.street", "panel.armour_*"], rarity: Some(Weights({Common: 50, Uncommon: 50})), amount: None, exotic_perk: None)], legendary_double_options: false, fixed: []),
-                entries: [(weight: 78, pool: Material(materials: [(45284), (60049), (46887), (37793)], min: 3, max: 6)), (weight: 22, pool: Items(archetypes: [((3950845488), 0), ((2034146297), 1), ((2955425999), 1)], rarity: {Common: 50, Uncommon: 50}, exotic_perk: None))],
+                file: (version: 1, source: "salvage.crate.t3", origin: None, drops: (base: 2, per_drop: 0, max: 2), entries: [(weight: 70, pool: ["mat.scrap_steel", "mat.copper_wire", "mat.polymer", "mat.glass"], rarity: None, amount: Some((10, 14)), exotic_perk: None), (weight: 30, pool: ["tire.all_terrain", "tire.street", "panel.armour_*"], rarity: Some(Weights({Common: 50, Uncommon: 50})), amount: None, exotic_perk: None)], legendary_double_options: false, fixed: []),
+                entries: [(weight: 70, pool: Material(materials: [(45284), (60049), (46887), (37793)], min: 10, max: 14)), (weight: 30, pool: Items(archetypes: [((3950845488), 0), ((2034146297), 1), ((2955425999), 1)], rarity: {Common: 50, Uncommon: 50}, exotic_perk: None))],
                 fixed: [],
             ),
             (4018718071): (
-                file: (version: 1, source: "salvage.crate.t2", origin: None, drops: (base: 2, per_drop: 0, max: 2), entries: [(weight: 82, pool: ["mat.scrap_steel", "mat.copper_wire", "mat.polymer", "mat.glass"], rarity: None, amount: Some((3, 6)), exotic_perk: None), (weight: 18, pool: ["tire.all_terrain", "tire.street", "panel.armour_*"], rarity: Some(Generic), amount: None, exotic_perk: None)], legendary_double_options: false, fixed: []),
-                entries: [(weight: 82, pool: Material(materials: [(45284), (60049), (46887), (37793)], min: 3, max: 6)), (weight: 18, pool: Items(archetypes: [((3950845488), 0), ((2034146297), 1), ((2955425999), 1)], rarity: {Common: 60, Uncommon: 28, Rare: 10, Legendary: 2, Exotic: 0}, exotic_perk: None))],
+                file: (version: 1, source: "salvage.crate.t2", origin: None, drops: (base: 1, per_drop: 0, max: 1), entries: [(weight: 70, pool: ["mat.scrap_steel", "mat.copper_wire", "mat.polymer", "mat.glass"], rarity: None, amount: Some((15, 20)), exotic_perk: None), (weight: 30, pool: ["tire.all_terrain", "tire.street", "panel.armour_*"], rarity: Some(Generic), amount: None, exotic_perk: None)], legendary_double_options: false, fixed: []),
+                entries: [(weight: 70, pool: Material(materials: [(45284), (60049), (46887), (37793)], min: 15, max: 20)), (weight: 30, pool: Items(archetypes: [((3950845488), 0), ((2034146297), 1), ((2955425999), 1)], rarity: {Common: 60, Uncommon: 28, Rare: 10, Legendary: 2, Exotic: 0}, exotic_perk: None))],
                 fixed: [],
             ),
         },

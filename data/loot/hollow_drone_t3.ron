@@ -7,7 +7,7 @@
     source: "enemy.hollow_drone.t3",
     drops: (base: 2, per_drop: 0, max: 2),
     entries: [
-        (weight: 60, pool: ["mat.scrap_steel", "mat.copper_wire"], amount: Some((3, 5))),
+        (weight: 60, pool: ["mat.scrap_steel", "mat.copper_wire"], amount: Some((4, 5))),
         (weight: 20, pool: ["mat.polymer", "mat.glass"], amount: Some((2, 3))),
         (weight: 20, pool: ["tire.all_terrain", "tire.street", "panel.armour_*"], rarity: Some(Weights({Common: 50, Uncommon: 50}))),
     ],
