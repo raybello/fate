@@ -15,6 +15,13 @@
 //!    (`KHR_mesh_quantization`, listed in `extensionsUsed`); positions stay
 //!    `f32`; indices become `u16` when they fit.
 //!
+//! Then [`add_lods`] gives every render primitive its LOD chain
+//! (`data/model_lods.ron`): coarser index lists over the same vertices, in
+//! the primitive's `extras.fate_lods`. Nodes, `COL_*` and `ANCHOR_*` are
+//! shared by every level, so each moving part has its own chain and the
+//! same pivot at every level. Standard glTF readers, and the sim, see only
+//! the full mesh.
+//!
 //! The node tree, materials, textures, `COL_*` hull meshes and `ANCHOR_*`
 //! empties are copied unchanged (the output's `nodes` array is checked
 //! equal to the input's). Each optimised mesh gets
@@ -29,7 +36,8 @@
 
 use std::path::Path;
 
-use fate_meshopt::{overdraw, quantize, remap, simplify, vcache, vfetch};
+use fate_core::lods::{LodStep, ModelLods};
+use fate_meshopt::{lod, overdraw, quantize, remap, simplify, vcache, vfetch};
 use serde_json::{Map, Value, json};
 
 /// The flow's version, stamped on every mesh it wrote. Raise it when the
@@ -82,6 +90,8 @@ pub struct GlbStats {
     pub hulls: u32,
     /// Meshes already at this version, copied unchanged.
     pub already: u32,
+    /// The full model and each LOD ([`optimise_file`]).
+    pub lods: Vec<LodStats>,
 }
 
 impl GlbStats {
@@ -269,6 +279,18 @@ impl Out {
         self.accessors.push(a);
         self.accessors.len() - 1
     }
+
+    /// A list of whole numbers, as `u16` when they fit.
+    fn integers(&mut self, idx: &[u32], target: Option<u64>) -> usize {
+        let (bytes, ty) = match quantize::indices_u16(idx) {
+            Some(s) => (bytes_of(&s, |i| i.to_le_bytes().to_vec()), 5123),
+            None => (bytes_of(idx, |i| i.to_le_bytes().to_vec()), 5125),
+        };
+        let v = self.view(&bytes, None, target);
+        self.accessor(
+            json!({"bufferView": v, "componentType": ty, "count": idx.len(), "type": "SCALAR"}),
+        )
+    }
 }
 
 /// Copies old views and accessors on first use, so whatever the flow does
@@ -308,6 +330,31 @@ impl Copier<'_> {
         let n = out.accessor(acc);
         self.accessors[a] = Some(n);
         n
+    }
+
+    /// Points primitive `p` at copies of its attributes and indices.
+    fn prim(&mut self, out: &mut Out, p: &mut Value) {
+        let attrs: Vec<(String, usize)> = p["attributes"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(k, v)| v.as_u64().map(|a| (k.clone(), a as usize)))
+            .collect();
+        for (k, a) in attrs {
+            p["attributes"][k] = json!(self.accessor(out, a));
+        }
+        if let Some(i) = p["indices"].as_u64() {
+            p["indices"] = json!(self.accessor(out, i as usize));
+        }
+    }
+
+    /// Points `doc`'s images at copies of theirs.
+    fn images(&mut self, out: &mut Out, doc: &mut Value) {
+        for i in 0..self.doc["images"].as_array().map_or(0, Vec::len) {
+            if let Some(v) = self.doc["images"][i]["bufferView"].as_u64() {
+                doc["images"][i]["bufferView"] = json!(self.view(out, v as usize));
+            }
+        }
     }
 }
 
@@ -558,24 +605,7 @@ fn optimise_prim(
         };
         new_attrs.insert(k.into(), json!(a));
     }
-    let ia = match quantize::indices_u16(&idx) {
-        Some(i16s) => {
-            let v = out.view(
-                &bytes_of(&i16s, |i| i.to_le_bytes().to_vec()),
-                None,
-                Some(34963),
-            );
-            out.accessor(json!({"bufferView": v, "componentType": 5123, "count": idx.len(), "type": "SCALAR"}))
-        }
-        None => {
-            let v = out.view(
-                &bytes_of(&idx, |i| i.to_le_bytes().to_vec()),
-                None,
-                Some(34963),
-            );
-            out.accessor(json!({"bufferView": v, "componentType": 5125, "count": idx.len(), "type": "SCALAR"}))
-        }
-    };
+    let ia = out.integers(&idx, Some(34963));
     prim["attributes"] = Value::Object(new_attrs);
     prim["indices"] = json!(ia);
     Ok(PrimStats {
@@ -649,19 +679,11 @@ pub fn optimise_glb(
         let mut new_prims = Vec::new();
         let mut mine = Vec::new();
         for mut p in prims {
+            // Built again on the output ([`add_lods`]); their accessors
+            // are not copied.
+            drop_lods(&mut p);
             if keep {
-                let attrs: Vec<(String, usize)> = p["attributes"]
-                    .as_object()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|(k, v)| v.as_u64().map(|a| (k.clone(), a as usize)))
-                    .collect();
-                for (k, a) in attrs {
-                    p["attributes"][k] = json!(copier.accessor(&mut out, a));
-                }
-                if let Some(i) = p["indices"].as_u64() {
-                    p["indices"] = json!(copier.accessor(&mut out, i as usize));
-                }
+                copier.prim(&mut out, &mut p);
             } else {
                 mine.push(optimise_prim(
                     &doc, &bin, &mut p, &name, ratio, rules, &mut out,
@@ -696,12 +718,7 @@ pub fn optimise_glb(
         }
     }
     // Images keep their bytes.
-    let images = doc["images"].as_array().map_or(0, Vec::len);
-    for i in 0..images {
-        if let Some(v) = doc["images"][i]["bufferView"].as_u64() {
-            new_doc["images"][i]["bufferView"] = json!(copier.view(&mut out, v as usize));
-        }
-    }
+    copier.images(&mut out, &mut new_doc);
     new_doc["accessors"] = Value::Array(out.accessors);
     new_doc["bufferViews"] = Value::Array(out.views);
     new_doc["buffers"] = json!([{ "byteLength": out.bin.len() }]);
@@ -725,17 +742,230 @@ pub fn optimise_glb(
     Ok((glb, stats))
 }
 
-/// [`optimise_glb`] on a file, in place.
+/// The LOD chain's version, part of its stamp. Raise it when the chains
+/// change for the same rules.
+pub const LOD_VERSION: u64 = 1;
+
+/// Most vertices [`lod::deviation`] measures per level.
+const DEVIATION_SAMPLES: usize = 2000;
+
+/// What a chain was built from, so a change of the rules asks for a re-run.
+/// Switch distances are not in it: they apply at load.
+fn lod_key(steps: &[LodStep], rules: &ModelLods) -> String {
+    let levels: Vec<String> = steps
+        .iter()
+        .map(|s| format!("{}@{}m", s.triangles, s.error_m))
+        .collect();
+    format!(
+        "v{LOD_VERSION} {} min {} keep {}",
+        levels.join(" "),
+        rules.min_triangles,
+        rules.keep_below
+    )
+}
+
+fn drop_lods(prim: &mut Value) {
+    if let Some(e) = prim.get_mut("extras").and_then(Value::as_object_mut) {
+        e.remove("fate_lods");
+        if e.is_empty() {
+            prim.as_object_mut().expect("a primitive").remove("extras");
+        }
+    }
+}
+
+/// Whether every primitive of render mesh `m` carries the chain `steps` ask
+/// for.
+pub fn lods_current(doc: &Value, m: usize, steps: &[LodStep], rules: &ModelLods) -> bool {
+    let key = lod_key(steps, rules);
+    doc["meshes"][m]["primitives"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .all(|p| p["extras"]["fate_lods"]["key"].as_str() == Some(&key))
+}
+
+/// A model's numbers at one level, over its render meshes; a mesh without
+/// the level counts with the last one it has.
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub struct LodStats {
+    /// Triangles.
+    pub triangles: u64,
+    /// The largest measured deviation, m.
+    pub deviation_m: f64,
+}
+
+/// [`LodStats`] of the full model and of each of `levels` coarser levels.
+pub fn lod_stats(doc: &Value, levels: usize) -> Vec<LodStats> {
+    let mut out = vec![LodStats::default(); levels + 1];
+    for m in render_meshes(doc) {
+        for p in doc["meshes"][m]["primitives"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            let count = |a: &Value| {
+                a.as_u64()
+                    .and_then(|a| doc["accessors"][a as usize]["count"].as_u64())
+                    .unwrap_or(0)
+                    / 3
+            };
+            let (mut tris, mut dev) = (count(&p["indices"]), 0.0f64);
+            let list = p["extras"]["fate_lods"]["levels"].as_array();
+            for (l, s) in out.iter_mut().enumerate() {
+                if let Some(x) = list
+                    .into_iter()
+                    .flatten()
+                    .find(|x| l > 0 && x["level"].as_u64() == Some(l as u64))
+                {
+                    tris = count(&x["indices"]);
+                    dev = x["deviation_m"].as_f64().unwrap_or(0.0);
+                }
+                s.triangles += tris;
+                s.deviation_m = s.deviation_m.max(dev);
+            }
+        }
+    }
+    out
+}
+
+/// The `extras.fate_lods` of one primitive: its extra vertices and levels,
+/// their accessors written to `out`.
+fn prim_lods(
+    doc: &Value,
+    bin: &[u8],
+    prim: &Value,
+    steps: &[LodStep],
+    rules: &ModelLods,
+    overdraw_threshold: f32,
+    out: &mut Out,
+) -> Result<Value, String> {
+    let pos_a = prim["attributes"]["POSITION"].as_u64().ok_or("POSITION")? as usize;
+    let (pf, _) = read_floats(doc, bin, pos_a)?;
+    let pos: &[[f32; 3]] = pf.as_chunks::<3>().0;
+    let idx = read_indices(
+        doc,
+        bin,
+        prim["indices"].as_u64().ok_or("indices")? as usize,
+    )?;
+    let full = idx.len() / 3;
+    let mut found = json!({ "key": lod_key(steps, rules), "levels": [] });
+    if full < rules.min_triangles as usize {
+        return Ok(found);
+    }
+    let targets: Vec<lod::LodTarget> = steps
+        .iter()
+        .map(|s| lod::LodTarget {
+            triangles: (full as f32 * s.triangles) as usize,
+            error: s.error_m,
+        })
+        .collect();
+    let uf = match prim["attributes"]["TEXCOORD_0"].as_u64() {
+        Some(a) => read_floats(doc, bin, a as usize)?.0,
+        None => Vec::new(),
+    };
+    let nf = match prim["attributes"]["NORMAL"].as_u64() {
+        Some(a) => read_floats(doc, bin, a as usize)?.0,
+        None => Vec::new(),
+    };
+    let chain = lod::simplify_chain(
+        &idx,
+        pos,
+        uf.as_chunks::<2>().0,
+        nf.as_chunks::<3>().0,
+        &targets,
+    );
+    // Positions of the input's vertices, then the extras'.
+    let mut all = pos.to_vec();
+    all.extend(chain.extra.iter().map(|e| pos[e[0] as usize]));
+    let mut last = full;
+    let mut levels = Vec::new();
+    let mut used = 0;
+    for (i, l) in chain.levels.iter().enumerate() {
+        let tris = l.indices.len() / 3;
+        if tris == 0 || tris as f32 > last as f32 * rules.keep_below {
+            continue;
+        }
+        last = tris;
+        let list = vcache::optimize_vertex_cache(&l.indices, all.len());
+        let list = overdraw::optimize_overdraw(&list, &all, overdraw_threshold);
+        used = used.max(list.iter().map(|v| *v as usize + 1).max().unwrap_or(0));
+        let dev = lod::deviation(&idx, &list, &all, DEVIATION_SAMPLES);
+        levels.push(json!({
+            "level": i + 1,
+            "indices": out.integers(&list, Some(34963)),
+            "deviation_m": (f64::from(dev) * 1e5).ceil() / 1e5,
+        }));
+    }
+    let extra = used.saturating_sub(pos.len());
+    if extra > 0 {
+        let flat: Vec<u32> = chain.extra[..extra].iter().flatten().copied().collect();
+        found["extra"] = json!(out.integers(&flat, None));
+    }
+    found["levels"] = Value::Array(levels);
+    Ok(found)
+}
+
+/// `bytes` (a glb through [`optimise_glb`]) with the LOD chain `steps` ask
+/// for on every render primitive. Everything else is copied unchanged, and
+/// a model whose chains are current comes back as it is.
+pub fn add_lods(
+    bytes: &[u8],
+    steps: &[LodStep],
+    rules: &ModelLods,
+    overdraw_threshold: f32,
+) -> Result<Vec<u8>, String> {
+    let (doc, bin) = chunks(bytes)?;
+    let render = render_meshes(&doc);
+    if render.iter().all(|&m| lods_current(&doc, m, steps, rules)) {
+        return Ok(bytes.to_vec());
+    }
+    let mut new_doc = doc.clone();
+    let mut out = Out {
+        bin: Vec::new(),
+        views: Vec::new(),
+        accessors: Vec::new(),
+    };
+    let mut copier = Copier {
+        doc: &doc,
+        bin: &bin,
+        views: vec![None; doc["bufferViews"].as_array().map_or(0, Vec::len)],
+        accessors: vec![None; doc["accessors"].as_array().map_or(0, Vec::len)],
+    };
+    for m in 0..doc["meshes"].as_array().map_or(0, Vec::len) {
+        let prims = new_doc["meshes"][m]["primitives"].as_array_mut();
+        for (i, p) in prims.into_iter().flatten().enumerate() {
+            drop_lods(p);
+            copier.prim(&mut out, p);
+            if render.contains(&m) {
+                let old = &doc["meshes"][m]["primitives"][i];
+                p["extras"]["fate_lods"] =
+                    prim_lods(&doc, &bin, old, steps, rules, overdraw_threshold, &mut out)?;
+            }
+        }
+    }
+    copier.images(&mut out, &mut new_doc);
+    new_doc["accessors"] = Value::Array(out.accessors);
+    new_doc["bufferViews"] = Value::Array(out.views);
+    new_doc["buffers"] = json!([{ "byteLength": out.bin.len() }]);
+    Ok(write_glb(&new_doc, &out.bin))
+}
+
+/// [`optimise_glb`] then [`add_lods`] on a file, in place.
 pub fn optimise_file(
     path: &Path,
     budget_triangles: Option<u64>,
     rules: &MeshOptRules,
+    steps: &[LodStep],
+    lods: &ModelLods,
 ) -> Result<GlbStats, String> {
-    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let (glb, stats) = optimise_glb(&bytes, budget_triangles, rules)
-        .map_err(|e| format!("{}: {e}", path.display()))?;
+    let at = |e: String| format!("{}: {e}", path.display());
+    let bytes = std::fs::read(path).map_err(|e| at(e.to_string()))?;
+    let (glb, mut stats) = optimise_glb(&bytes, budget_triangles, rules).map_err(at)?;
+    let glb = add_lods(&glb, steps, lods, rules.overdraw_threshold).map_err(at)?;
+    stats.bytes.1 = glb.len() as u64;
+    stats.lods = lod_stats(&chunks(&glb)?.0, steps.len());
     if glb != bytes {
-        std::fs::write(path, &glb).map_err(|e| format!("{}: {e}", path.display()))?;
+        std::fs::write(path, &glb).map_err(|e| at(e.to_string()))?;
     }
     Ok(stats)
 }
@@ -823,7 +1053,51 @@ mod tests {
             assert_eq!(glb, bytes, "{rel}: unchanged");
             assert!(s.prims.is_empty(), "{rel}");
             assert_eq!(s.already as usize, render_meshes(&doc).len(), "{rel}");
+            let lods = ModelLods::builtin();
+            let again = add_lods(&bytes, lods.for_path(rel), lods, 1.05).expect("LODs");
+            assert_eq!(again, bytes, "{rel}: its chain is current");
         }
+    }
+
+    #[test]
+    fn lods_are_invisible_to_everything_but_the_renderer() {
+        let bytes = std::fs::read(root().join(RAW_PICKUP)).expect("the model");
+        let (full, _) = optimise_glb(&bytes, None, &rules()).expect("optimised");
+        let lods = ModelLods::builtin();
+        let with = |steps: &[LodStep], b: &[u8]| add_lods(b, steps, lods, 1.05).expect("LODs");
+        let glb = with(&lods.vehicle, &full);
+        let (a, b) = (chunks(&full).expect("in").0, chunks(&glb).expect("out").0);
+        for k in ["nodes", "scenes", "materials", "images", "textures"] {
+            let strip = |v: &Value| {
+                let mut v = v.clone();
+                for x in v.as_array_mut().into_iter().flatten() {
+                    // Images keep their bytes, but their view may move.
+                    x.as_object_mut().expect("object").remove("bufferView");
+                }
+                v
+            };
+            assert_eq!(strip(&a[k]), strip(&b[k]), "{k}");
+        }
+        // The sim reads these: every node, hull and anchor as it was.
+        assert_eq!(shape(&full), shape(&glb));
+        for m in render_meshes(&b) {
+            assert!(lods_current(&b, m, &lods.vehicle, lods), "mesh {m}");
+        }
+        for m in hull_meshes(&b) {
+            assert!(b["meshes"][m]["primitives"][0].get("extras").is_none());
+        }
+        let s = lod_stats(&b, lods.vehicle.len());
+        assert_eq!(s[0].triangles, 3_219);
+        for w in s.windows(2) {
+            assert!(w[1].triangles < w[0].triangles, "{s:?}");
+        }
+        assert_eq!(with(&lods.vehicle, &glb), glb, "idempotent");
+        // Other rules build other chains, and the old ones' data goes.
+        let other = with(&lods.weapon, &glb);
+        assert_ne!(other, glb);
+        assert_eq!(with(&lods.vehicle, &other), glb);
+        // So does running the first step again on a changed mesh.
+        assert_eq!(other, with(&lods.weapon, &full));
     }
 
     #[test]

@@ -129,6 +129,8 @@ struct Tables {
     patterns: BTreeMap<(AccountId, ArchetypeId), PatternRow>,
     vehicles: BTreeMap<VehicleId, VehicleRow>,
     pity: BTreeMap<(AccountId, ActivityId), u16>,
+    link_secrets: BTreeMap<[u8; 16], (AccountId, u64)>,
+    account_links: BTreeMap<(String, String), AccountId>,
     projects: BTreeMap<(AccountId, ProjectId), Vec<(MaterialId, u64)>>,
     worlds: BTreeMap<WorldId, WorldRow>,
     edits: BTreeMap<(WorldId, ChunkCoord), Vec<EditRecord>>,
@@ -236,6 +238,24 @@ impl Db for Tables {
             .filter(|(_, v)| v.owner == owner)
             .map(|(k, v)| (*k, v.clone()))
             .collect()
+    }
+    fn link_secret(&self, secret: &[u8; 16]) -> Option<(AccountId, u64)> {
+        self.link_secrets.get(secret).copied()
+    }
+    fn set_link_secret(&mut self, secret: [u8; 16], link: Option<(AccountId, u64)>) {
+        match link {
+            Some(l) => self.link_secrets.insert(secret, l),
+            None => self.link_secrets.remove(&secret),
+        };
+    }
+    fn account_link(&self, issuer: &str, subject: &str) -> Option<AccountId> {
+        self.account_links
+            .get(&(issuer.to_string(), subject.to_string()))
+            .copied()
+    }
+    fn put_account_link(&mut self, issuer: &str, subject: &str, account: AccountId) {
+        self.account_links
+            .insert((issuer.to_string(), subject.to_string()), account);
     }
     fn pity(&self, owner: AccountId, activity: ActivityId) -> u16 {
         self.pity.get(&(owner, activity)).copied().unwrap_or(0)
@@ -380,6 +400,20 @@ pub struct MemoryStore {
 type R<T> = Result<T, MetaError>;
 
 impl MemoryStore {
+    /// A fresh session for `acc`.
+    fn mint(&self, st: &mut State, acc: AccountId) -> Session {
+        st.session_seq += 1;
+        let n = st.session_seq;
+        let mut b = self.seed.to_le_bytes().to_vec();
+        b.extend_from_slice(&[2u64, acc, n].map(u64::to_le_bytes).concat());
+        let token = xxh3_128(&[xxh3_64(&b).to_le_bytes(), n.to_le_bytes()].concat());
+        st.sessions.insert(token, acc);
+        Session {
+            account: acc,
+            token,
+        }
+    }
+
     /// Builds a store.
     pub fn new(cfg: MemoryConfig) -> Self {
         let t = Tables {
@@ -393,6 +427,8 @@ impl MemoryStore {
             patterns: BTreeMap::new(),
             vehicles: BTreeMap::new(),
             pity: BTreeMap::new(),
+            link_secrets: BTreeMap::new(),
+            account_links: BTreeMap::new(),
             projects: BTreeMap::new(),
             worlds: BTreeMap::new(),
             edits: BTreeMap::new(),
@@ -544,6 +580,18 @@ impl MetaStore for MemoryStore {
                     }
                 }
             }
+            Credential::Oidc { issuer, subject } => {
+                match e.oidc_account(&st.t, &issuer, &subject) {
+                    Some(a) => a,
+                    None => {
+                        // A first sign-in with the provider: an account of its
+                        // own, linked from the start.
+                        let a = e.create_account(&mut st.t, "Player".into(), false)?;
+                        st.t.put_account_link(&issuer, &subject, a);
+                        a
+                    }
+                }
+            }
             Credential::Token(tok) => {
                 let key = format!("token:{tok}");
                 match st.subjects.get(&key) {
@@ -556,16 +604,7 @@ impl MetaStore for MemoryStore {
                 }
             }
         };
-        st.session_seq += 1;
-        let n = st.session_seq;
-        let mut b = self.seed.to_le_bytes().to_vec();
-        b.extend_from_slice(&[2u64, acc, n].map(u64::to_le_bytes).concat());
-        let token = xxh3_128(&[xxh3_64(&b).to_le_bytes(), n.to_le_bytes()].concat());
-        st.sessions.insert(token, acc);
-        Ok(Session {
-            account: acc,
-            token,
-        })
+        Ok(self.mint(st, acc))
     }
 
     async fn account(&self, s: &Session) -> R<AccountView> {
@@ -697,6 +736,30 @@ impl MetaStore for MemoryStore {
         let mut st = self.lock();
         let acc = st.session(s)?;
         self.engine.repair(&mut st.t, req, acc, item)
+    }
+
+    async fn set_display_name(&self, req: RequestId, s: &Session, name: String) -> R<()> {
+        let mut st = self.lock();
+        let acc = st.session(s)?;
+        self.engine.set_display_name(&mut st.t, req, acc, name)
+    }
+
+    async fn begin_link(&self, s: &Session, secret: [u8; 16]) -> R<u64> {
+        let mut st = self.lock();
+        let acc = st.session(s)?;
+        self.engine.begin_link(&mut st.t, acc, secret)
+    }
+
+    async fn link(&self, cred: Credential, secret: [u8; 16]) -> R<Session> {
+        let Credential::Oidc { issuer, subject } = cred else {
+            return Err(MetaError::Unauthorized);
+        };
+        let mut st = self.lock();
+        let st = &mut *st;
+        let acc = self
+            .engine
+            .finish_link(&mut st.t, secret, &issuer, &subject)?;
+        Ok(self.mint(st, acc))
     }
 
     async fn garage(&self, s: &Session) -> R<Vec<VehicleView>> {

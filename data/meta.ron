@@ -66,4 +66,26 @@
     min_wreck_damage: 300,
     frame_scrap_fraction: 0.5,
     scrap_material: "mat.scrap_steel",
+    // Display names and account links (FATE-99, spec 07b §13). A name is
+    // name_min to name_max characters: letters, digits, and single spaces,
+    // '-', '_' or '.' between them, with no leading or trailing space. It
+    // need not be unique: the account id tells players apart. A name is
+    // refused if it contains a blocked word once case is folded, look-alike
+    // digits and symbols are read as letters (0 o, 1 ! i, 3 e, 4 @ a, 5 $ s,
+    // 7 t) and everything else is dropped. The list is a floor, not a
+    // moderation policy: reports and admin renames cover the rest.
+    // link_secret_s: how long a begin_link secret works before the player
+    // must finish signing in with the identity provider.
+    accounts: (
+        name_min: 3,
+        name_max: 20,
+        blocked_words: [
+            // Words that are rarely inside an innocent name; short ones that
+            // are ("cock" in Peacock, "rape" in Grapevine) are left to reports.
+            "fuck", "shit", "cunt", "bitch", "whore", "slut", "nigger", "nigga",
+            "faggot", "retard", "nazi", "hitler", "pussy", "asshole", "wanker",
+            "twat", "kike", "chink",
+        ],
+        link_secret_s: 600,
+    ),
 )

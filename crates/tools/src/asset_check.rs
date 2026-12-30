@@ -21,6 +21,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use fate_core::lods::ModelLods;
 use glam::{Mat3, Mat4, Vec3};
 use serde::Deserialize;
 
@@ -289,7 +290,8 @@ pub fn model_files(root: &Path) -> Vec<(std::path::PathBuf, &'static str)> {
 }
 
 /// The mesh review (FATE-127): every render mesh of every model has been
-/// through `fate-tools mesh-opt` at its current version, and the model is
+/// through `fate-tools mesh-opt` at its current version and has the LOD
+/// chain `data/model_lods.ron` asks for, and the model is
 /// inside its class's triangle, texture and size budget. One line per
 /// problem, and per model its numbers (from the stamps).
 pub fn check_meshes(root: &Path, budgets: &AssetBudgets) -> Vec<(String, MeshReview)> {
@@ -301,7 +303,11 @@ pub fn check_meshes(root: &Path, budgets: &AssetBudgets) -> Vec<(String, MeshRev
                 .unwrap_or(&glb)
                 .to_string_lossy()
                 .to_string();
-            (rel, review(&glb, &budgets.class(class)))
+            let lods = ModelLods::builtin();
+            (
+                rel,
+                review(&glb, &budgets.class(class), lods.class(class), lods),
+            )
         })
         .collect()
 }
@@ -321,9 +327,16 @@ pub struct MeshReview {
     pub bytes: u64,
     /// Render meshes, hull meshes and anchors (the node tree).
     pub tree: (u32, u32, u32),
+    /// The full model and each LOD.
+    pub lods: Vec<crate::mesh_opt::LodStats>,
 }
 
-fn review(glb: &Path, budget: &ClassBudget) -> MeshReview {
+fn review(
+    glb: &Path,
+    budget: &ClassBudget,
+    steps: &[fate_core::lods::LodStep],
+    lods: &ModelLods,
+) -> MeshReview {
     let mut r = MeshReview::default();
     let bytes = match std::fs::read(glb) {
         Ok(b) => b,
@@ -351,6 +364,11 @@ fn review(glb: &Path, budget: &ClassBudget) -> MeshReview {
             ));
             continue;
         }
+        if !crate::mesh_opt::lods_current(&doc, m, steps, lods) {
+            r.findings.push(format!(
+                "mesh {name} has no LOD chain, or one built from other rules than data/model_lods.ron: run fate-tools mesh-opt"
+            ));
+        }
         let s = &doc["meshes"][m]["extras"]["fate_meshopt"];
         let pair = |k: &str, i: usize| s[k][i].as_f64().unwrap_or(0.0);
         r.triangles.0 += pair("triangles", 0) as u64;
@@ -360,6 +378,7 @@ fn review(glb: &Path, budget: &ClassBudget) -> MeshReview {
         ta += pair("acmr", 0) * pair("triangles", 0);
         aa += pair("acmr", 1) * pair("triangles", 1);
     }
+    r.lods = crate::mesh_opt::lod_stats(&doc, steps.len());
     r.acmr = (
         ta / (r.triangles.0.max(1) as f64),
         aa / (r.triangles.1.max(1) as f64),
