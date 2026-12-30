@@ -21,8 +21,8 @@
 # the others target/release/fate-client-native[.exe]. Every package starts
 # the client with --playtest (scene, play mode and title menu from
 # data/playtest.ron; saves in the per-user data folder). The client embeds
-# its data; the vehicle models ship beside it in assets/ (FATE-119), in
-# Contents/Resources on macOS. CREDITS.md ships next to README.txt, so the
+# its data; the models and other streamed assets ship beside it in fate.pak
+# (FATE-65), in Contents/Resources on macOS. CREDITS.md ships next to README.txt, so the
 # CC-BY attribution travels with every download; since FATE-134 it is
 # assembled here from assets/CREDITS.base.md and the *.credit.md row files,
 # exactly as `fate-tools credits-gen` does.
@@ -90,7 +90,7 @@ macos)
 exec "$(dirname "$0")/fate-client-native" --playtest "$@"
 EOF
   chmod +x "$app/Contents/MacOS/Fate" "$app/Contents/MacOS/fate-client-native"
-  scripts/copy-streamed-assets.sh "$app/Contents/Resources"
+  scripts/build-pak.sh desktop "$app/Contents/Resources"
   display="Fate (playtest)"
   [ -n "$version" ] && display=Fate
   cat > "$app/Contents/Info.plist" <<EOF
@@ -134,7 +134,7 @@ windows)
   d="$stage/$name-windows${version:+-x86_64}"
   mkdir -p "$d"
   cp target/release/fate-client-native.exe "$d/"
-  scripts/copy-streamed-assets.sh "$d"
+  scripts/build-pak.sh desktop "$d"
   printf '@echo off\r\nstart "" "%%~dp0fate-client-native.exe" --playtest %%*\r\n' > "$d/Play Fate.bat"
   readme | sed 's/$/\r/' > "$d/README.txt"
   printf 'Double-click "Play Fate.bat". If SmartScreen warns, choose More info, then Run anyway.\r\n' >> "$d/README.txt"
@@ -151,7 +151,7 @@ linux)
     appdir="$stage/Fate.AppDir"
     mkdir -p "$appdir/usr/bin"
     cp target/release/fate-client-native "$appdir/usr/bin/"
-    scripts/copy-streamed-assets.sh "$appdir/usr/bin"
+    scripts/build-pak.sh desktop "$appdir/usr/bin"
     cat > "$appdir/AppRun" <<'EOF'
 #!/bin/sh
 here="$(dirname "$(readlink -f "$0")")"
@@ -184,7 +184,7 @@ EOF
   d="$stage/$name-linux"
   mkdir -p "$d"
   cp target/release/fate-client-native "$d/"
-  scripts/copy-streamed-assets.sh "$d"
+  scripts/build-pak.sh desktop "$d"
   cat > "$d/play.sh" <<'EOF'
 #!/bin/sh
 exec "$(dirname "$0")/fate-client-native" --playtest "$@"

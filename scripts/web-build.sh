@@ -4,7 +4,8 @@
 #   2. wasm-bindgen --target web, with the CLI version Cargo.lock pins, through
 #      scripts/wasm-bindgen.sh (no name section; the named copy alongside);
 #   3. wasm-opt -Oz when it is installed (optional);
-#   4. copies crates/client-web/web/index.html.
+#   4. copies crates/client-web/web/index.html;
+#   5. packs the streamed assets into fate.pak (scripts/build-pak.sh).
 #
 # Usage: scripts/web-build.sh [--dev]
 #   --dev     use the faster `release` profile instead of wasm-release
@@ -47,8 +48,7 @@ else
   echo "note: wasm-opt not found; skipping (optional)"
 fi
 cp crates/client-web/web/index.html crates/client-web/web/coi.js crates/client-web/web/coi-sw.js "$out/"
-scripts/copy-streamed-assets.sh "$out"
-scripts/copy-sim-models.sh "target/wasm32-unknown-unknown/$profile" "$out"
+scripts/build-pak.sh web "target/wasm32-unknown-unknown/$profile" "$out"
 
 raw=$(wc -c <"$wasm" | tr -d ' ')
 gz=$(gzip -9 -c "$wasm" | wc -c | tr -d ' ')

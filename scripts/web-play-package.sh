@@ -2,7 +2,7 @@
 # Assembles the hosted playtest build (FATE-116) from a web build:
 #   scripts/web-play-package.sh [dist/web] [site/play]
 # copies the wasm and JS, the cross-origin isolation worker (coi-sw.js), the
-# vehicle models (assets/vehicles, fetched on demand) and
+# asset pack (fate.pak and its volumes, read on demand) and
 # an index.html that starts the playtest scene (`?playtest=1`, from
 # data/playtest.ron) when the URL has no options. The docs workflow runs it
 # into site/play before deploying GitHub Pages; CI runs it on every PR.
@@ -16,12 +16,11 @@ out=${2:-site/play}
 mkdir -p "$out"
 cp "$src"/fate_client_web.js "$src"/fate_client_web_bg.wasm "$out"/
 cp crates/client-web/web/coi.js crates/client-web/web/coi-sw.js "$out"/
-# The vehicle models, fetched by the client on demand (FATE-119).
-scripts/copy-streamed-assets.sh "$out"
-# The sim's geometry-only models (FATE-132), from the web build.
-[ -d "$src/assets/sim" ] || { echo "no $src/assets/sim (run scripts/copy-sim-models.sh)" >&2; exit 2; }
-mkdir -p "$out/assets/sim"
-cp -R "$src/assets/sim/." "$out/assets/sim/"
+# The streamed assets: the index and its volumes (FATE-65). Volumes of an
+# earlier package have other names.
+[ -f "$src/fate.pak" ] || { echo "no $src/fate.pak (run scripts/build-pak.sh)" >&2; exit 2; }
+rm -f "$out"/fate-vol.*.pak
+cp "$src"/fate.pak "$src"/fate-vol.*.pak "$out"/
 sed 's|<html lang="en">|<html lang="en" data-default-query="?playtest=1">|' \
   crates/client-web/web/index.html > "$out/index.html"
 grep -q 'data-default-query="?playtest=1"' "$out/index.html" \

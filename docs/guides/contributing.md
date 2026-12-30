@@ -50,7 +50,7 @@ feature adds files instead of editing shared ones:
 | A reference page generator | `crates/tools/src/<name>_gen.rs` with `pub fn generate(root)` | A `pub mod` in `lib.rs` and a line in `docs_gen::generate` |
 | A docs page | The page in its folder; to place it, a line in that folder's `.pages` | `nav` in `mkdocs.yml` |
 | A credited asset | `<name>.credit.md` beside it, one table row | A row in `assets/CREDITS.md` (now assembled, not committed) |
-| A streamed model | Its `"assets/....glb"` reference in `data/` | A pattern in `scripts/copy-streamed-assets.sh` |
+| A streamed model | Its `"assets/....glb"` reference in `data/` | A pattern in a packaging script |
 | A golden replay | `<name>.fatereplay`, `.hashes` and an optional one-line `<name>.md` | A row in `tests/golden/README.md` |
 | A generated reference table | Nothing to commit: the docs build runs `docs-gen` | Committed files under `docs/reference/generated/` |
 

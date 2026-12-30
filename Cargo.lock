@@ -1775,6 +1775,7 @@ dependencies = [
  "fate-meta",
  "fate-meta-memory",
  "fate-net",
+ "fate-pak",
  "fate-render",
  "fate-sim",
  "fate-ui",
@@ -1804,6 +1805,7 @@ dependencies = [
  "fate-meta",
  "fate-meta-memory",
  "fate-net",
+ "fate-pak",
  "fate-render",
  "fate-sim",
  "fate-ui",
@@ -1932,6 +1934,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "fate-pak"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "ruzstd",
+ "thiserror 2.0.24",
+ "xxhash-rust",
+ "zstd",
+]
+
+[[package]]
 name = "fate-render"
 version = "0.1.0"
 dependencies = [
@@ -2034,6 +2047,7 @@ dependencies = [
  "fate-meta-memory",
  "fate-meta-spacetime",
  "fate-net",
+ "fate-pak",
  "fate-replay",
  "fate-sim",
  "fate-world",
