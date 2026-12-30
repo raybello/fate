@@ -1,0 +1,17 @@
+// A supply drop pod in a T4 world area (beyond 2,400 m from the settlement;
+// FATE-128 world loot cache): one of its two charges. Pods appear only from T3.
+// Solo claims are capped at Uncommon (07a §6). Every number is tunable.
+(
+    version: 1,
+    source: "salvage.supply.t4",
+    fixed: [
+        (material: "mat.polymer", amount: (4, 8)),
+        (material: "mat.copper_wire", amount: (4, 8)),
+        (material: "mat.glass", amount: (3, 5)),
+    ],
+    drops: (base: 1, per_drop: 0, max: 1),
+    entries: [
+        (weight: 60, pool: ["tire.all_terrain", "tire.street", "panel.armour_*"], rarity: Some(Weights({Common: 10, Uncommon: 90}))),
+        (weight: 40, pool: ["mat.scrap_steel"], amount: Some((4, 8))),
+    ],
+)

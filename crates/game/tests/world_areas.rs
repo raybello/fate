@@ -131,3 +131,47 @@ fn a_kill_in_an_area_claims_its_tier_table() {
         ledger.kills
     );
 }
+
+#[test]
+fn a_crate_empties_once_and_a_player_world_remembers_it() {
+    use fate_game::items::Inventory;
+    use fate_game::scavenge::SalvageNode;
+    use fate_game::scenarios::CRATE_ID;
+    use fate_game::world_caches::{Cache, LootedCaches};
+    let mut app = run("test.world.caches");
+    assert!(
+        app.world.query::<&Cache>().iter(&app.world).count() > 5,
+        "caches placed from seed"
+    );
+    let node = app
+        .world
+        .query::<(&Cache, &SalvageNode)>()
+        .iter(&app.world)
+        .find(|(c, _)| c.id == CRATE_ID)
+        .map(|(_, n)| n.clone())
+        .expect("the crate");
+    assert_eq!(node.table, "salvage.crate.t1");
+    assert_eq!(node.left(), 0, "emptied");
+    assert!(
+        app.world.resource::<Inventory>().total_grams() > 0,
+        "loot landed"
+    );
+    assert!(app.world.resource::<LootedCaches>().ids.contains(&CRATE_ID));
+
+    // A player world built again with that set spawns the crate emptied.
+    let looted = app.world.resource::<LootedCaches>().clone();
+    let mut s = scenarios::make("test.world.caches").expect("registered");
+    let mut again = App::new();
+    again.world.insert_resource(LootedCaches {
+        persist: true,
+        ..looted
+    });
+    s.build(&mut again, 1);
+    let left = again
+        .world
+        .query::<(&Cache, &SalvageNode)>()
+        .iter(&again.world)
+        .find(|(c, _)| c.id == CRATE_ID)
+        .map(|(_, n)| n.left());
+    assert_eq!(left, Some(0));
+}

@@ -1,0 +1,21 @@
+// Stripping an abandoned van in a T3 world area or beside a point of interest
+// 1,600 to 2,400 m from the settlement (FATE-128 world loot cache): one of its three
+// charges. The fixed lines are salvage.wreck's, times 1.5; a tyre now and then.
+// Solo claims are capped at Uncommon (07a §6). Every number is tunable.
+(
+    version: 1,
+    source: "salvage.abandoned.t3",
+    fixed: [
+        (material: "mat.scrap_steel", amount: (12, 22)),
+        (material: "mat.rubber", amount: (3, 8)),
+        (material: "mat.copper_wire", amount: (0, 3)),
+        (material: "mat.polymer", amount: (2, 3)),
+    ],
+    drops: (base: 1, per_drop: 0, max: 1),
+    entries: [
+        (weight: 10, pool: ["mat.glass"], amount: Some((1, 2))),
+        (weight: 12, pool: ["tire.all_terrain", "tire.street"], rarity: Some(Weights({Common: 50, Uncommon: 50}))),
+        // Nothing.
+        (weight: 78, pool: ["mat.glass"], amount: Some((0, 0))),
+    ],
+)

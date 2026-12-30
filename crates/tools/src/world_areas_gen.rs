@@ -96,11 +96,16 @@ pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
     );
 
     let drops = drops_page(root, &f)?;
+    let caches = caches_page(root, &f)?;
 
     Ok(vec![
         GeneratedFile {
             path: format!("{GENERATED_DIR}/world-areas-drops.md"),
             contents: drops,
+        },
+        GeneratedFile {
+            path: format!("{GENERATED_DIR}/world-areas-caches.md"),
+            contents: caches,
         },
         GeneratedFile {
             path: format!("{GENERATED_DIR}/world-areas-tiers.md"),
@@ -111,6 +116,115 @@ pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
             contents: kinds,
         },
     ])
+}
+
+/// One roll of a table: picks, the chance a pick is a part, the chance it
+/// is an Uncommon part (solo claims cap anything higher at Uncommon), and
+/// the expected material units (fixed lines plus picks).
+fn stats(table: &LootTableFile) -> (f32, f32, f32, f32) {
+    let picks = table.drops.base.min(table.drops.max) as f32;
+    let w: f32 = table.entries.iter().map(|e| e.weight as f32).sum();
+    let mut p_part = 0.0;
+    let mut p_unc = 0.0;
+    let mut units: f32 = table
+        .fixed
+        .iter()
+        .map(|l| 0.5 * (l.amount.0 + l.amount.1) as f32)
+        .sum();
+    for e in &table.entries {
+        let share = e.weight as f32 / w;
+        if let Some((lo, hi)) = e.amount {
+        units += picks * share * 0.5 * (lo + hi) as f32;
+        } else {
+        p_part += share;
+        // Solo claims are capped at Uncommon: anything above it
+        // counts as Uncommon here.
+        p_unc += share
+            * match &e.rarity {
+            Some(RarityPick::Weights(m)) => {
+                let tot: u32 = m.values().sum();
+                let up: u32 = m
+                .iter()
+                .filter(|(r, _)| **r != Rarity::Common)
+                .map(|(_, v)| *v)
+                .sum();
+                up as f32 / tot.max(1) as f32
+            }
+            Some(RarityPick::Fixed(r)) => (*r != Rarity::Common) as u8 as f32,
+            // data/rarity.ron's generic weights: Common 60 of 100.
+            _ => 0.4,
+            };
+        }
+    }
+    (picks, p_part, p_unc, units)
+}
+
+/// Reads one loot table file.
+fn read_table(root: &Path, file: &str) -> Result<LootTableFile, DocsGenError> {
+    let path = root.join(format!("data/loot/{file}.ron"));
+    let text = std::fs::read_to_string(&path).map_err(|e| DocsGenError::Data {
+        path: path.clone(),
+        message: e.to_string(),
+    })?;
+    ron::from_str(&text).map_err(|e| DocsGenError::Data {
+        path,
+        message: e.to_string(),
+    })
+}
+
+/// What each cache gives, by kind and tier: charges, part chance and
+/// materials per charge and per cache.
+fn caches_page(root: &Path, f: &AreasFile) -> Result<String, DocsGenError> {
+    let mut out = String::from(BANNER);
+    out.push_str("<!-- Source: data/world_areas.ron (caches), data/caches/*.ron, data/loot/cache_*.ron -->\n\n");
+    out.push_str("| Cache | Tier | Table | Charges | Part a charge | Uncommon part a charge | Materials a charge | Parts a cache | Materials a cache |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n");
+    for k in &f.caches.kinds {
+        let charges = fate_game::world_caches::prefab(&k.prefab)
+            .and_then(|p| p.salvage.as_ref())
+            .map_or(1, |s| s.charges) as f32;
+        for (i, t) in f.tiers.iter().enumerate().skip(k.min_tier) {
+            let file = format!("{}_t{}", k.prefab, i + 1);
+            let table = read_table(root, &file)?;
+            let (picks, p_part, p_unc, units) = stats(&table);
+            let _ = writeln!(
+                out,
+                "| {} | {} | `{}{}` | {charges:.0} | {:.1} % | {:.1} % | {units:.1} | {:.2} | {:.0} |",
+                k.kind.name(),
+                t.name,
+                k.table,
+                t.loot_suffix,
+                (1.0 - (1.0 - p_part).powf(picks)) * 100.0,
+                (1.0 - (1.0 - p_unc).powf(picks)) * 100.0,
+                charges * picks * p_part,
+                charges * units,
+            );
+        }
+    }
+    let per = |k: &fate_game::world_caches::CacheKindDef| {
+        format!(
+            "{}: {:.0} % of nests, {:.0} % of patrols, {:.0} % of hot zones, {} beside each point of interest{}",
+            k.kind.name(),
+            k.per_area.0 * 100.0,
+            k.per_area.1 * 100.0,
+            k.per_area.2 * 100.0,
+            k.per_poi,
+            if k.min_tier > 0 {
+                format!(", from {} out", f.tiers[k.min_tier].name)
+            } else {
+                String::new()
+            }
+        )
+    };
+    let lines: Vec<String> = f.caches.kinds.iter().map(per).collect();
+    let _ = writeln!(
+        out,
+        "\nPlacement, {} to {} m from the area or point, at least {} m apart: {}.",
+        f.caches.ring_m.0,
+        f.caches.ring_m.1,
+        f.caches.min_gap_m,
+        lines.join("; ")
+    );
+    Ok(out)
 }
 
 /// What one kill in each tier gives, from `data/loot/hollow_drone_t*.ron`:
@@ -131,49 +245,8 @@ fn drops_page(root: &Path, f: &AreasFile) -> Result<String, DocsGenError> {
             .strip_prefix("enemy.")
             .unwrap_or(&source)
             .replace('.', "_");
-        let path = root.join(format!("data/loot/{file}.ron"));
-        let text = std::fs::read_to_string(&path).map_err(|e| DocsGenError::Data {
-            path: path.clone(),
-            message: e.to_string(),
-        })?;
-        let table: LootTableFile = ron::from_str(&text).map_err(|e| DocsGenError::Data {
-            path: path.clone(),
-            message: e.to_string(),
-        })?;
-        let picks = table.drops.base.min(table.drops.max) as f32;
-        let w: f32 = table.entries.iter().map(|e| e.weight as f32).sum();
-        let mut p_part = 0.0;
-        let mut p_unc = 0.0;
-        let mut units: f32 = table
-            .fixed
-            .iter()
-            .map(|l| 0.5 * (l.amount.0 + l.amount.1) as f32)
-            .sum();
-        for e in &table.entries {
-            let share = e.weight as f32 / w;
-            if let Some((lo, hi)) = e.amount {
-                units += picks * share * 0.5 * (lo + hi) as f32;
-            } else {
-                p_part += share;
-                // Solo claims are capped at Uncommon: anything above it
-                // counts as Uncommon here.
-                p_unc += share
-                    * match &e.rarity {
-                        Some(RarityPick::Weights(m)) => {
-                            let tot: u32 = m.values().sum();
-                            let up: u32 = m
-                                .iter()
-                                .filter(|(r, _)| **r != Rarity::Common)
-                                .map(|(_, v)| *v)
-                                .sum();
-                            up as f32 / tot.max(1) as f32
-                        }
-                        Some(RarityPick::Fixed(r)) => (*r != Rarity::Common) as u8 as f32,
-                        // data/rarity.ron's generic weights: Common 60 of 100.
-                        _ => 0.4,
-                    };
-            }
-        }
+        let table = read_table(root, &file)?;
+        let (picks, p_part, p_unc, units) = stats(&table);
         let part_kill = 1.0 - (1.0 - p_part).powf(picks);
         let unc_kill = 1.0 - (1.0 - p_unc).powf(picks);
         let (lo, hi) = f.count(AreaKind::Nest, i);

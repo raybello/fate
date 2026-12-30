@@ -1,0 +1,18 @@
+// A salvage crate in a T3 world area or beside a point of interest 1,600 to 2,400 m
+// from the settlement (FATE-128 world loot cache): one charge. Solo claims
+// are capped at Uncommon (07a §6). Every number is tunable.
+(
+    version: 1,
+    source: "salvage.crate.t3",
+    fixed: [
+        (material: "mat.scrap_steel", amount: (8, 12)),
+        (material: "mat.copper_wire", amount: (2, 5)),
+    ],
+    drops: (base: 2, per_drop: 0, max: 2),
+    entries: [
+        (weight: 55, pool: ["mat.polymer", "mat.glass"], amount: Some((2, 4))),
+        (weight: 30, pool: ["tire.all_terrain", "tire.street", "panel.armour_*"], rarity: Some(Weights({Common: 50, Uncommon: 50}))),
+        // Nothing.
+        (weight: 15, pool: ["mat.glass"], amount: Some((0, 0))),
+    ],
+)
