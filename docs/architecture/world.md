@@ -1137,6 +1137,8 @@ where $\rho$ is `per_ha`, $A$ the cell's area in hectares (0.1024), $f$ the spec
 
 *`cargo run --release -p fate-world --example foliage_map -- 26 map.png 4096`.* The client also tints every plant a little (brightness ±12 %, slightly towards yellow or green, from a hash of its cell and index), so no two trees of a species look the same. `variants_keep_to_their_own_areas` checks that most 512 m blocks are mostly one variant.
 
+**Cost of the variants.** With all 19 species, the web sandbox runs at 10.0 ms main-thread p50 and 18.0 ms p99, with 1 missed vsync in 1,770 frames and an interval p99 of 16.7 ms. That is against 9.4 ms and 15.9 ms with the first 8 species. The frames over 16.7 ms are terrain streaming in this open-world drive (`terrain::terrain_pre` 14 ms and client terrain 5 ms on those frames, natively), not foliage. The client places at most two new foliage cells a frame, nearest first, and rebuilds a cell's transforms from its cached placement when the origin shifts or a dig removes something.
+
 **Colliders.** Trees get an upright capsule (their trunk), boulders a ball, slabs a box turned with the model; bushes have none. The simulation keeps them only for cells within 56 m of a focus body (the terrain collider reach and its margin), so the physics world holds a few hundred static colliders at a time, wherever the player goes.
 
 **Digging removes the plants it reaches.** A removing edit that reaches a plant's base (`root_m`, 0.4 m under it) removes it, on every machine, because every machine applies the same edits in the same order. Filling does not. A removed plant stays removed when its cell leaves and comes back.
