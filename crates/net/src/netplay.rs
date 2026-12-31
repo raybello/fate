@@ -25,6 +25,7 @@ use fate_game::rewind::{self, RemotePartOffset, RewindState};
 use fate_game::vehicle::Vehicles;
 use fate_sim::{BodyState, PhysicsWorld};
 
+use crate::activity::ActivityView;
 use crate::config::NetConfig;
 use crate::entity::NetId;
 use crate::events::{Event, build_hash};
@@ -164,6 +165,7 @@ pub struct NetPlay {
     near: std::collections::BTreeSet<NetId>,
     world_pieces: Vec<Option<Vec<u8>>>,
     world_loaded: Option<u32>,
+    activity: ActivityView,
 }
 
 impl NetPlay {
@@ -202,6 +204,7 @@ impl NetPlay {
             near: Default::default(),
             world_pieces: Vec::new(),
             world_loaded: None,
+            activity: ActivityView::default(),
         }
     }
 
@@ -280,6 +283,11 @@ impl NetPlay {
         self.playing_from
     }
 
+    /// The activity's state, read-only: what its HUD shows (FATE-63).
+    pub fn activity(&self) -> &ActivityView {
+        &self.activity
+    }
+
     /// Why the server dropped this client, if it did.
     pub fn kicked(&self) -> Option<&str> {
         self.kicked.as_deref()
@@ -323,6 +331,10 @@ impl NetPlay {
             } => {
                 self.playing_from = Some(*playing_from);
                 self.playing_until = *playing_until;
+            }
+            Event::ActivityState(state) => {
+                let at = self.overlay.server_tick.max(0.0) as u32;
+                self.activity.receive((**state).clone(), at);
             }
             Event::Kick { reason } => self.kicked = Some(format!("{reason:?}")),
             Event::Damage {

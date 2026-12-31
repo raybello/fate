@@ -2,6 +2,7 @@
 //!
 //! - [`bits`]: the bit packer every message is written with.
 //! - [`ack`]: seq/ack bookkeeping for the 9-byte datagram header.
+//! - [`activity`]: the activity-state record a HUD reads (FATE-63).
 //! - [`config`]: rates, budgets and quantisation from `data/net.ron`.
 //! - [`entity`]: entity records, physical and quantised.
 //! - [`interp`]: remote vehicle interpolation and local part wobble
@@ -22,6 +23,7 @@
 //! Sockets are FATE-55 (transport). See `docs/architecture/net-protocol.md`.
 
 pub mod ack;
+pub mod activity;
 pub mod bits;
 pub mod config;
 pub mod entity;

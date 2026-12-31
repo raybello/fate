@@ -135,6 +135,14 @@ player's line names the vehicle in their join token and whether it was wrecked, 
 is capped at `matches.max_contribution` in `data/economy.ron`, because the store refuses a report with
 more.
 
+`hud_state` (defaulted) adds what the activity's HUD shows to the generic
+activity record: the server fills the phase and a line per player (team,
+score, connected), and the rules add team scores, kills and deaths, roles,
+the quota, the wave clock, the kill feed and their own fields. `NetLink`
+sends the record reliably when it changes ([Net protocol: Activity
+state](net-protocol.md#activity-state-protocol-4)). `WreckRules` fills team
+scores, kills, deaths and the last six wrecks.
+
 ### Dropping and coming back
 
 | What happens | Result |

@@ -148,7 +148,7 @@ sequenceDiagram
   participant C as Client (NetPlay + its own scene)
   participant L as NetLink
   participant S as ActivityServer
-  C->>L: Join {protocol 3, build hash, token}
+  C->>L: Join {protocol 4, build hash, token}
   L->>S: LinkEvent::Join
   S-->>L: Reply::Accepted {slot}
   L-->>C: JoinAccepted {slot, own vehicle id, activity, seed}

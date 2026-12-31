@@ -13,7 +13,7 @@
 use fate_game::save::{MemoryStore, SaveError, SaveStore};
 use fate_world::persist::{
     Append, ChunkKey, EditRecord, MemoryWorldStore, StoreError, StoredChunk, WorldId, WorldKind,
-    WorldMeta, WorldStore,
+    WorldMeta, WorldProfile, WorldStore,
 };
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
@@ -220,8 +220,9 @@ impl WorldStore for IdbWorldStore {
         seed: u64,
         gen_version: u32,
         kind: WorldKind,
+        profile: WorldProfile,
     ) -> Result<WorldId, StoreError> {
-        let id = self.cache.create_world(seed, gen_version, kind)?;
+        let id = self.cache.create_world(seed, gen_version, kind, profile)?;
         self.put_meta(&id)?;
         Ok(id)
     }

@@ -10,7 +10,7 @@ use fate_core::math::{EulerRot, I64Vec3};
 use fate_core::{Quat, Vec3, WorldPos};
 use fate_world::persist::{
     self, EditRecord, FileWorldStore, GEN_VERSION, MemoryWorldStore, RECORD_BYTES, SaveRules,
-    SavedWorld, StoreError, WorldKind, WorldStore,
+    SavedWorld, StoreError, WorldKind, WorldProfile, WorldStore,
 };
 use fate_world::worldgen::Generator;
 use fate_world::{Brush, ChunkCoord, Edit, EditOp, Material, WorldData};
@@ -92,7 +92,9 @@ fn hashes(w: &WorldData, cs: &[ChunkCoord]) -> Vec<u64> {
 
 /// A new player world in `store`, loaded over the region.
 fn new_world(store: &mut dyn WorldStore, kind: WorldKind) -> WorldData {
-    let id = store.create_world(SEED, GEN_VERSION, kind).expect("create");
+    let id = store
+        .create_world(SEED, GEN_VERSION, kind, WorldProfile::Mission)
+        .expect("create");
     let meta = store.world(&id).expect("read").expect("exists");
     let mut w = WorldData::persistent(Box::new(Generator::new(SEED)), SavedWorld::new(meta));
     for c in region() {
@@ -274,7 +276,12 @@ fn an_offline_journal_catches_up() {
 fn activity_maps_keep_no_edits_and_other_generators_refuse_to_load() {
     let mut store = MemoryWorldStore::default();
     let id = store
-        .create_world(SEED, GEN_VERSION, WorldKind::Activity)
+        .create_world(
+            SEED,
+            GEN_VERSION,
+            WorldKind::Activity,
+            WorldProfile::Mission,
+        )
         .expect("create");
     let r = store.append_edits(&id, I64Vec3::ZERO, 0, &[EditRecord([0; 16])]);
     assert_eq!(r, Err(StoreError::Activity(id.clone())));
@@ -284,7 +291,12 @@ fn activity_maps_keep_no_edits_and_other_generators_refuse_to_load() {
     assert!(w.saved.is_none());
     // Another generator version refuses to load.
     let old = store
-        .create_world(SEED, GEN_VERSION + 1, WorldKind::PlayerWorld)
+        .create_world(
+            SEED,
+            GEN_VERSION + 1,
+            WorldKind::PlayerWorld,
+            WorldProfile::Mission,
+        )
         .expect("create");
     assert!(matches!(
         SavedWorld::open(&mut store, &old),
@@ -296,7 +308,12 @@ fn activity_maps_keep_no_edits_and_other_generators_refuse_to_load() {
 fn sequence_numbers_follow_the_seam() {
     let mut store = MemoryWorldStore::default();
     let id = store
-        .create_world(1, GEN_VERSION, WorldKind::PlayerWorld)
+        .create_world(
+            1,
+            GEN_VERSION,
+            WorldKind::PlayerWorld,
+            WorldProfile::Mission,
+        )
         .expect("create");
     let c = I64Vec3::new(2, 0, -1);
     let rec = |b: u8| EditRecord([b; 16]);
@@ -353,7 +370,12 @@ fn the_budgets_hold() {
     let _ = std::fs::remove_dir_all(&dir);
     let mut file = FileWorldStore::new(&dir);
     let id = file
-        .create_world(SEED, GEN_VERSION, WorldKind::PlayerWorld)
+        .create_world(
+            SEED,
+            GEN_VERSION,
+            WorldKind::PlayerWorld,
+            WorldProfile::Mission,
+        )
         .expect("create");
     let recs: Vec<EditRecord> = session(1000)
         .iter()
@@ -415,4 +437,36 @@ fn the_budgets_hold() {
     assert!(mean <= 12_000.0, "snapshots average {mean} B");
     assert!(log <= 64_000, "1,000 edits take {log} B");
     assert!(best <= 3.0, "loading takes {best} ms");
+}
+
+/// FATE-128: a world records which terrain its seed makes, in memory and on
+/// disk, and a header saved before profiles were recorded reads as a
+/// mission world.
+#[test]
+fn a_world_keeps_its_profile_and_older_saves_are_missions() {
+    use fate_world::ChunkSource;
+    let dir = std::env::temp_dir().join(format!("fate-persist-profile-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut mem = MemoryWorldStore::default();
+    let mut file = FileWorldStore::new(&dir);
+    for (name, store) in [
+        ("memory", &mut mem as &mut dyn WorldStore),
+        ("file", &mut file),
+    ] {
+        for profile in [WorldProfile::Mission, WorldProfile::OpenWorld] {
+            let id = store
+                .create_world(SEED, GEN_VERSION, WorldKind::PlayerWorld, profile)
+                .expect("create");
+            let meta = store.world(&id).expect("read").expect("exists");
+            assert_eq!(meta.profile, profile, "{name}");
+            let g = meta.generator();
+            assert_eq!(g.profile(), profile, "{name}");
+            assert_eq!(g.is_open_world(), profile == WorldProfile::OpenWorld);
+        }
+    }
+    let old = "(id: (\"local-1\"), seed: 7, gen_version: 2, kind: PlayerWorld)";
+    let meta: persist::WorldMeta = ron::from_str(old).expect("an older header");
+    assert_eq!(meta.profile, WorldProfile::Mission);
+    assert!(!meta.generator().is_open_world());
+    let _ = std::fs::remove_dir_all(&dir);
 }

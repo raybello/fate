@@ -111,6 +111,40 @@ fn a_crater_is_kept_in_the_store_and_read_back() {
     assert_ne!(made, id);
 }
 
+/// FATE-128: the store keeps a world's profile, and a mission scene given an
+/// open world's id makes its own world rather than open ground it does not
+/// have.
+#[test]
+fn the_store_keeps_the_profile_and_a_mission_skips_an_open_world() {
+    use fate_world::persist::{GEN_VERSION, WorldKind, WorldProfile, WorldStore};
+    let meta = store();
+    let s = pollster::block_on(meta.sign_in(Credential::Dev {
+        subject: "world-profile".into(),
+        display_name: "World".into(),
+    }))
+    .expect("sign in");
+    let mut ws = MetaWorldStore::new(&meta, s, 1);
+    let mut ids = Vec::new();
+    for profile in [WorldProfile::Mission, WorldProfile::OpenWorld] {
+        let id = ws
+            .create_world(9, GEN_VERSION, WorldKind::PlayerWorld, profile)
+            .expect("create");
+        let m = ws.world(&id).expect("read").expect("exists");
+        assert_eq!(m.profile, profile);
+        ids.push(id);
+    }
+    let mut app = mission();
+    let mine = fate_game::terrain::attach_world_store(&mut app, &mut ws, Some(&ids[0]))
+        .expect("the mission world");
+    assert_eq!(mine, ids[0]);
+    let mut app = mission();
+    let other = fate_game::terrain::attach_world_store(&mut app, &mut ws, Some(&ids[1]))
+        .expect("a new world");
+    assert!(!ids.contains(&other));
+    let m = ws.world(&other).expect("read").expect("exists");
+    assert_eq!(m.profile, WorldProfile::Mission);
+}
+
 /// FATE-128: the store's time reaches the player world on attach, carried
 /// forward by the ticks, and comes back on each flush; a local store has
 /// none, so loot caches never refill by the device's clock.

@@ -61,6 +61,7 @@ mod m2_capture;
 mod map_capture;
 mod mission_capture;
 mod nav_capture;
+mod orbit_capture;
 mod perf_capture;
 mod pipes_capture;
 mod pumps_capture;
@@ -319,6 +320,10 @@ struct Args {
     /// headless into this folder, then exit.
     #[arg(long, value_name = "DIR")]
     camera_aim_capture: Option<PathBuf>,
+    /// Capture the orbit aim rig's pitch sweeps, close-range lock GIF and
+    /// stills (FATE-158 orbit pitch) headless into this folder, then exit.
+    #[arg(long, value_name = "DIR")]
+    orbit_pitch_capture: Option<PathBuf>,
     /// Capture FATE-158's objective cue stills, GIFs and cost headless into
     /// this folder, then exit.
     #[arg(long, value_name = "DIR")]
@@ -408,7 +413,11 @@ struct Args {
     /// inventory, workbench, garage, credits); for screenshots.
     #[arg(long, value_name = "SCREEN")]
     menu_screen: Option<String>,
-    /// HUD: `game` (from the scenario), `demo` (representative values) or `off`.
+    /// HUD: `game` (from the scenario), `demo` (representative values),
+    /// `activity_quarry`, `activity_brawl` or `activity_board` (a
+    /// representative activity HUD over the game's, FATE-63),
+    /// `activity_held` (the match's, scoreboard held, for recordings) or
+    /// `off`.
     #[arg(long, default_value = "game")]
     hud: String,
     /// Play mode: write the recorded inputs here on exit, for
@@ -713,6 +722,7 @@ impl Client {
         // The HUD replaces the debug overlay unless asked for (--hud off).
         demo.show_overlay = !ui.show_hud;
         ui.demo_hud = self.args.hud == "demo";
+        ui.activity_preview = self.args.hud.strip_prefix("activity_").map(str::to_string);
         let mut viewer = viewer;
         if let Some(v) = viewer.as_mut() {
             // The HUD shows the scene's own vehicle, not the one followed.
@@ -1662,6 +1672,9 @@ fn main() -> Result<()> {
     }
     if let Some(dir) = &args.camera_aim_capture {
         return aim_capture::run_modes(dir);
+    }
+    if let Some(dir) = &args.orbit_pitch_capture {
+        return orbit_capture::run(dir);
     }
     if let Some(dir) = &args.cue_capture {
         return cue_capture::run(dir);

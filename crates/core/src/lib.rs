@@ -18,6 +18,7 @@ pub mod hash;
 pub mod input;
 pub mod jobs;
 pub mod lods;
+pub mod orbit_rig;
 pub mod origin;
 pub mod presentation;
 pub mod prof;

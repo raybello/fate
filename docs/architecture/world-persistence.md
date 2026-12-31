@@ -57,7 +57,7 @@ Island records are made only by the simulation; a server must refuse one from a 
 
 ```rust
 pub trait WorldStore {
-    fn create_world(&mut self, seed: u64, gen_version: u32, kind: WorldKind) -> Result<WorldId, StoreError>;
+    fn create_world(&mut self, seed: u64, gen_version: u32, kind: WorldKind, profile: WorldProfile) -> Result<WorldId, StoreError>;
     fn world(&mut self, id: &WorldId) -> Result<Option<WorldMeta>, StoreError>;
     fn chunks(&mut self, id: &WorldId) -> Result<Vec<ChunkKey>, StoreError>;
     fn append_edits(&mut self, id: &WorldId, chunk: ChunkKey, from_seq: u64, edits: &[EditRecord]) -> Result<Append, StoreError>;
