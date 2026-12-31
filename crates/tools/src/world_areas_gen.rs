@@ -97,6 +97,7 @@ pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
 
     let drops = drops_page(root, &f)?;
     let caches = caches_page(root, &f)?;
+    let world_loot = world_loot_page(root, &f)?;
 
     Ok(vec![
         GeneratedFile {
@@ -106,6 +107,10 @@ pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
         GeneratedFile {
             path: format!("{GENERATED_DIR}/world-areas-caches.md"),
             contents: caches,
+        },
+        GeneratedFile {
+            path: format!("{GENERATED_DIR}/world-loot.md"),
+            contents: world_loot,
         },
         GeneratedFile {
             path: format!("{GENERATED_DIR}/world-areas-tiers.md"),
@@ -157,6 +162,149 @@ fn stats(table: &LootTableFile) -> (f32, f32, f32, f32) {
         }
     }
     (picks, p_part, p_unc, units)
+}
+
+/// `data/rarity.ron`'s generic drop weights, by tier.
+fn generic_weights(root: &Path) -> Result<Vec<(Rarity, u32)>, DocsGenError> {
+    #[derive(serde::Deserialize)]
+    struct Tier {
+        tier: Rarity,
+        generic_drop_weight: u32,
+    }
+    #[derive(serde::Deserialize)]
+    struct File {
+        tiers: Vec<Tier>,
+    }
+    let path = root.join("data/rarity.ron");
+    let text = std::fs::read_to_string(&path).map_err(|e| DocsGenError::Data {
+        path: path.clone(),
+        message: e.to_string(),
+    })?;
+    let f: File = ron::from_str(&text).map_err(|e| DocsGenError::Data {
+            path,
+            message: e.to_string(),
+        })?;
+    Ok(f.tiers
+        .into_iter()
+        .map(|t| (t.tier, t.generic_drop_weight))
+        .collect())
+}
+
+/// One roll of `table` by rarity: rolls, expected Common and Uncommon parts
+/// (a solo claim lowers anything above Uncommon to Uncommon, 07a §6), and
+/// expected material units.
+fn rarity_stats(table: &LootTableFile, generic: &[(Rarity, u32)]) -> (f32, f32, f32, f32) {
+    let picks = table.drops.base.min(table.drops.max) as f32;
+    let w: f32 = table.entries.iter().map(|e| e.weight as f32).sum();
+    let common_share = |weights: &mut dyn Iterator<Item = (Rarity, u32)>| {
+        let (mut c, mut all) = (0u32, 0u32);
+        for (r, v) in weights {
+            all += v;
+            if r == Rarity::Common {
+                c += v;
+            }
+        }
+        c as f32 / all.max(1) as f32
+    };
+    let (mut common, mut uncommon) = (0.0, 0.0);
+    let mut units: f32 = table
+        .fixed
+        .iter()
+        .map(|l| 0.5 * (l.amount.0 + l.amount.1) as f32)
+        .sum();
+    for e in &table.entries {
+        let share = e.weight as f32 / w.max(1.0);
+        if let Some((lo, hi)) = e.amount {
+            units += picks * share * 0.5 * (lo + hi) as f32;
+            continue;
+        }
+        let c = match &e.rarity {
+            Some(RarityPick::Weights(m)) => common_share(&mut m.iter().map(|(r, v)| (*r, *v))),
+            Some(RarityPick::Fixed(r)) => f32::from(u8::from(*r == Rarity::Common)),
+            _ => common_share(&mut generic.iter().copied()),
+        };
+        common += picks * share * c;
+        uncommon += picks * share * (1.0 - c);
+    }
+    (picks, common, uncommon, units)
+}
+
+/// Every world loot source (each cache and container kind, and a Hollow
+/// kill) by tier: what one open gives, by rarity, with a chart.
+fn world_loot_page(root: &Path, f: &AreasFile) -> Result<String, DocsGenError> {
+    let generic = generic_weights(root)?;
+    let mut out = String::from(BANNER);
+    out.push_str("<!-- Source: data/world_areas.ron, data/caches/*.ron, data/loot/cache_*.ron, data/loot/hollow_drone_t*.ron, data/rarity.ron -->\n\n");
+    out.push_str("| Source | Tier | Table | Opens | Rolls an open | Materials an open (units) | Common parts an open | Uncommon parts an open | Parts in all |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n");
+    let mut pts = Vec::new();
+    let mut row = |out: &mut String,
+                   name: &str,
+                   tier: &str,
+                   table: &str,
+                   opens: f32,
+                   t: &LootTableFile| {
+        let (picks, c, u, units) = rarity_stats(t, &generic);
+        let _ = writeln!(
+            out,
+            "| {name} | {tier} | `{table}` | {opens:.0} | {picks:.0} | {units:.1} | {c:.2} | {u:.2} | {:.2} |",
+            opens * (c + u)
+        );
+        for (r, v) in [("Common", c), ("Uncommon", u)] {
+            pts.push(format!(
+                "{{\"source\": \"{name}\", \"tier\": \"{tier}\", \"rarity\": \"{r}\", \"parts\": {v:.4}}}"
+            ));
+        }
+    };
+    for k in &f.caches.kinds {
+        let opens = fate_game::world_caches::prefab(&k.prefab)
+            .and_then(|p| p.salvage.as_ref())
+            .map_or(1, |s| s.charges) as f32;
+        for (i, t) in f.tiers.iter().enumerate().skip(k.min_tier) {
+            let table = read_table(root, &format!("{}_t{}", k.prefab, i + 1))?;
+            let name = k.kind.label();
+            row(
+                &mut out,
+                name,
+                &t.name,
+                &format!("{}{}", k.table, t.loot_suffix),
+                opens,
+                &table,
+            );
+        }
+    }
+    let base = fate_game::ai::hollow()
+        .kinds
+        .first()
+        .map_or("enemy.hollow_drone".to_string(), |k| k.loot.clone());
+    for t in &f.tiers {
+        let source = format!("{base}{}", t.loot_suffix);
+        let file = source
+            .strip_prefix("enemy.")
+            .unwrap_or(&source)
+            .replace('.', "_");
+        let table = read_table(root, &file)?;
+        row(&mut out, "Hollow kill", &t.name, &source, 1.0, &table);
+    }
+    let generic_line: Vec<String> = generic
+        .iter()
+        .map(|(r, w)| format!("{r:?} {w}"))
+        .collect();
+    let _ = writeln!(
+        out,
+        "\nAn open is one charge scavenged (a kill, for the Hollow). Expected values: 0.30 parts an open is a part in about one open of three. A Generic-rarity part takes `data/rarity.ron`'s weights ({}); a solo claim lowers anything above Uncommon to Uncommon, so the world's loot is Common or Uncommon.",
+        generic_line.join(", ")
+    );
+    out.push_str("\n```vegalite\n{\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v5.json\",\n");
+    out.push_str("  \"description\": \"Expected parts an open by rarity, for every world loot source and tier\",\n");
+    out.push_str("  \"width\": \"container\",\n  \"height\": 280,\n");
+    let _ = writeln!(out, "  \"data\": {{\"values\": [{}]}},", pts.join(", "));
+    out.push_str("  \"mark\": {\"type\": \"bar\", \"tooltip\": true},\n");
+    out.push_str("  \"encoding\": {\"x\": {\"field\": \"tier\", \"type\": \"nominal\", \"title\": \"tier\"},\n");
+    out.push_str("    \"xOffset\": {\"field\": \"source\"},\n");
+    out.push_str("    \"y\": {\"field\": \"parts\", \"type\": \"quantitative\", \"stack\": \"zero\", \"title\": \"parts an open\"},\n");
+    out.push_str("    \"color\": {\"field\": \"rarity\", \"type\": \"nominal\", \"title\": null, \"scale\": {\"domain\": [\"Common\", \"Uncommon\"]}},\n");
+    out.push_str("    \"tooltip\": [{\"field\": \"source\"}, {\"field\": \"tier\"}, {\"field\": \"rarity\"}, {\"field\": \"parts\", \"format\": \".2f\"}]}\n}\n```\n");
+    Ok(out)
 }
 
 /// Reads one loot table file.
