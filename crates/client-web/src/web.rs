@@ -175,7 +175,10 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
     }
     let t_renderer = now();
     canvas.set_attribute("data-backend", renderer.backend().name())?;
-    canvas.set_attribute("data-gpu-timing", if renderer.gpu_timing() { "1" } else { "0" })?;
+    canvas.set_attribute(
+        "data-gpu-timing",
+        if renderer.gpu_timing() { "1" } else { "0" },
+    )?;
     // Sound (FATE-39): the mixer runs now; Web Audio starts on the first gesture.
     let audio = crate::web_audio::WebAudio::new(&window)?;
     let storage = window.local_storage().ok().flatten();
