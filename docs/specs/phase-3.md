@@ -296,7 +296,10 @@ vehicle, one objective zone, no scoreboard on the client yet).
     - **The nightly load test runs on GitHub's hosted Linux,** whose CPU is
       the same generation as the cloud class priced for the cost report.
       The reference machine and its ADR are still to choose.
-    - **The 1-hour soak hosts `server.yard30` as a free run**
-      (`scripts/ci/activity-soak.sh`), the yard of `activity.yard_skirmish`, because that activity's
-      match ends after 10 minutes.
+    - **The 1-hour soak runs three servers:** `server.yard30` as a free
+      run with 30 bots (the yard of `activity.yard_skirmish`, whose match
+      ends after 10 minutes), and Scrapyard Brawl and Quarry Rush with a bot
+      in each of their 12 slots, match after match in one process
+      (`--rematch`), since their scenes hold 12 (`scripts/ci/activity-soak.sh`).
+      The nightly load test hosts the same three.
 
