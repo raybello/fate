@@ -87,6 +87,12 @@ pub struct GraphicsPreset {
     /// Share of bushes drawn, 0 to 1 (they have no colliders).
     #[serde(default = "default_bush_density")]
     pub bush_density: f32,
+    /// How far grass is drawn, m; 0 turns it off (FATE-128).
+    #[serde(default)]
+    pub grass_distance_m: f32,
+    /// Share of grass tufts drawn, 0 to 1.
+    #[serde(default)]
+    pub grass_density: f32,
     /// How far the open world's roadside and landmark props are drawn, m
     /// (FATE-128: pylons, signs, rails, outposts; and the power cables).
     /// Never less than `foliage_distance_m`.

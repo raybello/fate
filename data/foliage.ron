@@ -35,6 +35,21 @@
     // two variants' areas blend over this much of it.
     group_scale_m: 1600.0,
     group_edge: 0.08,
+    // Grass (FATE-128), the client's alone: tufts of crossed blades on a
+    // jittered grid `spacing_m` apart in cells of `cell_m`, on grass ground
+    // (and dry tufts on mesa dirt), at least `road_clear_m` from a road,
+    // on slopes under `max_slope`. Colours are linear RGB by biome.
+    grass: (
+        cell_m: 16.0,
+        spacing_m: 1.0,
+        height_m: (0.35, 0.7),
+        road_clear_m: 6.0,
+        max_slope: 0.8,
+        sway_m: 60.0,
+        plains: (0.16, 0.30, 0.08),
+        hills: (0.20, 0.27, 0.10),
+        mesa: (0.42, 0.34, 0.15),
+    ),
     species: [
         (id: "tree_birch",   model: ("assets/props/tree_birch/tree_birch.glb", "tree_birch"),       kind: Tree, biomes: [Plains],                 per_ha: 14.0, forest: 0.85, scale: (0.75, 1.2),  max_slope: 0.5,  road_clear_m: 9.0,  collider: Some(Trunk(radius_m: 0.22, height_m: 6.0)), sway_m: 0.35),
         (id: "tree_pine",    model: ("assets/props/tree_pine/tree_pine.glb", "tree_pine"),          kind: Tree, biomes: [Plains, RockyHills],     per_ha: 12.0, forest: 0.7,  scale: (0.7, 1.25),  max_slope: 0.7,  road_clear_m: 9.0,  collider: Some(Trunk(radius_m: 0.3, height_m: 8.0)),  sway_m: 0.25),
