@@ -1037,7 +1037,7 @@ pub fn demo_brawl_end(time: f32) -> ActivityHud {
     s.feed.clear();
     for r in &mut s.board {
         r.score = i32::from(r.kills) * 130 + 40;
-        r.drops = r.connected.then_some((1 + r.score as u32 / 200).min(3));
+        r.drops = r.connected.then_some((1 + r.score as u32 / 190).min(3));
     }
     s
 }

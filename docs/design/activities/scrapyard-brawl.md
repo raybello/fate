@@ -117,6 +117,8 @@ the same weights:
 | --- | --- | --- | --- | --- | --- |
 | **The real yard, seeds 1 to 3** | **627** | **653** | **615** | **3%** | **0 of 36** |
 | **The real yard, seeds 4 to 6** | **656** | **659** | **607** | **5%** | **4 of 36** |
+| With clear-spot respawns and the gearbox fix (FATE-57), seeds 1 to 3 | 686 | 650 | 570 | 10% | 1 of 36 |
+| With clear-spot respawns and the gearbox fix (FATE-57), seeds 4 to 6 | 633 | 758 | 614 | 13% | 4 of 36 |
 
 "Before" is the same matches at 100 a kill, 25 an assist, 100 damage a point and 50 a hold.
 
@@ -141,18 +143,22 @@ What each role did in the real yard, on average (seeds 1 to 3):
 
 The loot table gives one drop, and one more for every `per_drop` of contribution, up to three. The owner
 approved about 2.9 drops a match (2026-12-30), so `per_drop` follows what the bots earn: it was 400 with
-the old weights and 240 with the new ones on the first test layout. In the real yard they earn a little
-less, so it is now 200. Bots of seeds 1 to 6, 12 a match:
+the old weights and 240 with the new ones on the first test layout. In the real yard they earned a little
+less, so it became 200. Two later fixes lowered the average again. Respawning on a clear spot took it
+from 2.90 to 2.88, and the gearbox following the pedal (FATE-57), which changes how the bots turn,
+took it to 2.83. So it is now 190. Bots of seeds 1 to 6, 12 a match:
 
 | Drops a match, mean | Seed 1 | 2 | 3 | 4 | 5 | 6 | All |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Test layout, old weights, a drop per 400 | 2.83 | 2.75 | 2.92 | 2.92 | 2.92 | 3.00 | **2.89** |
 | Test layout, new weights, a drop per 240 | 3.00 | 2.92 | 2.75 | 2.83 | 2.83 | 3.00 | **2.89** |
 | Real yard, a drop per 240 | 2.67 | 2.83 | 2.92 | 2.83 | 2.42 | 3.00 | **2.78** |
-| **Real yard, a drop per 200** | 3.00 | 2.92 | 2.92 | 2.83 | 2.75 | 3.00 | **2.90** |
+| Real yard, a drop per 200 | 3.00 | 2.92 | 2.92 | 2.83 | 2.75 | 3.00 | **2.90** |
+| With both fixes, a drop per 200 | 2.92 | 2.92 | 2.83 | 2.83 | 2.67 | 2.83 | **2.83** |
+| **With both fixes, a drop per 190** | 2.92 | 2.92 | 2.92 | 2.83 | 2.92 | 2.83 | **2.89** |
 
-By role that is 2.88 for holders, 3.00 for hunters and 2.83 for escorts. Of the 72 bots,
-65 get three drops and 7 get two.
+By role that is 2.83 for holders, 3.00 for hunters and 2.83 for escorts. Of the 72 bots,
+64 get three drops and 8 get two.
 
 ### Limits
 
