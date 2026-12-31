@@ -65,8 +65,10 @@ calls and tables, and [ADR 0016](../adr/0016-sign-in.md) the design.
       id_token. `Credential::Oidc { issuer, subject }` is only the memory
       store's stand-in for a checked token. Plane has
       `Credential::Anonymous(token)` and `Oidc { issuer, subject }`.
-    - **The provider is proposed (Auth0 passwordless email), not chosen**:
-      it waits for the owner to approve an account.
+    - **The provider is Auth0's free tier, passwordless email,** chosen
+      by the owner on 31 December 2026. The code reads it from the
+      `FATE_OIDC_*` repository variables; the tenant waits for the owner
+      ([Sign-in provider](../guides/sign-in-provider.md)).
 
 ## Netcode architecture (FATE-54 to FATE-59)
 
