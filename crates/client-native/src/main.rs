@@ -360,6 +360,25 @@ struct Args {
     /// The join token (who you are; any text in dev).
     #[arg(long, default_value = "native")]
     join_token: String,
+    /// Online play (FATE-60, FATE-61) through this lobby (`host:port`,
+    /// `fate-tools dev-match --lobby`): the title gets Play online. Signs in
+    /// as `--join-token`, and pins the servers' certificate with
+    /// `--join-hash`.
+    #[arg(long, value_name = "HOST:PORT")]
+    lobby: Option<String>,
+    /// Online play (FATE-60, FATE-99) on the meta store itself: the
+    /// SpacetimeDB address (`http://127.0.0.1:3010`). The player signs in
+    /// with the token saved in the save folder (`meta-token`), or as a new
+    /// anonymous player named `--join-token`; their ticket, items and garage
+    /// are pushed. The database is `--meta-db`.
+    #[arg(long, value_name = "URL")]
+    meta_url: Option<String>,
+    /// Script the online loop from the title for the evidence capture
+    /// (FATE-60): Play online, the first activity and the first vehicle,
+    /// then drive in circles while the match runs and press Continue on the
+    /// results.
+    #[arg(long)]
+    lobby_autoplay: bool,
     /// Offer this activity server (`host:port`) as the title's Join server
     /// row, instead of joining at start (with `--menu`).
     #[arg(long, value_name = "HOST:PORT")]
@@ -480,6 +499,71 @@ struct Running {
     recorder: Option<audio_out::Recorder>,
     /// `--replay`: the replay viewer (FATE-64).
     viewer: Option<replay_viewer::Viewer>,
+    /// `--lobby-autoplay`: the step it is on and the frame it began.
+    auto: (u8, u32),
+    /// Keys to let go of next frame.
+    release: Vec<&'static str>,
+}
+
+/// `--lobby-autoplay` (FATE-60): taps the keys a player would through the
+/// online loop, so the capture shows the real screens. Returns true when it
+/// is done and the client may close.
+fn lobby_autoplay(r: &mut Running) -> bool {
+    for k in r.release.drain(..) {
+        r.ui.key(k, false);
+    }
+    let (step, since) = r.auto;
+    let waited = r.frames.saturating_sub(since);
+    let stage = r.ui.online.as_ref().map(|o| o.flow.stage().clone());
+    let tap = |r: &mut Running, k: &'static str| {
+        r.ui.key(k, true);
+        r.release.push(k);
+    };
+    use fate_net::lobby::Stage;
+    let next = match step {
+        // The title: down to Play online, and in.
+        0 if waited >= 90 => {
+            tap(r, "ArrowDown");
+            true
+        }
+        1 if waited >= 40 => {
+            tap(r, "Enter");
+            true
+        }
+        // The activity list: the first one (the duel).
+        2 if waited >= 60 => {
+            tap(r, "Enter");
+            true
+        }
+        // The vehicle picker: the first card.
+        3 if waited >= 75 => {
+            tap(r, "Enter");
+            true
+        }
+        // Queued until the match: then circle (W and D held).
+        4 if matches!(stage, Some(Stage::Playing { .. })) => {
+            r.ui.key("W", true);
+            r.ui.key("D", true);
+            true
+        }
+        5 if !matches!(stage, Some(Stage::Playing { .. })) => {
+            r.ui.key("W", false);
+            r.ui.key("D", false);
+            true
+        }
+        // The results, once every drop has arrived.
+        6 if matches!(&stage, Some(Stage::Results(res)) if res.all_arrived()) => true,
+        7 if waited >= 240 => {
+            tap(r, "Escape");
+            true
+        }
+        8 => return waited >= 90,
+        _ => false,
+    };
+    if next {
+        r.auto = (step + 1, r.frames);
+    }
+    false
 }
 
 struct Client {
@@ -520,7 +604,12 @@ impl Client {
         };
         let mut demo = match (&viewer, &self.args.join) {
             (Some(v), _) => v.build(&mut renderer)?,
-            (None, Some(addr)) => join_server(&mut renderer, &self.args, addr)?,
+            (None, Some(addr)) => join_server(
+                &mut renderer,
+                &self.args,
+                addr,
+                self.args.join_token.as_bytes(),
+            )?,
             (None, None) => Demo::with_mode(
                 &mut renderer,
                 &self.args.scene,
@@ -552,6 +641,47 @@ impl Client {
             ui.set_missions(playtest::Playtest::builtin().mission_rows());
         }
         ui.data.join_server = self.args.server.clone();
+        if let Some(url) = &self.args.meta_url {
+            let db = &self.args.meta_db;
+            // The token from the last session, if any (FATE-99); a new one
+            // is kept for next time.
+            let file = self.save_dir().join("meta-token");
+            let token = std::fs::read_to_string(&file)
+                .ok()
+                .map(|t| t.trim().to_string())
+                .filter(|t| !t.is_empty());
+            let lobby = fate_meta_spacetime::lobby::SpacetimeLobby::connect(
+                url,
+                db,
+                token,
+                &self.args.join_token,
+                move |t| {
+                    if let Some(dir) = file.parent() {
+                        let _ = std::fs::create_dir_all(dir);
+                    }
+                    if let Err(e) = std::fs::write(&file, t) {
+                        eprintln!("cannot keep the sign-in token: {e}");
+                    }
+                },
+            )
+            .map_err(|e| anyhow::anyhow!("meta store {url}: {e}"))?;
+            let nonce = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_nanos();
+            ui.online = Some(demo::online::Online::new(Box::new(lobby), nonce));
+            eprintln!("connecting to the meta store at {url}/{db}");
+        } else if let Some(lobby) = &self.args.lobby {
+            let link = demo::online::WireLobby::connect(lobby, &self.args.join_token)
+                .map_err(|e| anyhow::anyhow!("lobby {lobby}: {e}"))?;
+            let nonce = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_nanos();
+            ui.online = Some(demo::online::Online::new(Box::new(link), nonce));
+            eprintln!(
+                "signed in to the lobby at {lobby} as {}",
+                self.args.join_token
+            );
+        }
         ui.show_hud = self.args.hud != "off";
         // The HUD replaces the debug overlay unless asked for (--hud off).
         demo.show_overlay = !ui.show_hud;
@@ -673,6 +803,8 @@ impl Client {
             mixer: mixer_kept,
             recorder,
             viewer,
+            auto: (0, 0),
+            release: Vec::new(),
         });
         Ok(())
     }
@@ -694,6 +826,13 @@ impl Client {
             real_dt
         };
         poll_gamepads(r);
+        if self.args.lobby_autoplay && lobby_autoplay(r) {
+            if let Some(rec) = r.recorder.take() {
+                println!("recorded {}", rec.finish()?.display());
+            }
+            el.exit();
+            return Ok(());
+        }
         if let Some(n) = self.args.autodrive
             && r.frames == n
         {
@@ -780,7 +919,31 @@ impl Client {
             // The title's Join server row (FATE-57).
             r.renderer.end_frame(frame);
             let addr = addr.clone();
-            return self.join_now(&addr);
+            let token = self.args.join_token.clone().into_bytes();
+            return self.join_now(&addr, &token);
+        }
+        if let Some((addr, token)) = &req.connect {
+            // The queue found a match (FATE-60).
+            r.renderer.end_frame(frame);
+            let (addr, token) = (addr.clone(), token.clone());
+            return self.connect_to_match(&addr, &token);
+        }
+        // The match is over: back to the title, where the results show.
+        let playing_online =
+            r.ui.online
+                .as_ref()
+                .is_some_and(|o| matches!(o.flow.stage(), fate_net::lobby::Stage::Playing { .. }));
+        if playing_online && r.demo.net.as_ref().is_some_and(|n| n.is_closed()) {
+            r.renderer.end_frame(frame);
+            if let Some(o) = r.ui.online.as_mut() {
+                o.flow.match_over(demo::clock_ms() as u64);
+            }
+            let scene = self.args.scene.clone();
+            self.switch_scene(&scene)?;
+            if let Some(r) = self.run.as_mut() {
+                r.ui.menu = fate_ui::menu::MenuState::title();
+            }
+            return Ok(());
         }
         let limit = self.args.frames.unwrap_or(240);
         if let Some(rec) = r.recorder.as_mut() {
@@ -1209,13 +1372,36 @@ impl Client {
         Ok(())
     }
 
+    /// Leaves the title for the match the queue found (FATE-60): joins
+    /// with its token, and the flow is playing.
+    fn connect_to_match(&mut self, addr: &str, token: &[u8]) -> Result<()> {
+        match self.join_now(addr, token) {
+            Ok(()) => {
+                if let Some(r) = self.run.as_mut() {
+                    r.ui.menu = fate_ui::menu::MenuState::closed();
+                    if let Some(o) = r.ui.online.as_mut() {
+                        o.flow.playing();
+                    }
+                }
+                Ok(())
+            }
+            Err(e) => {
+                eprintln!("fate-client-native: could not join the match: {e:#}");
+                if let Some(o) = self.run.as_mut().and_then(|r| r.ui.online.as_mut()) {
+                    o.flow.match_over(demo::clock_ms() as u64);
+                }
+                Ok(())
+            }
+        }
+    }
+
     /// Leaves the scene for a match on the server at `addr` (FATE-57).
-    fn join_now(&mut self, addr: &str) -> Result<()> {
+    fn join_now(&mut self, addr: &str, token: &[u8]) -> Result<()> {
         let args = &self.args;
         let Some(r) = self.run.as_mut() else {
             return Ok(());
         };
-        let mut demo = join_server(&mut r.renderer, args, addr)?;
+        let mut demo = join_server(&mut r.renderer, args, addr, token)?;
         demo.show_overlay = !r.ui.show_hud;
         if let Some(m) = &r.mixer {
             demo.attach_audio(m.clone());
@@ -1402,7 +1588,7 @@ fn main() -> Result<()> {
     if let Some(dir) = &args.perf_capture {
         if let Some(addr) = &args.join {
             return perf_capture::run_net(dir, &args.preset, args.perf_frames, |r| {
-                join_server(r, &args, addr)
+                join_server(r, &args, addr, args.join_token.as_bytes())
             });
         }
         return perf_capture::run(
@@ -1533,7 +1719,7 @@ fn fate_client_web_solo_storage(
 
 /// Connects to an activity server, waits for its `JoinAccepted`, and builds
 /// the match's scene as the server did (FATE-57 part 3).
-fn join_server(renderer: &mut Renderer, args: &Args, addr: &str) -> Result<Demo> {
+fn join_server(renderer: &mut Renderer, args: &Args, addr: &str, token: &[u8]) -> Result<Demo> {
     use fate_transport::Transport;
     use fate_transport::native::{
         ClientOptions, NativeClient, PLAY_PATH, PLAY_WS_PATH, WT_TIMEOUT, parse_hash,
@@ -1551,7 +1737,7 @@ fn join_server(renderer: &mut Renderer, args: &Args, addr: &str) -> Result<Demo>
             .collect(),
         ws_url: Some(format!("ws://{host}:{ws}{PLAY_WS_PATH}")),
         wt_timeout: WT_TIMEOUT,
-        join: fate_net::netplay::NetPlay::join(args.join_token.as_bytes()),
+        join: fate_net::netplay::NetPlay::join(token),
     })
     .map_err(|e| anyhow::anyhow!("joining {addr}: {e}"))?;
     eprintln!(
