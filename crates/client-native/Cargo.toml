@@ -34,6 +34,7 @@ fate-render.workspace = true
 fate-audio.workspace = true
 fate-pak.workspace = true
 fate-ui.workspace = true
+fate-replay = { workspace = true, features = ["s3"] }
 egui.workspace = true
 gilrs.workspace = true
 anyhow.workspace = true

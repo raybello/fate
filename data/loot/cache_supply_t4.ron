@@ -1,0 +1,15 @@
+// A supply drop pod in a T4 world area (beyond 2,400 m from the settlement;
+// FATE-128 world loot cache): one of its two charges, one pick each. Pods
+// appear only from T3.
+// Weighted picks only (no fixed lines, no empty picks), so every pick is one
+// drop and the 100k-roll odds check reads it. Solo claims are capped at
+// Uncommon (07a §6). Every number is tunable.
+(
+    version: 1,
+    source: "salvage.supply.t4",
+    drops: (base: 1, per_drop: 0, max: 1),
+    entries: [
+        (weight: 40, pool: ["mat.polymer", "mat.copper_wire", "mat.glass", "mat.scrap_steel"], amount: Some((40, 52))),
+        (weight: 60, pool: ["tire.all_terrain", "tire.street", "panel.armour_*"], rarity: Some(Weights({Common: 10, Uncommon: 90}))),
+    ],
+)

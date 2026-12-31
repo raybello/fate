@@ -1,0 +1,11 @@
+// Local probe lighting. Off leaves authored lighting intact.
+(
+    web_default: Off,
+    native_default: Off,
+    sandbox_default: Low,
+    low: (spacing_m: 8.0, trace_m: 24.0, probes_per_frame: 2, rays: 5),
+    high: (spacing_m: 5.0, trace_m: 32.0, probes_per_frame: 4, rays: 9),
+    ambient_floor: 0.26,
+    bounce: (0.46, 0.31, 0.21),
+    normal_offset_cells: 0.22,
+)

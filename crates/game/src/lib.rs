@@ -59,6 +59,7 @@ pub mod vehicle;
 pub mod waves;
 pub mod weapons;
 pub mod world_areas;
+pub mod world_caches;
 pub mod world_meta;
 pub mod yard_props;
 

@@ -128,24 +128,45 @@ checkpoints, and at the first one that differs it names the objects whose
 hashes changed.
 
 Only match replays are version 4 or later. Every other recording keeps its
-version and its bytes. See [ADR 0017](../adr/0017-match-replays.md).
+version and its bytes, and readers accept versions 1 to 7. See
+[ADR 0017](../adr/0017-match-replays.md).
 
 ## Version 5: lag-compensation rewinds (FATE-64)
 
-Version 5 belongs to the replay viewer (PR 276): the rewinds follow the match
-log. Main neither writes nor reads it yet.
+A match replay in which the server rewound a shot ([lag
+compensation](../architecture/lag-compensation.md), FATE-59) is written as
+version 5: version 4, followed by the rewinds. A match with no rewound shot
+stays version 4, byte for byte.
+
+| Offset | Field | Encoding |
+| --- | --- | --- |
+| after the match log | rewind entries *N* | u32 LE |
+| then, *N* times | ticks since the previous entry (the first since 0) | `u32`, bincode 2 standard config (varint) |
+| | that tick's rewinds | bincode 2, standard config: `Vec<(u8, u32)>`, (shooter slot, history tick) |
+
+Before tick *t* runs, playback puts `LagRewind` in the world for *t*'s
+entry: each slot's vehicle mapped to its history tick (the clamped view
+tick). A tick with no entry has no rewind. After each tick it records the
+lag history, as the server does. Without the rewinds, a rewound hit is
+judged against the target as it is now, and playback stops matching the
+stored checkpoints.
+
+```mermaid
+flowchart LR
+  v4["version 4 layout"] --> n["u32 N"] --> e1["Δtick varint + bincode Vec(slot, tick)"] --> en["… N entries"]
+```
+
 
 ## Version 6: the match clock (FATE-64)
 
 The rules of an activity's scene (Quarry Rush's waves, respawns and quota) run
 on its `MatchClock`, which the activity server sets as the match moves through
-its phases. A match replay of such a scene is written as version 6: version 4,
-followed by:
+its phases. A match replay of such a scene is written as version 6: version 5
+(its rewind count may be 0), followed by:
 
 | Offset | Field | Encoding |
 | --- | --- | --- |
-| after the match log | version 5's rewind count, 0 when there are none | u32 LE |
-| then | the clock's changes | bincode 2, standard config: `Vec<(u32, ClockChange)>`, (tick, the clock as set before that tick) |
+| after the rewinds | the clock's changes | bincode 2, standard config: `Vec<(u32, ClockChange)>`, (tick, the clock as set before that tick) |
 
 **`ClockChange`:**
 
@@ -157,7 +178,7 @@ followed by:
 
 ```mermaid
 flowchart LR
-  v4["version 4 layout"] --> r["u32 rewind count"] --> c0["tick 0: not running"] --> c1["start: running_from, players"] --> c2["end: over"]
+  v5["version 5 layout"] --> c0["tick 0: not running"] --> c1["start: running_from, players"] --> c2["end: over"]
 ```
 
 Playback sets the clock before each tick that has a change. From tick 0 on

@@ -14,7 +14,7 @@ use fate_game::brawl::BrawlRun;
 use fate_game::sim_host::SimHost;
 use fate_meta::{BroughtVehicle, JoinToken, ServerAuth, SignedToken, signing, wire};
 use fate_net::netplay::NetPlay;
-use fate_replay::Replay;
+use fate_replay::{Replay, playback};
 use fate_server_activity::ActivityServer;
 use fate_server_activity::door::Door;
 use fate_server_activity::loopback::BotLink;
@@ -115,6 +115,17 @@ fn a_bot_match_spawns_the_vehicles_players_brought() {
     assert_eq!(replay.loadouts.len(), 2);
     let checkpoints = replay.match_log.as_ref().map_or(0, |l| l.checkpoints.len());
     let ticks = replay.ticks();
+
+    // The replay viewer steps it its own way, to the same states.
+    let mut app = fate_core::App::new();
+    fate_game::scenarios::make(&replay.header.scenario)
+        .expect("scene")
+        .build(&mut app, replay.header.seed);
+    playback::install(&mut app, std::sync::Arc::new(replay.clone()));
+    app.step_ticks(ticks);
+    let p = app.world.resource::<playback::Playback>();
+    assert_eq!((p.mismatch, p.checked), (None, checkpoints));
+
     assert_eq!(
         verify(replay, &mut |_, _| {}).expect("runs"),
         Verdict::Clean { checkpoints, ticks }

@@ -41,12 +41,20 @@
 //!                                per replicated object)
 //! ```
 //!
-//! Version 6 (FATE-64) appends the server's match clock, when the activity's
-//! scene has one (`MatchClock`: when play started, with how many players, and
-//! when it was over):
+//! Version 5 (FATE-64 part 2) appends the server's lag-compensation rewinds
+//! (FATE-59) after the match log, when a match had any:
 //!
 //! ```text
-//! u32 LE rewind count            version 5's section, 0 here
+//! u32 LE rewind count
+//! rewinds (bincode, standard)    per tick with rewinds: tick delta (varint
+//!                                u32), then Vec<(slot u8, view tick u32)>
+//! ```
+//!
+//! Version 6 (FATE-64) appends the server's match clock after the rewinds
+//! (whose count may be 0), when the activity's scene has one (`MatchClock`:
+//! when play started, with how many players, and when it was over):
+//!
+//! ```text
 //! clock (bincode, standard)      Vec of (tick u32, ClockChange)
 //! ```
 //!
@@ -56,12 +64,13 @@
 //! loadouts (bincode, standard)   Vec of (tick u32, slot u8, Loadout)
 //! ```
 //!
-//! Version 5 is the replay viewer's (lag-compensation rewinds, after the match
-//! log); this build does not read it, and versions 6 and 7 keep its place.
-//!
 //! Every other recording keeps its version and its bytes.
 
 use std::io::Read;
+
+pub mod playback;
+#[cfg(feature = "s3")]
+pub mod s3;
 
 use bevy_ecs::world::World;
 use bincode::config::{Configuration, standard};
@@ -84,15 +93,15 @@ pub const INTERNAL_DEPS: &[&str] = &[
 
 /// File magic.
 pub const MAGIC: &[u8; 8] = b"FATEREPL";
-/// Newest format version: 7 adds the players' own vehicles (FATE-60); 6 adds the match clock (FATE-64); 4 adds the match
-/// log (FATE-64); 3 adds `InputFrame::aim_range` (FATE-143); 2 adds terrain
-/// events (FATE-29).
+/// Newest format version: 7 adds the players' own vehicles (FATE-60); 6 adds
+/// the match clock (FATE-64); 5 adds the lag-compensation rewinds (FATE-64 part 2); 4 adds the match log (FATE-64);
+/// 3 adds `InputFrame::aim_range` (FATE-143); 2 adds terrain events (FATE-29).
 pub const VERSION: u16 = 7;
 /// Version with the match clock and no players' vehicles.
 pub const VERSION_CLOCK: u16 = 6;
-/// The replay viewer's version (lag-compensation rewinds), not read here.
-const VERSION_REWINDS: u16 = 5;
-/// Version with the match log and no match clock.
+/// Version with the lag-compensation rewinds and no match clock.
+pub const VERSION_REWINDS: u16 = 5;
+/// Version with the match log and no rewinds.
 pub const VERSION_MATCH_LOG: u16 = 4;
 /// Version with `aim_range` and no match log.
 pub const VERSION_AIM_RANGE: u16 = 3;
@@ -155,9 +164,7 @@ pub enum ReplayError {
     #[error("not a .fatereplay file (bad magic)")]
     BadMagic,
     /// The file was written by a different format version.
-    #[error(
-        "unsupported replay format version {found} (this build reads versions 1 to 4 and {VERSION_CLOCK} to {VERSION})"
-    )]
+    #[error("unsupported replay format version {found} (this build reads versions 1 to {VERSION})")]
     Version {
         /// Version found in the file.
         found: u16,
@@ -256,6 +263,9 @@ pub struct Replay {
     pub events: Vec<(u32, TerrainEvent)>,
     /// An activity server's match log (version 4).
     pub match_log: Option<MatchLog>,
+    /// Lag-compensation rewinds (version 5): per tick, each shooting slot
+    /// and the view tick its new rounds are judged at, in tick order.
+    pub rewinds: Vec<(u32, Vec<(u8, u32)>)>,
     /// The server's match clock (version 6): the clock as set before a tick,
     /// for each tick it changed, in tick order.
     pub clock: Vec<(u32, ClockChange)>,
@@ -312,6 +322,8 @@ impl Replay {
             VERSION
         } else if !self.clock.is_empty() {
             VERSION_CLOCK
+        } else if !self.rewinds.is_empty() {
+            VERSION_REWINDS
         } else if self.match_log.is_some() {
             VERSION_MATCH_LOG
         } else if has_aim_range {
@@ -369,9 +381,23 @@ impl Replay {
             raw.extend_from_slice(&n.to_le_bytes());
             raw.extend(b);
         }
+        if version >= VERSION_REWINDS {
+            let n = u32::try_from(self.rewinds.len())
+                .map_err(|_| ReplayError::Corrupt("too many rewinds".into()))?;
+            raw.extend_from_slice(&n.to_le_bytes());
+            let mut prev = 0u32;
+            for (tick, r) in &self.rewinds {
+                if *tick < prev {
+                    return Err(ReplayError::Corrupt(format!(
+                        "rewind out of order at tick {tick}"
+                    )));
+                }
+                raw.extend(bincode::encode_to_vec(tick - prev, cfg()).map_err(enc)?);
+                raw.extend(bincode::serde::encode_to_vec(r, cfg()).map_err(enc)?);
+                prev = *tick;
+            }
+        }
         if version >= VERSION_CLOCK {
-            // Version 5's rewinds: none.
-            raw.extend_from_slice(&0u32.to_le_bytes());
             raw.extend(bincode::serde::encode_to_vec(&self.clock, cfg()).map_err(enc)?);
         }
         if version >= VERSION {
@@ -389,7 +415,7 @@ impl Replay {
             return Err(ReplayError::BadMagic);
         }
         let version = u16::from_le_bytes([raw[8], raw[9]]);
-        if !(1..=VERSION).contains(&version) || version == VERSION_REWINDS {
+        if !(1..=VERSION).contains(&version) {
             return Err(ReplayError::Version { found: version });
         }
         let header_len = usize::from(u16::from_le_bytes([raw[10], raw[11]]));
@@ -471,15 +497,29 @@ impl Replay {
             pos += len;
             match_log = Some(log);
         }
+        let mut rewinds = Vec::new();
+        if version >= VERSION_REWINDS {
+            let n = raw.get(pos..pos + 4).ok_or_else(short)?;
+            let n = u32::from_le_bytes([n[0], n[1], n[2], n[3]]);
+            pos += 4;
+            let mut tick = 0u32;
+            for _ in 0..n {
+                let (delta, k): (u32, usize) =
+                    bincode::decode_from_slice(raw.get(pos..).ok_or_else(short)?, cfg())
+                        .map_err(dec)?;
+                pos += k;
+                tick = tick
+                    .checked_add(delta)
+                    .ok_or_else(|| ReplayError::Corrupt("tick overflow".into()))?;
+                let (r, k): (Vec<(u8, u32)>, usize) =
+                    bincode::serde::decode_from_slice(raw.get(pos..).ok_or_else(short)?, cfg())
+                        .map_err(dec)?;
+                pos += k;
+                rewinds.push((tick, r));
+            }
+        }
         let mut clock = Vec::new();
         if version >= VERSION_CLOCK {
-            let n = raw.get(pos..pos + 4).ok_or_else(short)?;
-            if n != [0; 4] {
-                return Err(ReplayError::Corrupt(
-                    "this build does not read lag-compensation rewinds".into(),
-                ));
-            }
-            pos += 4;
             let (c, n): (Vec<(u32, ClockChange)>, usize) =
                 bincode::serde::decode_from_slice(raw.get(pos..).ok_or_else(short)?, cfg())
                     .map_err(dec)?;
@@ -505,9 +545,19 @@ impl Replay {
             frames,
             events,
             match_log,
+            rewinds,
             clock,
             loadouts,
         })
+    }
+
+    /// Tick `tick`'s lag-compensation rewinds as (slot, view tick).
+    pub fn rewinds_at(&self, tick: u32) -> Vec<(usize, u32)> {
+        let i = self.rewinds.partition_point(|(t, _)| *t < tick);
+        match self.rewinds.get(i) {
+            Some((t, r)) if *t == tick => r.iter().map(|&(s, v)| (usize::from(s), v)).collect(),
+            _ => Vec::new(),
+        }
     }
 
     /// Sets the [`MatchClock`] in `world` as the server had it for tick
@@ -578,6 +628,7 @@ impl Recorder {
                 frames: Vec::new(),
                 events: Vec::new(),
                 match_log: None,
+                rewinds: Vec::new(),
                 clock: Vec::new(),
                 loadouts: Vec::new(),
             },
@@ -620,6 +671,14 @@ impl Recorder {
     pub fn record_session(&mut self, event: SessionEvent) {
         if let Some(log) = self.replay.match_log.as_mut() {
             log.sessions.push(event);
+        }
+    }
+
+    /// Logs tick `tick`'s lag-compensation rewinds (slot, view tick), if this
+    /// is a match replay.
+    pub fn record_rewinds(&mut self, tick: u32, rewinds: Vec<(u8, u32)>) {
+        if self.replay.match_log.is_some() && !rewinds.is_empty() {
+            self.replay.rewinds.push((tick, rewinds));
         }
     }
 
@@ -790,6 +849,7 @@ mod tests {
             frames: vec![],
             events: vec![],
             match_log: None,
+            rewinds: Vec::new(),
             clock: vec![],
             loadouts: vec![],
         };
@@ -961,6 +1021,7 @@ mod tests {
             }],
             events: Vec::new(),
             match_log: None,
+            rewinds: Vec::new(),
             clock: Vec::new(),
             loadouts: Vec::new(),
         };
@@ -982,6 +1043,7 @@ mod tests {
             }],
             events: Vec::new(),
             match_log: None,
+            rewinds: Vec::new(),
             clock: Vec::new(),
             loadouts: Vec::new(),
         };
@@ -1067,15 +1129,24 @@ mod tests {
     }
 
     #[test]
-    fn version_5_is_left_to_the_replay_viewer() {
+    fn rewinds_and_the_clock_both_come_back_in_version_6() {
         let mut rec = Recorder::new(header());
         rec.start_match(1, "a", 0);
         rec.record(0, &frame(1, 1));
-        let mut raw = zstd::decode_all(rec.finish().to_bytes().unwrap().as_slice()).unwrap();
-        raw[8..10].copy_from_slice(&5u16.to_le_bytes());
-        assert!(matches!(
-            Replay::from_bytes(&zstd::encode_all(raw.as_slice(), 1).unwrap()),
-            Err(ReplayError::Version { found: 5 })
-        ));
+        rec.record_rewinds(3, vec![(0, 1)]);
+        let clock = MatchClock {
+            running_from: Some(2),
+            players: 1,
+            ..MatchClock::default()
+        };
+        rec.record_clock(2, &clock);
+        let replay = rec.finish();
+        let bytes = replay.to_bytes().unwrap();
+        let raw = zstd::decode_all(bytes.as_slice()).unwrap();
+        assert_eq!(u16::from_le_bytes([raw[8], raw[9]]), VERSION);
+        let back = Replay::from_bytes(&bytes).unwrap();
+        assert_eq!(back.rewinds_at(3), vec![(0, 1)]);
+        assert_eq!(back.clock, replay.clock);
+        assert_eq!(back, replay);
     }
 }
