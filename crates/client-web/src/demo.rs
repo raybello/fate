@@ -818,6 +818,8 @@ pub struct Demo {
     pub foliage: foliage_view::FoliageView,
     /// Last frame's camera eye, local (foliage gathers around it).
     last_eye: fate_core::Vec3,
+    /// The open world's grass (FATE-128).
+    pub grass: foliage_view::GrassView,
     /// Material for bodies spawned after the scene started (soil clumps).
     late_material: Option<MaterialId>,
     /// The `render.showcase` scene.
@@ -1549,6 +1551,7 @@ impl SceneLoad {
             game_terrain,
             foliage: Default::default(),
             last_eye: fate_core::Vec3::ZERO,
+            grass: Default::default(),
             late_material,
             showcase: None,
             vfx_view: None,
@@ -1628,6 +1631,7 @@ impl Demo {
             game_terrain: None,
             foliage: Default::default(),
             last_eye: fate_core::Vec3::ZERO,
+            grass: Default::default(),
             late_material: None,
             showcase: None,
             vfx_view: None,
@@ -1717,6 +1721,7 @@ impl Demo {
                 game_terrain: None,
                 foliage: Default::default(),
                 last_eye: fate_core::Vec3::ZERO,
+                grass: Default::default(),
                 late_material: None,
                 showcase: None,
                 vfx_view: Some(view),
@@ -1854,6 +1859,7 @@ impl Demo {
             game_terrain: None,
             foliage: Default::default(),
             last_eye: fate_core::Vec3::ZERO,
+            grass: Default::default(),
             late_material: None,
             showcase: None,
             vfx_view: None,
@@ -3792,7 +3798,12 @@ impl Demo {
             .contains_resource::<fate_game::foliage::Foliage>()
         {
             let eye = self.last_eye;
-            self.foliage.frame(r, &self.app, eye);
+            {
+                let _p = fate_core::prof::span("foliage gather");
+                self.foliage.frame(r, &self.app, eye);
+            }
+            let _p = fate_core::prof::span("grass gather");
+            self.grass.frame(r, &self.app, eye);
         }
         drop(p);
         let p = phase("meshes");
@@ -4258,7 +4269,11 @@ impl Demo {
         if let Some(g) = &self.game_terrain {
             g.draw(&mut f, &self.app);
         }
-        self.foliage.draw(&mut f);
+        {
+            let _p = fate_core::prof::span("foliage draw list");
+            self.foliage.draw(&mut f);
+            self.grass.draw(&mut f);
+        }
         let fps = if self.frame_ms > 0.0 {
             1e3 / self.frame_ms
         } else {

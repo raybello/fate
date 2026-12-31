@@ -58,6 +58,9 @@ struct Conn {
     /// Accepted, waiting for a snapshot to name its vehicle.
     pending: Option<crate::session::Joined>,
     phase_sent: Option<(u32, Option<u32>)>,
+    /// The own chassis's velocity in the last snapshot, to spot a hit
+    /// from outside (`NetConfig::own_state_due`).
+    own_vel: Option<fate_core::Vec3>,
     /// Joined after the match started, and still waiting for the world.
     needs_world: bool,
     /// The activity record generation this client holds (0: none).
@@ -83,6 +86,8 @@ struct SnapshotJob {
     slot: usize,
     was_full: Arc<AtomicBool>,
     full_sent: Arc<AtomicBool>,
+    /// Their own vehicle's state goes with this snapshot.
+    own_due: bool,
 }
 
 impl SnapshotJob {
@@ -108,7 +113,7 @@ impl SnapshotJob {
             self.was_full.store(false, Ordering::Relaxed);
         }
         if let Some(i) = own
-            && snap.tick.is_multiple_of(cfg.own_state_every_ticks)
+            && self.own_due
         {
             out.push(net.write_own_state(&own_state(snap.tick, &snap.replicas[i]), cfg));
         }
@@ -373,6 +378,7 @@ impl Link for NetLink {
                             slot: None,
                             pending: None,
                             phase_sent: None,
+                            own_vel: None,
                             needs_world: false,
                             activity_sent: 0,
                             was_full: Arc::default(),
@@ -566,12 +572,21 @@ impl Link for NetLink {
                 self.skipped += 1;
                 continue;
             }
+            // Due on the regular stride, or at once after a hit from outside.
+            let vel = snap
+                .replicas
+                .iter()
+                .find(|r| driver(r) == Some(slot))
+                .map(|r| r.motion.lin_vel);
+            let before = std::mem::replace(&mut c.own_vel, vel);
+            let own_due = vel.is_some_and(|v| self.cfg.own_state_due(snap.tick, before, v));
             jobs.push(SnapshotJob {
                 net: c.net.clone(),
                 outbox: c.outbox.clone(),
                 slot,
                 was_full: c.was_full.clone(),
                 full_sent: c.full_sent.clone(),
+                own_due,
             });
         }
         if jobs.is_empty() {

@@ -58,8 +58,19 @@ fn chassis_of(host: &SimHost) -> Chassis {
     Chassis {
         pos: [a(0), a(1), a(2)],
         rot: s.rot,
+        vel: Some(s.lin_vel),
         ..Default::default()
     }
+}
+
+/// The vehicle's chassis velocity in `host`.
+fn vel_of(host: &SimHost) -> glam::Vec3 {
+    let w = &host.app.world;
+    let root = w.resource::<Vehicles>().0[0].assembly.root;
+    w.resource::<fate_game::physics::Physics>()
+        .world
+        .body_state(root)
+        .lin_vel
 }
 
 /// The client's predicted vehicle: the real simulation, rewound exactly.
@@ -166,6 +177,10 @@ fn run_with(link: LinkConfig, seed: u64, kicks: &[u32], pcfg: PredictionConfig) 
     let mut next_server_us = TICK_US;
     let mut last_frames: Vec<InputFrame> = Vec::new();
     let mut now = 0u64;
+    // The chassis velocity in the last snapshot, for the early own state
+    // after a hit (`NetConfig::own_state_due`), as the server keeps it.
+    let mut snap_vel: Option<glam::Vec3> = None;
+    let mut own_due = false;
     let end_tick = WARM_TICKS + MEASURED_TICKS;
     while server_tick < end_tick + 30 {
         now += 1000; // 1 ms steps
@@ -181,6 +196,9 @@ fn run_with(link: LinkConfig, seed: u64, kicks: &[u32], pcfg: PredictionConfig) 
             let c = chassis_of(&server_sim);
             truth.push(c);
             if server_tick.is_multiple_of(cfg.snapshot_every_ticks) {
+                let v = vel_of(&server_sim);
+                let before = snap_vel.replace(v);
+                own_due = cfg.own_state_due(server_tick, before, v);
                 out.clear();
                 let world = vec![NetEntity::quantise(&entity(&c), &cfg)];
                 let obs = Observer {
@@ -193,7 +211,7 @@ fn run_with(link: LinkConfig, seed: u64, kicks: &[u32], pcfg: PredictionConfig) 
                     down.send(now, d);
                 }
             }
-            if server_tick.is_multiple_of(cfg.own_state_every_ticks) {
+            if std::mem::take(&mut own_due) {
                 saved
                     .borrow_mut()
                     .insert(server_tick, server_sim.save_rewind());
