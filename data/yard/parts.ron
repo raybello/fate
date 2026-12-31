@@ -1,0 +1,26 @@
+// Scrapyard Brawl props' moving parts (FATE-62): for each prop, the glb nodes
+// that are their own moving parts (child nodes of the prop's root node, origin
+// on the hinge), the hinge axis in the model frame, and the angle the part is
+// drawn at, degrees. `yard_container_open` is the container with its doors
+// swung round flat against its sides. Every number is tunable.
+(
+    version: 1,
+    props: [
+        (id: "yard_container", model_of: None, parts: [
+            (node: "door_l", axis: (0.0, 1.0, 0.0), angle_deg: 0.0),
+            (node: "door_r", axis: (0.0, -1.0, 0.0), angle_deg: 0.0),
+        ]),
+        (id: "yard_container_open", model_of: Some("yard_container"), parts: [
+            (node: "door_l", axis: (0.0, 1.0, 0.0), angle_deg: 265.0),
+            (node: "door_r", axis: (0.0, -1.0, 0.0), angle_deg: 265.0),
+        ]),
+        // The crane: the cab (upper works) slews on the tracks about the
+        // base's vertical axis, the boom luffs at its foot on the cab, and the
+        // magnet swings from the jib tip.
+        (id: "yard_crane", model_of: None, parts: [
+            (node: "cab", axis: (0.0, 1.0, 0.0), angle_deg: 0.0),
+            (node: "boom", parent: Some("cab"), axis: (0.0, 0.0, 1.0), angle_deg: 0.0),
+            (node: "magnet", parent: Some("boom"), axis: (0.0, 0.0, -1.0), angle_deg: 0.0),
+        ]),
+    ],
+)
