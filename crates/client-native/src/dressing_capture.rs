@@ -101,10 +101,10 @@ pub fn run(out: &Path) -> Result<()> {
             let mut ms = [0.0f64; 2];
             for (k, (label, on)) in [("before", false), ("after", true)].into_iter().enumerate() {
                 d.look.off = !on;
-                // Let shadows, meshes and the look's blend settle.
-                for _ in 0..150 {
-                    let _ = d.frame(&mut r, fate_core::DT_F64, "");
-                }
+                // Let shadows, meshes and the look's blend settle, the pickup
+                // held in place so both shots frame the same.
+                settle(&mut r, &mut d, v.car, v.heading, 150)?;
+                aim(&mut d, v);
                 let t = Instant::now();
                 for _ in 0..TIMED {
                     let f = d.frame(&mut r, fate_core::DT_F64, "");
