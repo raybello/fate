@@ -53,6 +53,8 @@ pub struct RewindState {
     structure: u64,
 }
 
+pub use crate::join::{LoadedWorld, capture_world, load_world};
+
 impl RewindState {
     /// Whether `world` can go back to this state: no entity got or lost a
     /// physics body since (a respawn, a husk or a pickup cleared, debris).
@@ -360,7 +362,7 @@ fn load_physics(world: &mut World, s: &RewindState) {
 }
 
 /// The terrain's colliders, after the physics world they are in.
-fn restore_colliders(world: &mut World, saved: Option<&SavedColliders>) {
+pub(crate) fn restore_colliders(world: &mut World, saved: Option<&SavedColliders>) {
     if let (Some(mut t), Some(saved)) = (world.get_resource_mut::<Terrain>(), saved) {
         let t = &mut *t;
         t.colliders.restore(saved, &t.world);
@@ -377,102 +379,4 @@ impl SimHost {
     pub fn load_rewind(&mut self, s: &RewindState) {
         load(&mut self.app.world, s);
     }
-}
-
-/// The world as a late joiner needs it (FATE-57): the tick, the physics
-/// world, every vehicle's parts (attached, health share) in spawn order, and
-/// the terrain's edit log.
-#[derive(serde::Serialize, serde::Deserialize)]
-struct WorldCapture {
-    tick: u32,
-    physics: Vec<u8>,
-    parts: Vec<Vec<(bool, f32)>>,
-    terrain_edits: Vec<(u32, fate_world::edit::Edit)>,
-    /// Which of `physics`'s bodies are the terrain's colliders.
-    terrain_colliders: Option<SavedColliders>,
-    /// Which are soil clumps. The joiner drops them: it throws its own when
-    /// it replays the edits, and has no entities for these.
-    clump_bodies: Vec<u32>,
-}
-
-fn bincode_cfg() -> impl bincode::config::Config {
-    bincode::config::standard()
-}
-
-/// Captures `world` for a client joining a match under way.
-pub fn capture_world(world: &World) -> Vec<u8> {
-    let c = WorldCapture {
-        tick: world.get_resource::<Tick>().map_or(0, |t| t.0),
-        physics: world
-            .get_resource::<Physics>()
-            .map(|p| p.world.snapshot())
-            .unwrap_or_default(),
-        parts: world
-            .get_resource::<Vehicles>()
-            .map(|vs| {
-                vs.0.iter()
-                    .map(|v| {
-                        v.assembly
-                            .parts
-                            .iter()
-                            .map(|p| {
-                                (
-                                    p.attached,
-                                    if p.max_health > 0.0 {
-                                        p.health / p.max_health
-                                    } else {
-                                        0.0
-                                    },
-                                )
-                            })
-                            .collect()
-                    })
-                    .collect()
-            })
-            .unwrap_or_default(),
-        terrain_edits: world
-            .get_resource::<Terrain>()
-            .map(|t| t.log.clone())
-            .unwrap_or_default(),
-        terrain_colliders: world.get_resource::<Terrain>().map(|t| t.colliders.save()),
-        clump_bodies: world
-            .get_resource::<Terrain>()
-            .into_iter()
-            .flat_map(|t| t.clumps.iter().map(|c| &c.body).chain(t.dead()))
-            .map(|b| b.0)
-            .collect(),
-    };
-    bincode::serde::encode_to_vec(&c, bincode_cfg()).expect("a world capture serialises")
-}
-
-/// Loads a [`capture_world`] into a client's world, built from the same
-/// scene: parts first (so the vehicles' structure matches the server's),
-/// then the terrain edits, then the physics world and the tick. Returns the
-/// tick it is at.
-pub fn load_world(world: &mut World, bytes: &[u8]) -> Result<u32, String> {
-    let (c, _): (WorldCapture, usize) =
-        bincode::serde::decode_from_slice(bytes, bincode_cfg()).map_err(|e| e.to_string())?;
-    let vehicles: Vec<Entity> = world
-        .get_resource::<Vehicles>()
-        .map(|vs| vs.0.iter().map(|v| v.entity).collect())
-        .unwrap_or_default();
-    for (e, parts) in vehicles.iter().zip(&c.parts) {
-        for (i, &(attached, health)) in parts.iter().enumerate() {
-            crate::damage::set_part_state(world, *e, i, health, attached);
-        }
-    }
-    if let Some(mut t) = world.get_resource_mut::<Terrain>() {
-        for (_, e) in &c.terrain_edits {
-            t.pending.push(*e);
-        }
-    }
-    if let Some(mut p) = world.get_resource_mut::<Physics>() {
-        p.world.restore(&c.physics);
-        for b in &c.clump_bodies {
-            p.world.remove_body(fate_sim::BodyHandle(*b));
-        }
-    }
-    restore_colliders(world, c.terrain_colliders.as_ref());
-    world.insert_resource(Tick(c.tick));
-    Ok(c.tick)
 }

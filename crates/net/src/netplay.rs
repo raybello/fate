@@ -241,8 +241,9 @@ impl NetPlay {
     }
 
     /// One piece of the world, for a player in after the start. With the
-    /// last piece in, the world takes the server's: bodies, parts, terrain
-    /// edits and tick, and prediction runs on from there.
+    /// last piece in, the world takes the server's: the vehicles there are
+    /// now and their ids, bodies, parts, terrain edits and tick, and
+    /// prediction runs on from there.
     fn on_world_piece(&mut self, app: &mut App, part: usize, parts: usize, bytes: &[u8]) {
         if self.world_pieces.len() != parts {
             self.world_pieces = vec![None; parts];
@@ -255,7 +256,24 @@ impl NetPlay {
         }
         let all: Vec<u8> = self.world_pieces.drain(..).flatten().flatten().collect();
         match fate_game::rewind::load_world(&mut app.world, &all) {
-            Ok(t) => {
+            Ok(w) => {
+                self.ids
+                    .retain(|_, e| app.world.get::<fate_game::vehicle::Vehicle>(*e).is_none());
+                self.ids.retain(|_, e| app.world.get_entity(*e).is_ok());
+                self.ids
+                    .extend(w.vehicles.iter().map(|(id, e)| (NetId(id.0), *e)));
+                self.near.retain(|id| self.ids.contains_key(id));
+                // The one this player drives now: they may have been given
+                // a fresh one since they were let in.
+                let mine = w.vehicles.iter().find(|(_, e)| {
+                    let d = app.world.get::<fate_game::vehicle::DriverInput>(*e);
+                    d.map(|d| d.0) == self.slot
+                });
+                if let Some((id, _)) = mine {
+                    self.own = Some(NetId(id.0));
+                    self.remote.forget(NetId(id.0));
+                }
+                self.pending_own = None;
                 if let Some(own) = self.own_entity() {
                     self.remote_parts = rewind::freeze_remote_vehicles(&mut app.world, own);
                     for id in &self.near {
@@ -264,7 +282,7 @@ impl NetPlay {
                         }
                     }
                 }
-                self.world_loaded = Some(t);
+                self.world_loaded = Some(w.tick);
                 self.ring = PredictionRing::new(self.pcfg.ring_ticks);
                 self.synced = false;
             }
@@ -367,8 +385,23 @@ impl NetPlay {
             Event::Spawn {
                 id,
                 driver: Some(slot),
+                chunk,
+                local,
+                rot,
                 ..
-            } => self.on_respawn(app, *id, usize::from(*slot)),
+            } => {
+                let origin = app
+                    .world
+                    .get_resource::<WorldOrigin>()
+                    .copied()
+                    .unwrap_or_default();
+                let chunk = glam::I64Vec3::from_array(chunk.map(i64::from));
+                let at = fate_sim::Isometry {
+                    pos: origin.to_local(WorldPos::new(chunk, Vec3::from_array(*local))),
+                    rot: Quat::from_array(*rot),
+                };
+                self.on_respawn(app, *id, usize::from(*slot), at);
+            }
             Event::Despawn { id } => {
                 if let Some(e) = self.ids.remove(id) {
                     self.remote_parts.remove(&e);
@@ -386,15 +419,16 @@ impl NetPlay {
         }
     }
 
-    /// The server gave the player in `slot` a fresh vehicle, `id`. This world
+    /// The server gave the player in `slot` a fresh vehicle, `id`, at `at`. This world
     /// gives them one too, and `id` names it from now on. The one they had
     /// is a husk the server poses until its `Despawn`.
-    fn on_respawn(&mut self, app: &mut App, id: NetId, slot: usize) {
+    fn on_respawn(&mut self, app: &mut App, id: NetId, slot: usize, at: fate_sim::Isometry) {
         // The scene's own vehicles were named at the join.
         if self.ids.contains_key(&id) {
             return;
         }
-        let Some((old, fresh)) = fate_game::activity::follow_respawn(&mut app.world, slot) else {
+        let Some((old, fresh)) = fate_game::activity::follow_respawn(&mut app.world, slot, at)
+        else {
             return;
         };
         self.ids.insert(id, fresh);

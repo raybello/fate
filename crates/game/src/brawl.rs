@@ -134,6 +134,9 @@ pub struct BrawlDef {
     pub assist_s: f32,
     /// Respawn delay, s.
     pub respawn_s: f32,
+    /// A respawn needs this much room round its spawn point, m: no vehicle
+    /// and no husk nearer.
+    pub respawn_clear_m: f32,
     /// A player's own vehicle wrecked in the match is wrecked for good.
     pub persist_wrecks: bool,
     /// Only armed vehicles may enter.
@@ -161,6 +164,9 @@ impl BrawlDef {
         let c = self.contribution;
         if c.damage_per_point <= 0.0 || self.respawn_s < 0.0 || self.assist_s < 0.0 {
             return Err("brawl: damage_per_point must be above 0, times 0 or more".into());
+        }
+        if self.respawn_clear_m < 0.0 {
+            return Err("brawl: respawn_clear_m must be 0 or more".into());
         }
         self.map.check()?;
         if self
@@ -532,7 +538,23 @@ pub fn spawn_pose(def: &BrawlDef, slot: usize) -> fate_sim::Isometry {
 #[derive(Resource, Clone, Debug)]
 pub struct BrawlRespawn(pub fate_sim::vehicle::VehicleDef);
 
-/// Gives every wrecked player a fresh vehicle at their team's spawn.
+/// The team's spawn points for a respawn of the player in `slot`: their own
+/// first, then the others by distance from it, then by number.
+pub fn respawn_spots(def: &BrawlDef, slot: usize) -> Vec<fate_sim::Isometry> {
+    let own = spawn_pose(def, slot).pos;
+    let first = usize::from(def.team(slot)) * def.team_size;
+    let mut spots: Vec<fate_sim::Isometry> = (first..first + def.team_size)
+        .map(|s| spawn_pose(def, s))
+        .collect();
+    let far = |s: &fate_sim::Isometry| libm::hypotf(s.pos.x - own.x, s.pos.z - own.z);
+    spots.sort_by(|a, b| far(a).total_cmp(&far(b)));
+    spots
+}
+
+/// Gives every wrecked player a fresh vehicle at the first of their
+/// [`respawn_spots`] that is clear. With none clear they wait: a husk on
+/// the spot would wreck them again. Their own husk stops counting at the end
+/// of its time, since [`brawl_tidy`] clears it on the tick it is replaced.
 pub fn brawl_respawn(world: &mut World) {
     let now = world.resource::<Tick>().0;
     let clock = *world.resource::<MatchClock>();
@@ -544,7 +566,14 @@ pub fn brawl_respawn(world: &mut World) {
     };
     let def = world.resource::<BrawlRun>().def.clone();
     for (wreck, driver) in crate::activity::respawn_due(world, crate::ai::ticks(def.respawn_s)) {
-        let at = spawn_pose(&def, driver.0);
+        let husk = world.get::<Wrecked>(wreck).map(|w| w.tick);
+        let life = crate::ai::ticks(def.wreck_life_s);
+        let leaving = husk.filter(|t| now >= t + life).map(|_| wreck);
+        let at = crate::activity::server_spot(world).or_else(|| {
+            let spots = respawn_spots(&def, driver.0);
+            crate::activity::clear_spot(world, spots, def.respawn_clear_m, leaving)
+        });
+        let Some(at) = at else { continue };
         if crate::activity::respawn_at(world, wreck, driver, &vehicle, at).is_some() {
             world.resource_mut::<BrawlRun>().respawns += 1;
         }

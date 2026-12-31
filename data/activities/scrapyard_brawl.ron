@@ -35,6 +35,9 @@
         // A wrecked player escapes as a spark and gets a vehicle at their
         // team's spawn this long after the wreck, s.
         respawn_s: 5.0,
+        // At their own spawn point, or the nearest of their team's with no
+        // vehicle or husk within this distance, m. With none free they wait.
+        respawn_clear_m: 8.0,
         // The owner's rule: a player's own vehicle that was wrecked in the
         // match is wrecked for good when it ends (it comes back as breakdown
         // parts). false: activity wrecks only cost condition. The match is

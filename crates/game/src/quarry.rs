@@ -1049,7 +1049,8 @@ pub fn quarry_respawn(world: &mut World) {
                 .filter(|e| p.world.body_exists(e.assembly.root))
                 .map(|e| p.world.body_state(e.assembly.root).pos)
         };
-        let pose = fate_sim::Isometry::from_pos(at + Vec3::new(0.0, 0.05, 0.0));
+        let pose = crate::activity::server_spot(world)
+            .unwrap_or(fate_sim::Isometry::from_pos(at + Vec3::new(0.0, 0.05, 0.0)));
         let Some(fresh) = crate::activity::respawn_at(world, wreck, driver, &def, pose) else {
             continue;
         };

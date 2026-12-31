@@ -570,19 +570,115 @@ fn wreck(server: &mut ActivityServer, slot: usize) {
     fate_game::damage::set_part_state(world, e, frame, 0.0, true);
 }
 
+/// A Brawl for two players or more, with a respawn after 1 s and husks
+/// cleared away after 2 s, that others can still join.
+fn quick_brawl() -> Sim {
+    let mut def = fate_game::activity::find("activity.scrapyard_brawl").expect("the activity");
+    (def.min_players, def.join_wait_s, def.countdown_s) = (2, 2.0, 1.0);
+    def.late_join = true;
+    let rules = fate_server_activity::rules::rules_for(&def);
+    let mut server = ActivityServer::with_rules(&def, rules, 1).expect("activity");
+    let world = &mut server.host_mut().app.world;
+    let mut run = world.resource_mut::<fate_game::brawl::BrawlRun>();
+    (run.def.respawn_s, run.def.wreck_life_s) = (1.0, 2.0);
+    Sim::with(&def.id, server, (def.scenario.clone(), 12))
+}
+
+/// Each client drives the vehicle the server has it in, and has every
+/// slot's vehicle, and no other, where the server has it.
+fn same_vehicles(clients: &[Client], sim: &Sim) {
+    let server = driven(sim.server.host());
+    let count = |h: &SimHost| h.app.world.resource::<Vehicles>().0.len();
+    assert_eq!(count(sim.server.host()), 12, "the husks are gone");
+    for c in clients {
+        let own = usize::from(c.np.overlay().slot.expect("joined"));
+        let mine = driven(&c.host);
+        assert_eq!(count(&c.host), 12, "slot {own} has the server's vehicles");
+        assert_eq!(c.np.own_entity(), Some(mine[&own].0), "slot {own} drives");
+        assert_eq!(
+            mine.keys().collect::<Vec<_>>(),
+            server.keys().collect::<Vec<_>>()
+        );
+        for (slot, (_, at)) in &server {
+            let d = mine[slot].1.distance(at);
+            assert!(d < 0.1, "client {own}: slot {slot} is {d:.2} m off");
+        }
+    }
+}
+
+/// Two players in a Brawl, both wrecked and respawned. One then drops and
+/// comes back, and a third comes in for the first time, while the first is a
+/// wreck again. Everyone ends with the vehicles there are now, under the
+/// server's ids, and drives on.
+#[test]
+fn a_reconnect_and_a_late_join_after_respawns_have_the_vehicles_there_are_now() {
+    let mut sim = quick_brawl();
+    let mut clients = vec![sim.connect("ada"), sim.connect("bo")];
+    let mut before = None;
+    loop {
+        sim.step();
+        let t = sim.tick();
+        let from = clients[0].np.playing_from().filter(|f| t >= *f);
+        let into = from.map_or(0, |f| t - f);
+        match into {
+            180 => wreck(&mut sim.server, 0),
+            200 => wreck(&mut sim.server, 1),
+            // Gone without a word, back on the same token.
+            340 => {
+                assert_eq!(clients[1].np.overlay().slot, Some(1));
+                clients.pop();
+            }
+            370 => clients.push(sim.connect("bo")),
+            500 => wreck(&mut sim.server, 0),
+            505 => clients.push(sim.connect("cy")),
+            _ => {}
+        }
+        for c in clients.iter_mut() {
+            // By 640 slot 1 is up against a wall, so it backs out.
+            let back = into >= 640 && c.np.overlay().slot == Some(1);
+            let input = if into < 760 {
+                InputFrame {
+                    throttle: if back { -127 } else { 127 },
+                    ..Default::default()
+                }
+            } else {
+                HOLD
+            };
+            pump(c, sim.now_us, input);
+            let clock = c.np.match_clock(c.host.app.tick().0);
+            c.host.app.world.insert_resource(clock);
+        }
+        if into == 640 {
+            before = Some(driven(sim.server.host()));
+        }
+        if into >= 960 {
+            break;
+        }
+        sim.breathe(180);
+    }
+    settle(&mut clients, sim.now_us);
+    let slots: Vec<_> = clients.iter().map(|c| c.np.overlay().slot).collect();
+    assert_eq!(slots, [Some(0), Some(1), Some(2)]);
+    same_vehicles(&clients, &sim);
+    let (before, now) = (before.expect("into play"), driven(sim.server.host()));
+    for c in &clients {
+        let slot = usize::from(c.np.overlay().slot.expect("joined"));
+        eprintln!("{}", c.np.overlay().lines());
+        assert_eq!(c.np.kicked(), None);
+        assert_eq!(before[&slot].0, now[&slot].0, "nobody was wrecked again");
+        let moved = before[&slot].1.distance(&now[&slot].1);
+        assert!(moved > 2.0, "slot {slot} drove {moved:.1} m");
+        assert_eq!(c.np.world_loaded().is_some(), slot > 0);
+    }
+}
+
 /// Two clients in a Brawl are wrecked and respawn, one of them twice, and
 /// the husks are cleared away. Each client then drives its fresh vehicle
 /// where the server has it, and has the other player's fresh one, and every
 /// empty slot's, where the server has those. Both see the live score.
 #[test]
 fn clients_follow_respawned_vehicles() {
-    let mut def = fate_game::activity::find("activity.scrapyard_brawl").expect("the activity");
-    (def.min_players, def.join_wait_s, def.countdown_s) = (2, 2.0, 1.0);
-    let brawl = def.brawl.as_mut().expect("brawl rules");
-    (brawl.respawn_s, brawl.wreck_life_s) = (1.0, 2.0);
-    let rules = fate_server_activity::rules::rules_for(&def);
-    let server = ActivityServer::with_rules(&def, rules, 1).expect("activity");
-    let mut sim = Sim::with(&def.id, server, (def.scenario.clone(), 12));
+    let mut sim = quick_brawl();
     let first = driven(sim.server.host());
     let mut clients: Vec<Client> = (0..2)
         .map(|i| sim.connect(&format!("player-{i}")))
@@ -649,21 +745,10 @@ fn clients_follow_respawned_vehicles() {
         assert!(line.contribution > 0 && line.kills == 1, "{line:?}");
         assert_eq!(line.deaths, 2);
     }
-    let count = |h: &SimHost| h.app.world.resource::<Vehicles>().0.len();
-    assert_eq!(count(sim.server.host()), 12, "the husks are gone");
+    same_vehicles(&clients, &sim);
     for c in &clients {
         let own = usize::from(c.np.overlay().slot.expect("joined"));
         let mine = driven(&c.host);
-        assert_eq!(count(&c.host), 12, "slot {own} has the server's vehicles");
-        assert_eq!(c.np.own_entity(), Some(mine[&own].0), "slot {own} drives");
-        assert_eq!(
-            mine.keys().collect::<Vec<_>>(),
-            server.keys().collect::<Vec<_>>()
-        );
-        for (slot, (_, at)) in &server {
-            let d = mine[slot].1.distance(at);
-            assert!(d < 0.1, "client {own}: slot {slot} is {d:.2} m off");
-        }
         let start = fate_game::brawl::spawn_pose(
             &c.host
                 .app

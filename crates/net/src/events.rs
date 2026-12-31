@@ -62,6 +62,12 @@ pub enum Event {
         def_id: String,
         /// The player slot that drives it.
         driver: Option<u8>,
+        /// The chunk it is in.
+        chunk: [i16; 3],
+        /// Where in the chunk, m.
+        local: [f32; 3],
+        /// Its orientation, xyzw.
+        rot: [f32; 4],
     },
     /// An object is gone for good.
     Despawn {

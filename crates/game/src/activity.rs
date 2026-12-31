@@ -212,10 +212,10 @@ impl MatchClock {
     }
 }
 
-/// In a networked client's world, the slot the server has just respawned
-/// ([`follow_respawn`]).
+/// In a networked client's world, the slot the server has just respawned,
+/// and where ([`follow_respawn`]).
 #[derive(bevy_ecs::prelude::Resource)]
-struct ServerRespawn(usize);
+struct ServerRespawn(usize, fate_sim::Isometry);
 
 /// True in a networked client's world: respawns and clearing husks are the
 /// server's to decide.
@@ -256,11 +256,15 @@ fn driven_by(world: &mut World, slot: usize) -> Option<(Entity, DriverInput)> {
 }
 
 /// A networked client: the server gave the player in `slot` a fresh vehicle,
-/// so this world does too, by the scene's own rules (which vehicle, and
-/// where). Returns the vehicle they had and the fresh one.
-pub fn follow_respawn(world: &mut World, slot: usize) -> Option<(Entity, Entity)> {
+/// so this world does too, by the scene's own rules, at `at`. Returns the
+/// vehicle they had and the fresh one.
+pub fn follow_respawn(
+    world: &mut World,
+    slot: usize,
+    at: fate_sim::Isometry,
+) -> Option<(Entity, Entity)> {
     let (old, _) = driven_by(world, slot)?;
-    world.insert_resource(ServerRespawn(slot));
+    world.insert_resource(ServerRespawn(slot, at));
     if world.get_resource::<crate::brawl::BrawlRespawn>().is_some() {
         crate::brawl::brawl_respawn(world);
     } else if world
@@ -278,6 +282,67 @@ pub fn follow_respawn(world: &mut World, slot: usize) -> Option<(Entity, Entity)
 /// server says so.
 pub fn respawns_run(world: &World, playing: bool) -> bool {
     playing || world.get_resource::<ServerRespawn>().is_some()
+}
+
+/// Where the server put the vehicle it has just respawned, in a networked
+/// client's world.
+pub fn server_spot(world: &World) -> Option<fate_sim::Isometry> {
+    world.get_resource::<ServerRespawn>().map(|r| r.1)
+}
+
+/// What a wrecked player gets in this scene, if it respawns anyone.
+pub fn respawn_vehicle(world: &World) -> Option<fate_sim::vehicle::VehicleDef> {
+    if let Some(r) = world.get_resource::<crate::brawl::BrawlRespawn>() {
+        return Some(r.0.clone());
+    }
+    world
+        .get_resource::<crate::quarry::QuarryRespawn>()?
+        .0
+        .clone()
+}
+
+/// Makes `slot` the driver of vehicle `e`, or nobody, and gives it `team`,
+/// as a respawn does.
+pub fn seat(world: &mut World, e: Entity, slot: Option<usize>, team: Option<crate::weapons::Team>) {
+    let quarry = world.contains_resource::<crate::quarry::QuarryRun>();
+    let mut v = world.entity_mut(e);
+    if let Some(t) = team {
+        v.insert(t);
+    }
+    let Some(slot) = slot else {
+        v.remove::<DriverInput>();
+        return;
+    };
+    v.insert(DriverInput(slot));
+    if !v.contains::<crate::weapons::WeaponControl>() {
+        v.insert(crate::weapons::WeaponControl::default());
+    }
+    if quarry && !v.contains::<crate::quarry::OreLoad>() {
+        v.insert(crate::quarry::OreLoad::default());
+    }
+}
+
+/// The first of `spots` with no vehicle or husk within `clear_m` of it.
+/// `leaving` does not count: a husk that goes as soon as it is replaced.
+pub fn clear_spot(
+    world: &World,
+    spots: impl IntoIterator<Item = fate_sim::Isometry>,
+    clear_m: f32,
+    leaving: Option<Entity>,
+) -> Option<fate_sim::Isometry> {
+    use fate_sim::PhysicsWorld as _;
+    let p = world.get_resource::<crate::physics::Physics>()?;
+    let taken: Vec<fate_core::Vec3> = world
+        .get_resource::<crate::vehicle::Vehicles>()?
+        .0
+        .iter()
+        .filter(|v| Some(v.entity) != leaving && p.world.body_exists(v.assembly.root))
+        .map(|v| p.world.body_state(v.assembly.root).pos)
+        .collect();
+    spots.into_iter().find(|s| {
+        let near = |t: &fate_core::Vec3| libm::hypotf(t.x - s.pos.x, t.z - s.pos.z) < clear_m;
+        !taken.iter().any(near)
+    })
 }
 
 /// Gives the player of `wreck` a fresh `def` at `at`: their spark ends, their input slot,

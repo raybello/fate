@@ -241,18 +241,18 @@ slow frame made the next frame slower still, until a 12-player Brawl stopped dra
 ### Respawns
 
 The server decides them. A respawn gives the player a new vehicle with a new `NetId`; the server
-sends `Spawn {id, kind, def_id, driver}`, and `Despawn {id}` when the husk is cleared away. The
+sends `Spawn {id, kind, def_id, driver, chunk, local, rot}`, and `Despawn {id}` when the husk is cleared away. The
 client does not respawn anyone on its own timer. On `Spawn` it runs the scene's own respawn for that
-player's slot (`activity::follow_respawn`), so both sides build the same vehicle, and maps the new
-id to it. For its own player it then predicts the fresh vehicle and poses the husk; for another
+player's slot, at the pose in the event (`activity::follow_respawn`), so both sides build the same
+vehicle in the same place, and maps the new id to it. The client does not choose the spot itself: the
+server picks it from where vehicles and husks stand, and the client sees those a little later. For its own player it then predicts the fresh vehicle and poses the husk; for another
 player it poses the fresh one. The prediction ring starts again. An `OwnVehicleState` about a vehicle
 the client does not drive yet is ignored: its `Spawn` is on another stream and may come later.
 
 Why a new id and not the old one kept: an id names one set of bodies and is never used again.
 Snapshots, damage by part, lag compensation and the husk itself, which stays for a while, all look
 vehicles up by id, so moving an id to another vehicle would have to be told apart by tick in each of
-them. `Spawn` and `Despawn` were already in the protocol and unused, so their layout, and the
-protocol version, stay as they were.
+them.
 
 `clients_follow_respawned_vehicles` (`crates/server-activity/tests/netplay.rs`): in a Brawl with two
 clients, one is wrecked twice and the other once. At the end each client drives the right vehicle, and
@@ -264,11 +264,19 @@ An activity with `late_join: true` (`net_duel`, `net_open`, `net_trio`) takes ne
 runs; without it only reconnects come in (FATE-56's grace window). When a player joins or comes
 back during play, the server captures its world at the next snapshot
 (`rewind::capture_world`: the physics bodies, which of them are terrain colliders and
-soil clumps, every vehicle's parts, and the terrain edit log)
+soil clumps, the terrain edit log, and every vehicle there is now: its `NetId`, definition, slot,
+team, bodies, joints and parts)
 and `NetLink` sends it as `WorldState` pieces of 48 KiB. The client sees from `MatchPhase` that
 play started before its join tick and does not predict until every piece is in. Then
-`rewind::load_world` sets the bodies, parts, edits and tick, and the client fast-forwards from
-there.
+`rewind::load_world` (`crates/game/src/join.rs`) sets the bodies, parts, edits and tick, and the
+client fast-forwards from there.
+
+The client's fresh scene has only the starting vehicles, and the server may have respawned some. So
+`load_world` matches vehicles by `NetId`: it removes those the server no longer has, builds the
+missing ones for their slots, and points each at the server's bodies. `NetPlay` then takes its ids,
+and the vehicle it drives, from that list. A capture that cannot be loaded is an error, not a crash.
+`a_reconnect_and_a_late_join_after_respawns_have_the_vehicles_there_are_now` has two players
+respawn, one of them come back, and a third join after three respawns.
 
 The loopback test `a_late_joiner_and_a_reconnect_play_on_from_the_servers_world`
 (`activity.net_open`): slot 0 plays alone and damages the empty slot 1 vehicle; a second player
@@ -391,11 +399,6 @@ Tried and dropped, in wall-time runs (none moved the numbers beyond run-to-run n
       a full snapshot plus the edit log as separate messages.
 
 Not yet:
-- **Joining or reconnecting after a respawn crashes the client.** `load_world` pairs the server's
-  vehicles with the client's by position and takes the server's physics bodies as they are, but a
-  client's fresh scene has only the starting vehicles. It hits a body that is not there
-  (`test.brawl.bots12`: 7 respawns, then a join). The capture needs each vehicle's id, driver and
-  bodies, so the client can build the missing vehicles and point them at the server's bodies.
 - `OwnVehicleState` carries the chassis only, and a correction carries the part bodies with it.
 - The other players' inputs are unknown to a client, so in a contact it steps their vehicles on
   the hold input.

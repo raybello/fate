@@ -50,6 +50,11 @@ sequenceDiagram
 
 --8<-- "reference/generated/scrapyard-brawl.md"
 
+A player respawns on their own spawn point if no husk or vehicle is within `respawn_clear_m` (8 m) of
+it, otherwise on their team's nearest point that is clear (ties go to the lower number). If none is
+clear, the respawn waits until one is. Husks still stay for 20 s. Without this rule, a player wrecked
+on their spawn point came back inside their own husk and was wrecked again until it was cleared.
+
 ## Scoring
 
 Each tick the ledger reads the weapons' and damage's messages:

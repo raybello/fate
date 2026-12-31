@@ -27,6 +27,7 @@ pub mod haul;
 pub mod impostor;
 pub mod inventory_store;
 pub mod items;
+pub mod join;
 pub mod lag_comp;
 pub mod lod;
 pub mod loot;

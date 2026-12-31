@@ -137,8 +137,8 @@ fn a_late_joiner_on_voxel_ground_knows_the_terrains_colliders() {
     }
     let bytes = fate_game::rewind::capture_world(&server.app.world);
     let mut late = SimHost::new(id, 7).expect("scenario");
-    let tick = fate_game::rewind::load_world(&mut late.app.world, &bytes).expect("loads");
-    assert_eq!(tick, 600);
+    let loaded = fate_game::rewind::load_world(&mut late.app.world, &bytes).expect("loads");
+    assert_eq!(loaded.tick, 600);
     assert!(
         colliders(&server) == colliders(&late),
         "the same chunks have colliders"
@@ -245,4 +245,68 @@ fn a_rewind_keeps_the_soil_clumps() {
     }
     assert!(clumps(&host).is_empty(), "all settled");
     assert!(fitted > 5 && refused > 1, "{fitted} fitted, {refused} not");
+}
+
+/// A client that comes in after respawns takes the vehicles there are now,
+/// not the ones its scene started with: the same drivers, each vehicle on
+/// its own bodies, with the same parts on, and nothing left over. It plays
+/// on for 5 s.
+#[test]
+fn a_late_joiner_after_respawns_has_the_vehicles_there_are_now() {
+    use fate_game::replicate::{NetId, NetIds};
+    use fate_game::vehicle::{DriverInput, Vehicles};
+    let id = "test.brawl.bots12";
+    let mut server = SimHost::new(id, 7).expect("scenario");
+    NetIds::update(&mut server.app.world);
+    let respawns = |h: &SimHost| {
+        h.app
+            .world
+            .resource::<fate_game::brawl::BrawlRun>()
+            .respawns
+    };
+    // Until some have respawned and their husks are gone.
+    let mut gone = 0;
+    while (respawns(&server) < 4 || gone < 2) && server.tick().0 < 12_000 {
+        let i = server.scripted_inputs();
+        server.step(i);
+        gone += NetIds::update(&mut server.app.world).despawned.len();
+    }
+    assert!(respawns(&server) >= 4 && gone >= 2);
+    let bytes = fate_game::rewind::capture_world(&server.app.world);
+    let mut late = SimHost::new(id, 7).expect("scenario");
+    late.app
+        .world
+        .insert_resource(fate_game::damage::ServerAuthority);
+    let loaded = fate_game::rewind::load_world(&mut late.app.world, &bytes).expect("loads");
+    type Seen = (Option<usize>, Vec<(bool, Option<fate_sim::BodyState>)>);
+    let see = |h: &SimHost, e: bevy_ecs::entity::Entity| -> Seen {
+        let w = &h.app.world;
+        let v = w.resource::<Vehicles>();
+        let v = v.0.iter().find(|v| v.entity == e).expect("a vehicle");
+        let p = &w.resource::<Physics>().world;
+        let part = |p2: &fate_sim::vehicle::AssembledPart| {
+            let live = p.body_exists(p2.body);
+            (p2.attached, live.then(|| p.body_state(p2.body)))
+        };
+        (
+            w.get::<DriverInput>(e).map(|d| d.0),
+            v.assembly.parts.iter().map(part).collect(),
+        )
+    };
+    let ids = server.app.world.resource::<NetIds>();
+    let count = |h: &SimHost| h.app.world.resource::<Vehicles>().0.len();
+    assert_eq!(count(&late), count(&server));
+    assert_eq!(loaded.vehicles.len(), count(&server));
+    assert!(
+        loaded.vehicles.iter().any(|(id, _)| id.0 >= 12),
+        "a fresh one"
+    );
+    for &(NetId(id), e) in &loaded.vehicles {
+        let there = ids.entity(NetId(id)).expect("the server has it");
+        assert!(see(&late, e) == see(&server, there), "vehicle {id}");
+    }
+    for _ in 0..300 {
+        let i = late.scripted_inputs();
+        late.step(i);
+    }
 }

@@ -123,14 +123,19 @@ impl SnapshotJob {
     }
 }
 
+/// The chunk an object is in, as the protocol has it.
+fn chunk(m: &fate_game::replicate::Motion) -> [i16; 3] {
+    let c = m.pos.chunk;
+    [c.x as i16, c.y as i16, c.z as i16]
+}
+
 /// The exact chassis of the vehicle `r`.
 fn own_state(tick: u32, r: &Replica) -> OwnVehicleState {
     let m = &r.motion;
-    let c = m.pos.chunk;
     OwnVehicleState {
         tick,
         id: NetId(r.id.0),
-        chunk: [c.x as i16, c.y as i16, c.z as i16],
+        chunk: chunk(m),
         bodies: vec![BodyState {
             local: m.pos.local.to_array(),
             rot: m.rot.to_array(),
@@ -523,6 +528,9 @@ impl Link for NetLink {
                     kind: EntityKind::Vehicle as u8,
                     def_id: v.def_id.clone(),
                     driver: v.driver.map(|d| d as u8),
+                    chunk: chunk(&r.motion),
+                    local: r.motion.pos.local.to_array(),
+                    rot: r.motion.rot.to_array(),
                 });
             }
         }

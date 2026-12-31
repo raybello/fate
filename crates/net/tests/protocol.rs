@@ -186,7 +186,7 @@ proptest! {
         let all = [
             Event::Join { protocol_version: 1, build_hash: n, token: bytes.clone() },
             Event::JoinAccepted { player_id: p, own_net_id: NetId(id), tick: id, world_seed: n, activity_cfg: text.clone() },
-            Event::Spawn { id: NetId(id), kind: p % 5, def_id: text.clone(), driver: Some(p) },
+            Event::Spawn { id: NetId(id), kind: p % 5, def_id: text.clone(), driver: Some(p), chunk: [-1, 0, i16::from(p)], local: [x, 0.5, 31.0], rot: [0.0, 0.0, 0.0, 1.0] },
             Event::Despawn { id: NetId(id) },
             Event::HitConfirm { shooter: NetId(id), target: NetId(id ^ 1), part: u16::from(p), damage: x },
             Event::Damage { target: NetId(id), part: 3, health: x },
