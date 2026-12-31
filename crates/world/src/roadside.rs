@@ -370,6 +370,9 @@ impl Builder<'_> {
         let Some(si) = self.species(id) else {
             return false;
         };
+        if !self.footprint_clear(si, x, z, yaw) {
+            return false;
+        }
         let h = h.unwrap_or_else(|| self.g.column(x, z).height);
         let cell = cell_of(self.fp, x, z);
         self.out
@@ -384,6 +387,19 @@ impl Builder<'_> {
             });
         *self.out.counts.entry(si).or_default() += 1;
         true
+    }
+
+    /// Whether species `si`'s collider at `(x, z)` turned by `yaw` keeps
+    /// off every road's asphalt and shoulder: its footprint's edges, every
+    /// half metre, all lie outside the band.
+    fn footprint_clear(&self, si: u16, x: f32, z: f32, yaw: f32) -> bool {
+        let Some(net) = self.g.roads() else {
+            return true;
+        };
+        let band = net.params.width_m * 0.5 + net.params.shoulder_m;
+        footprint(&self.fp.species[si as usize], x, z, yaw)
+            .iter()
+            .all(|p| net.nearest(*p).is_none_or(|h| h.dist > band))
     }
 
     /// Keeps a circle clear of trees and rocks.
@@ -406,6 +422,36 @@ impl Builder<'_> {
         net.nearest(p).is_none_or(|h| h.dist > half + margin)
             && self.g.route_clearance(p) > 4.0 + margin
     }
+}
+
+/// Points along the edges of species `s`'s collider footprint at `(x, z)`
+/// turned by `yaw`, every half metre (its centre only without a collider).
+pub fn footprint(s: &crate::foliage::FoliageSpecies, x: f32, z: f32, yaw: f32) -> Vec<Vec2> {
+    use crate::foliage::FoliageCollider;
+    let (hx, hz) = match s.collider {
+        Some(FoliageCollider::Box { half_m, .. }) => (half_m.0, half_m.2),
+        Some(FoliageCollider::Ball { radius_m, .. } | FoliageCollider::Trunk { radius_m, .. }) => {
+            (radius_m, radius_m)
+        }
+        None => (0.0, 0.0),
+    };
+    // A turn of `yaw` about +Y takes +X to (cos, −sin) and +Z to (sin, cos).
+    let (sn, cs) = (libm::sinf(yaw), libm::cosf(yaw));
+    let at = |u: f32, v: f32| Vec2::new(x + u * cs + v * sn, z - u * sn + v * cs);
+    let mut out = vec![Vec2::new(x, z)];
+    let steps = |len: f32| ((2.0 * len / 0.5).ceil() as i32).max(1);
+    let (nx, nz) = (steps(hx), steps(hz));
+    for i in 0..=nx {
+        let u = -hx + 2.0 * hx * i as f32 / nx as f32;
+        out.push(at(u, -hz));
+        out.push(at(u, hz));
+    }
+    for k in 0..=nz {
+        let v = -hz + 2.0 * hz * k as f32 / nz as f32;
+        out.push(at(-hx, v));
+        out.push(at(hx, v));
+    }
+    out
 }
 
 /// Builds the layout of `g`'s world with the given parameters.
@@ -638,7 +684,7 @@ fn wrecks(b: &mut Builder, net: &RoadNetwork, walk: &Walk, wp: &WreckParams, r: 
         if !b.dry(p.x, p.y) || b.slope(p.x, p.y) > 0.35 || !b.off_roads(net, p, 1.5) {
             continue;
         }
-        let yaw = yaw_along(d) + (turn - 0.5) * 1.2;
+        let yaw = yaw_along(d) + (turn - 0.5) * 0.8;
         b.put(&wp.wreck, p.x, p.y, None, yaw);
         b.clear(p, 3.5);
     }
@@ -732,8 +778,10 @@ fn outposts(b: &mut Builder, net: &RoadNetwork, p: &RoadsideParams) {
             }
         }
         if roads_here == 1 {
+            // Just beyond the asphalt and shoulder at the road's end.
+            let past = net.params.width_m * 0.5 + net.params.shoulder_m + 1.6;
             for k in [-1.5f32, 1.5] {
-                let c = *poi + dir * 2.0 + l * k;
+                let c = *poi + dir * past + l * k;
                 b.put(&op.barrier, c.x, c.y, None, yaw_along(l));
             }
         }

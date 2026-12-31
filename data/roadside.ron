@@ -41,7 +41,7 @@
         rail: "guard_rail",
         min_turn_deg: 45.0,
         window_m: 48.0,
-        offset_m: 5.6,
+        offset_m: 5.8,
         segment_m: 4.0,
         drop_m: 5.0,
     ),
@@ -49,12 +49,12 @@
         sign: "road_sign",
         end_m: 45.0,
         every_m: 650.0,
-        offset_m: 5.8,
+        offset_m: 6.0,
     ),
     wrecks: (
         wreck: "wreck_roadside",
         per_km: 1.4,
-        offset_min_m: 6.5,
+        offset_min_m: 8.0,
         offset_max_m: 10.0,
     ),
     fences: (

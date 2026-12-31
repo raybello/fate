@@ -5,7 +5,7 @@
 
 use fate_core::{Vec2, Vec3, WorldPos};
 use fate_world::foliage::{FoliageKind, FoliageParams, cell_of, scatter_cell};
-use fate_world::roadside::{RoadsideParams, layout};
+use fate_world::roadside::{RoadsideParams, footprint, layout};
 use fate_world::worldgen::Generator;
 
 fn abs(p: WorldPos) -> Vec3 {
@@ -16,31 +16,33 @@ fn id(s: u16) -> &'static str {
     &FoliageParams::builtin().species[s as usize].id
 }
 
+/// Tiny's condition for the re-recorded goldens: no prop's collider on a
+/// road's asphalt or shoulder, over the whole network.
 #[test]
-fn props_stand_off_the_asphalt_on_dry_ground() {
-    for seed in [26, 1] {
+fn no_prop_collider_reaches_a_road() {
+    for seed in [26, 1, 2, 3] {
         let g = Generator::open_world(seed);
         let net = g.roads().expect("roads");
-        let half = net.params.width_m * 0.5;
+        let band = net.params.width_m * 0.5 + net.params.shoulder_m;
         let sea = g.params().sea_level_m;
+        let fp = FoliageParams::builtin();
         let l = layout(&g);
         assert!(l.len() > 150, "seed {seed}: only {} props", l.len());
         for (cell, props) in &l.cells {
             for f in props {
+                let s = &fp.species[f.species as usize];
                 let at = abs(f.pos);
-                assert_eq!(*cell, cell_of(FoliageParams::builtin(), at.x, at.z));
-                assert_eq!(
-                    FoliageParams::builtin().species[f.species as usize].kind,
-                    FoliageKind::Prop
-                );
-                let d = net
-                    .nearest(Vec2::new(at.x, at.z))
-                    .map_or(f32::MAX, |h| h.dist);
-                // Barriers close a road's end, so they may stand on it.
-                if id(f.species) != RoadsideParams::builtin().outposts.barrier {
-                    assert!(d > half, "{} {d:.1} m from a road's centre", id(f.species));
+                assert_eq!(*cell, cell_of(fp, at.x, at.z));
+                assert_eq!(s.kind, FoliageKind::Prop);
+                assert!(at.y > sea, "{} under the sea", s.id);
+                for p in footprint(s, at.x, at.z, f.yaw) {
+                    let d = net.nearest(p).map_or(f32::MAX, |h| h.dist);
+                    assert!(
+                        d > band,
+                        "seed {seed}: {} reaches {d:.2} m from a road's centre",
+                        s.id
+                    );
                 }
-                assert!(at.y > sea, "{} under the sea", id(f.species));
             }
         }
     }
