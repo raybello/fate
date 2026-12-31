@@ -71,6 +71,7 @@ mod vfx_capture;
 mod visual_smoke;
 mod water_capture;
 mod workbench_capture;
+mod world_capture;
 
 // Package names of the internal crates this crate depends on, in
 // dependency order. Checked against the rules by `crates/tools/tests/dependency_rules.rs`.
@@ -157,6 +158,11 @@ struct Args {
     /// costs, into this folder, then exit (FATE-128).
     #[arg(long, value_name = "DIR")]
     far_capture: Option<PathBuf>,
+    /// Capture the open world's roadside props by day and night, a drive
+    /// along the power line and the ambient effects' catalogue GIFs headless
+    /// into this folder, then exit (FATE-128).
+    #[arg(long, value_name = "DIR")]
+    world_capture: Option<PathBuf>,
     /// Draw the navmesh over the terrain (FATE-126): polygon edges in cyan,
     /// walls and drops in orange.
     #[arg(long)]
@@ -1491,6 +1497,9 @@ fn main() -> Result<()> {
             .and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?)))
             .context("--size must be WIDTHxHEIGHT")?;
         return water_capture::gpu(p, size, args.frames.unwrap_or(60));
+    }
+    if let Some(dir) = &args.world_capture {
+        return world_capture::run(dir);
     }
     if let Some(dir) = &args.far_capture {
         return far_capture::run(dir, args.frames.unwrap_or(60));

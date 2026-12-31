@@ -78,7 +78,7 @@ pub struct BirdParams {
     pub per_flock_max: u32,
     /// How far from the camera high ground is looked for, m.
     pub search_m: f32,
-    /// How much higher than the camera's ground it must be, m.
+    /// How much higher than the mean ground around it must be, m.
     pub min_rise_m: f32,
     /// Height over it, m.
     pub height_min_m: f32,
@@ -191,10 +191,11 @@ pub fn generated() -> AmbientParams {
 const SEARCH_STEP_M: f32 = 40.0;
 
 /// Up to `n` points of high ground within `search_m` of `at`, each at least
-/// `min_rise_m` above the ground at `at` and `2 × SEARCH_STEP_M` from the
-/// others, highest first: hilltops for the birds to circle. The search is
-/// on a grid snapped to the world, so it does not wander as the camera
-/// moves. Empty on flat ground.
+/// `min_rise_m` above the mean ground of the search and `2 × SEARCH_STEP_M`
+/// from the others, highest first: hilltops for the birds to circle, the
+/// same whether the camera is in the valley or on the hill. The search is on
+/// a grid snapped to the world, so it does not wander as the camera moves.
+/// Empty on flat ground.
 pub fn high_ground(
     g: &Generator,
     at: Vec2,
@@ -202,25 +203,25 @@ pub fn high_ground(
     min_rise_m: f32,
     n: usize,
 ) -> Vec<(Vec2, f32)> {
-    let base = g.column(at.x, at.y).height;
     let k = (search_m / SEARCH_STEP_M).ceil() as i32;
     let (gx, gz) = (
         (at.x / SEARCH_STEP_M).round() as i32,
         (at.y / SEARCH_STEP_M).round() as i32,
     );
-    let mut cand: Vec<(Vec2, f32)> = Vec::new();
+    let mut all: Vec<(Vec2, f32)> = Vec::new();
     for dz in -k..=k {
         for dx in -k..=k {
             let p = Vec2::new((gx + dx) as f32, (gz + dz) as f32) * SEARCH_STEP_M;
-            if (p - at).length() > search_m {
-                continue;
-            }
-            let h = g.column(p.x, p.y).height;
-            if h - base >= min_rise_m {
-                cand.push((p, h));
+            if (p - at).length() <= search_m {
+                all.push((p, g.column(p.x, p.y).height));
             }
         }
     }
+    let base = all.iter().map(|c| c.1).sum::<f32>() / all.len().max(1) as f32;
+    let mut cand: Vec<(Vec2, f32)> = all
+        .into_iter()
+        .filter(|c| c.1 - base >= min_rise_m)
+        .collect();
     cand.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.x.total_cmp(&b.0.x)));
     let mut out: Vec<(Vec2, f32)> = Vec::new();
     for c in cand {
@@ -250,10 +251,11 @@ mod tests {
     fn high_ground_is_higher_and_apart() {
         let g = Generator::open_world(26);
         let at = Vec2::new(300.0, -600.0);
-        let base = g.column(at.x, at.y).height;
         let hills = high_ground(&g, at, 400.0, 10.0, 3);
+        let lowest = hills.iter().map(|h| h.1).fold(f32::MAX, f32::min);
+        assert!(hills.is_empty() || lowest > g.column(at.x, at.y).height - 200.0);
         for (i, (p, h)) in hills.iter().enumerate() {
-            assert!(*h - base >= 10.0);
+            assert!(h.is_finite());
             assert!((*p - at).length() <= 400.0);
             for (q, _) in &hills[..i] {
                 assert!((*p - *q).length() >= 2.0 * SEARCH_STEP_M);

@@ -3,7 +3,7 @@
 //!
 //! - `alive-<view>-day.png` and `alive-<view>-night.png` (1280 × 720) for an
 //!   outpost, a power line, guard rails on a bend and a roadside wreck;
-//! - `alive-drive.gif`: the pickup driving the mission road beside the power
+//! - `alive-drive.gif`: the pickup driving the road beside the longest power
 //!   line, chase camera, 480 × 270 at 15 fps;
 //! - `ambient-<id>.gif` (480 × 270, 15 fps) and `ambient-<id>.png` for each
 //!   ambient effect, the catalogue's captures (`docs/assets/vfx/`).
@@ -70,7 +70,9 @@ fn settle(r: &mut Renderer, d: &mut Demo, at: Vec3, heading: Vec2, frames: u32) 
         if k < frames / 2 {
             place_car(d, at, heading)?;
         }
-        d.app.world.insert_resource(LiveInput(InputFrame::default()));
+        d.app
+            .world
+            .insert_resource(LiveInput(InputFrame::default()));
         let _ = d.frame(r, fate_core::DT_F64, "");
     }
     Ok(())
@@ -93,18 +95,27 @@ fn gif_encoder(path: &Path) -> Result<gif::Encoder<std::fs::File>> {
     Ok(enc)
 }
 
-/// Halves a 960 × 540 RGBA image to 480 × 270.
-fn half(img: &fate_render::Image) -> Vec<u8> {
+/// Shrinks an RGBA image to [`GIF_W`] × [`GIF_H`], averaging each output
+/// pixel's source box.
+fn shrink(img: &fate_render::Image) -> Vec<u8> {
     let (w, h) = (img.width as usize, img.height as usize);
-    let mut out = vec![0u8; (w / 2) * (h / 2) * 4];
-    for y in 0..h / 2 {
-        for x in 0..w / 2 {
-            for c in 0..4 {
-                let s: u32 = [(0, 0), (1, 0), (0, 1), (1, 1)]
-                    .iter()
-                    .map(|(dx, dy)| u32::from(img.rgba[((y * 2 + dy) * w + x * 2 + dx) * 4 + c]))
-                    .sum();
-                out[(y * (w / 2) + x) * 4 + c] = (s / 4) as u8;
+    let (ow, oh) = (GIF_W as usize, GIF_H as usize);
+    let mut out = vec![0u8; ow * oh * 4];
+    for y in 0..oh {
+        let (y0, y1) = (y * h / oh, ((y + 1) * h / oh).max(y * h / oh + 1));
+        for x in 0..ow {
+            let (x0, x1) = (x * w / ow, ((x + 1) * w / ow).max(x * w / ow + 1));
+            let mut acc = [0u32; 4];
+            for sy in y0..y1 {
+                for sx in x0..x1 {
+                    for (c, a) in acc.iter_mut().enumerate() {
+                        *a += u32::from(img.rgba[(sy * w + sx) * 4 + c]);
+                    }
+                }
+            }
+            let n = ((y1 - y0) * (x1 - x0)) as u32;
+            for (c, a) in acc.iter().enumerate() {
+                out[(y * ow + x) * 4 + c] = (a / n) as u8;
             }
         }
     }
@@ -156,11 +167,12 @@ fn views(g: &Generator) -> Result<Vec<View>> {
             pitch: 0.22,
         });
     }
-    // The power line: the trunk's third span, from the road.
-    if let Some(line) = l.lines.first()
-        && line.pylons.len() > 4
+    // The power line: the middle span of the longest, from the road.
+    if let Some(line) = l.lines.iter().max_by_key(|l| l.pylons.len())
+        && line.pylons.len() > 3
     {
-        let (a, b) = (line.pylons[2], line.pylons[3]);
+        let k = line.pylons.len() / 2;
+        let (a, b) = (line.pylons[k - 1], line.pylons[k]);
         let mid = (a + b) * 0.5;
         let (car, dir) = on_road(g, flat(mid)).context("a road")?;
         let out_dir = (flat(car) - flat(mid)).normalize_or(Vec2::Y);
@@ -241,32 +253,38 @@ fn views(g: &Generator) -> Result<Vec<View>> {
         }
     }
     let start = flat(out.first().map_or(Vec3::ZERO, |v| v.car));
-    if let Some((hill, h)) = fate_world::ambient::high_ground(g, start, 900.0, 20.0, 1).first() {
-        if let Some((car, dir)) = on_road(g, *hill) {
-            let to = (*hill - flat(car)).normalize_or(Vec2::X);
-            out.push(View {
-                name: "ambient-birds".into(),
-                car,
-                heading: dir,
-                target: Vec3::new(hill.x, *h + 26.0, hill.y),
-                from: -to,
-                distance: ((*hill - flat(car)).length() * 0.8).clamp(40.0, 160.0),
-                pitch: -0.05,
-            });
-        }
+    if let Some((hill, h)) = fate_world::ambient::high_ground(g, start, 900.0, 20.0, 1).first()
+        && let Some((car, dir)) = on_road(g, *hill)
+    {
+        let to = (*hill - flat(car)).normalize_or(Vec2::X);
+        out.push(View {
+            name: "ambient-birds".into(),
+            car,
+            heading: dir,
+            target: Vec3::new(hill.x, *h + 26.0, hill.y),
+            from: -to,
+            distance: 38.0,
+            pitch: -0.35,
+        });
     }
     Ok(out)
 }
 
 /// Renders `n` frames into a GIF at 15 fps (every 4th frame).
-fn record(r: &mut Renderer, d: &mut Demo, path: &Path, n: u32, mut each: impl FnMut(&mut Demo, u32)) -> Result<()> {
+fn record(
+    r: &mut Renderer,
+    d: &mut Demo,
+    path: &Path,
+    n: u32,
+    mut each: impl FnMut(&mut Demo, u32),
+) -> Result<()> {
     let mut enc = gif_encoder(path)?;
     for k in 0..n {
         each(d, k);
         let f = d.frame(r, fate_core::DT_F64, "");
         if k % 4 == 0 {
             let img = r.capture(f);
-            let mut px = half(&img);
+            let mut px = shrink(&img);
             let mut frame = gif::Frame::from_rgba_speed(GIF_W as u16, GIF_H as u16, &mut px, 10);
             frame.delay = 7;
             enc.write_frame(&frame)?;
@@ -284,8 +302,12 @@ pub fn run(out: &Path) -> Result<()> {
     let mut r = pollster::block_on(Renderer::headless(cfg))?;
     let mut d = Demo::with_mode(&mut r, "world.sandbox", 1, true).map_err(anyhow::Error::msg)?;
     d.show_overlay = false;
+    // The chase camera's target (the pickup's root part), for the drive.
+    let chase = d.focus;
     for _ in 0..60 {
-        d.app.world.insert_resource(LiveInput(InputFrame::default()));
+        d.app
+            .world
+            .insert_resource(LiveInput(InputFrame::default()));
         let _ = d.frame(&mut r, fate_core::DT_F64, "");
     }
     let g = d.app.world.resource::<Foliage>().generator.clone();
@@ -296,7 +318,7 @@ pub fn run(out: &Path) -> Result<()> {
             if ambient && v.name == "ambient-birds" && when == "night" {
                 continue;
             }
-            d.set_time(TimeOption::parse(hour));
+            d.set_time(TimeOption::parse(hour).context("an hour")?);
             settle(&mut r, &mut d, v.car, v.heading, 90)?;
             aim(&mut d, v);
             // Let shadows, meshes and particles settle on the new view.
@@ -313,7 +335,13 @@ pub fn run(out: &Path) -> Result<()> {
                     ("ambient-rocky", "night") => "ambient-spores",
                     _ => "ambient-birds",
                 };
-                record(&mut r, &mut d, &out.join(format!("{id}.gif")), 180, |_, _| {})?;
+                record(
+                    &mut r,
+                    &mut d,
+                    &out.join(format!("{id}.gif")),
+                    180,
+                    |_, _| {},
+                )?;
                 let f = d.frame(&mut r, fate_core::DT_F64, "");
                 let img = r.capture(f);
                 crate::save_png(&out.join(format!("{id}.png")), &img)?;
@@ -326,20 +354,60 @@ pub fn run(out: &Path) -> Result<()> {
             println!("wrote {}", path.display());
         }
     }
-    // The drive: the mission road beside the power line, late afternoon.
-    let settle_at = g.settlement();
-    let to = Vec2::new(settle_at.local.x, settle_at.local.z);
-    let dir = to.normalize_or(Vec2::X);
-    let start = dir * (g.params().town.radius_m + 60.0);
-    let h = g.column(start.x, start.y).height;
-    d.set_time(TimeOption::parse("16.5"));
-    settle(&mut r, &mut d, Vec3::new(start.x, h, start.y), dir, 90)?;
+    // The drive: along the road beside the longest power line, late
+    // afternoon, from a little before its first pylon.
+    let net = g.roads().context("roads")?;
+    let l = layout(&g);
+    let first = l
+        .lines
+        .iter()
+        .max_by_key(|l| l.pylons.len())
+        .and_then(|l| l.pylons.first().copied())
+        .context("a power line")?;
+    let (ri, start) = net
+        .roads
+        .iter()
+        .enumerate()
+        .flat_map(|(ri, road)| road.points.iter().enumerate().map(move |(k, p)| (ri, k, p)))
+        .min_by(|a, b| {
+            let d =
+                |p: &fate_world::roads::RoadPoint| (p.pos - Vec2::new(first.x, first.z)).length();
+            d(a.2).total_cmp(&d(b.2))
+        })
+        .map(|(ri, k, _)| (ri, k))
+        .context("a road")?;
+    let pts: Vec<Vec2> = net.roads[ri].points.iter().map(|p| p.pos).collect();
+    // Drive the way that has more road ahead.
+    let pts: Vec<Vec2> = if start > pts.len() / 2 {
+        pts.into_iter().rev().collect()
+    } else {
+        pts
+    };
+    let k0 = pts
+        .iter()
+        .enumerate()
+        .min_by(|a, b| {
+            (*a.1 - Vec2::new(first.x, first.z))
+                .length()
+                .total_cmp(&(*b.1 - Vec2::new(first.x, first.z)).length())
+        })
+        .map_or(0, |(k, _)| k.saturating_sub(4));
+    let (p0, p1) = (pts[k0], pts[(k0 + 1).min(pts.len() - 1)]);
+    let h = g.column(p0.x, p0.y).height;
+    d.set_time(TimeOption::parse("16.5").context("an hour")?);
+    settle(
+        &mut r,
+        &mut d,
+        Vec3::new(p0.x, h, p0.y),
+        (p1 - p0).normalize_or(Vec2::X),
+        90,
+    )?;
     d.mode = CameraMode::Chase;
-    d.focus = d.app.world.resource::<Vehicles>().0.first().map(|v| v.entity);
+    d.focus = chase;
     let root = d.app.world.resource::<Vehicles>().0[0].assembly.root;
+    let mut near = k0;
     record(&mut r, &mut d, &out.join("alive-drive.gif"), 480, |d, _| {
-        // Keep to the straight road: steer onto the line from the town to
-        // the settlement, a little ahead.
+        // Pure pursuit: steer at the road point 18 m ahead of the nearest.
         let origin = *d.app.world.resource::<WorldOrigin>();
         let s = d.app.world.resource::<Physics>().world.body_state(root);
         let p = origin.to_world(s.pos);
@@ -347,14 +415,19 @@ pub fn run(out: &Path) -> Result<()> {
             p.chunk.x as f32 * fate_core::CHUNK_SIZE + p.local.x,
             p.chunk.z as f32 * fate_core::CHUNK_SIZE + p.local.z,
         );
-        let ahead = dir * (p.dot(dir) + 18.0);
-        let want = (ahead - p).normalize_or(dir);
+        while near + 1 < pts.len() && (pts[near + 1] - p).length() < (pts[near] - p).length() {
+            near += 1;
+        }
+        let ahead = pts[(near + 2).min(pts.len() - 1)];
         let fwd = s.rot * Vec3::NEG_Z;
-        let fwd = Vec2::new(fwd.x, fwd.z).normalize_or(dir);
+        let fwd = Vec2::new(fwd.x, fwd.z).normalize_or(Vec2::X);
+        let want = (ahead - p).normalize_or(fwd);
+        // The turn from heading to the wanted direction; steering right is
+        // positive, which turns the heading the negative way about +Y.
         let err = fwd.x * want.y - fwd.y * want.x;
         d.app.world.insert_resource(LiveInput(InputFrame {
-            throttle: InputFrame::axis(0.55),
-            steer: InputFrame::axis((err * 2.5).clamp(-1.0, 1.0)),
+            throttle: InputFrame::axis(0.75),
+            steer: InputFrame::axis((err * 3.0).clamp(-1.0, 1.0)),
             ..Default::default()
         }));
     })?;

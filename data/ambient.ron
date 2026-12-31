@@ -10,7 +10,7 @@
 //   under the camera (linear RGBA: plains, rocky, mesa).
 // - leaves: flecks blown and falling in the plains and woods, two colours.
 // - birds: `flocks` flocks circling over the highest ground within `search_m`
-//   that rises `min_rise_m` above the camera's, `height_*_m` over it, at
+//   that rises `min_rise_m` above the mean ground there, `height_*_m` over it, at
 //   `speed_mps`, flapping at `flap_hz`. By day only (none once `glow` is full).
 // - glow: by night (the sun's height, as the y of its direction, from
 //   `from_sun` down to `full_sun`), fireflies in the plains and glowing spores
@@ -54,7 +54,7 @@
         radius_max_m: 28.0,
         speed_mps: 9.0,
         flap_hz: 2.6,
-        wingspan_m: 0.9,
+        wingspan_m: 1.5,
     ),
     glow: (
         rate_per_s: 16.0,
