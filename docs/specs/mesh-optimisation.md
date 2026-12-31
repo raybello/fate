@@ -457,7 +457,20 @@ versions off and on every frame, so load falls on both alike.
 | --- | --- |
 | ![Structures with their usual levels](../assets/img/world/fate-128-structures-off.jpg) | ![Structures with their far versions](../assets/img/world/fate-128-structures-on.jpg) |
 
-STRUCTURES_TABLE
+| `--structures-capture`, release, Metal, Medium, 1280 × 720, 60 frames each way | Off | On |
+| --- | ---: | ---: |
+| GPU (median) | 6.44 ms | 6.61 ms |
+| Frame build (median) | 1.39 ms | 1.41 ms |
+| Draw calls | 3,122 | 3,122 |
+| Triangles | 4.438 M | 4.406 M |
+
+In this view the far versions save 32,000 triangles of 4.4 million (the
+foliage is most of the rest) and no draws, since the structures were
+already instanced; the GPU times are within the noise of a shared machine.
+What changes is what shows: no structure past the far ground, and no pop at
+either switch. The two pictures match, which is the point of the far
+version. Mission 1 and the world sandbox hold 60 fps on the web and
+natively, before and after (the PR has the numbers).
 
 ### Results: LOD chains
 
