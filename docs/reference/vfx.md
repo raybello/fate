@@ -567,6 +567,90 @@ What the client shows for each `VfxEvent` the game sends: the effects above that
 
 --8<-- "reference/generated/vfx-events.md"
 
+## Ambient life (FATE-128)
+
+Client-only life in the open world (`world.sandbox`, `test.roads.drive`): never in the simulation, so no replay or golden changes. Dust, leaves and the night glow are bursts into the renderer's particle pools (instanced billboards, moved by the vertex shader where the backend allows); the birds are one small procedural mesh in three wing poses, instanced. Each is scaled by the preset's `ambient_density` (low 0.35, medium 0.7, high 1, in `data/graphics.ron`; 0 turns it off). The numbers are `data/ambient.ron`; the GIFs come from `fate-client-native --world-capture docs/assets/vfx` (480 × 270, 15 fps). How it works: [World rendering](../architecture/world.md#roadside-props-and-ambient-life-fate-128).
+
+| Effect | When and where | Draw |
+| --- | --- | --- |
+| [Wind-blown dust](#ambient-dust) | always, coloured by the biome under the camera | alpha particles |
+| [Leaves](#ambient-leaves) | over the plains | alpha streaks, spinning |
+| [Birds over high ground](#ambient-birds) | by day, circling the highest ground near the camera | instanced mesh, 3 wing poses |
+| [Fireflies](#ambient-fireflies) | by night, over the plains | additive glow (blooms) |
+| [Glowing spores](#ambient-spores) | by night, over rocky hills and mesas | additive glow, rising |
+
+### ambient-dust
+
+Wind-blown dust.
+
+![Wind-blown dust](../assets/vfx/ambient-dust.gif)
+
+| Parameter | Value |
+| --- | --- |
+| Rate at full density | 36 per s |
+| Around the camera | 26 m, up to 2.5 m high |
+| Wind | 3.2 m/s, turning slowly |
+| Size | 0.04 to 0.1 m |
+| Lifetime | 2.5 to 4.5 s |
+| Colour (linear RGBA): plains, rocky, mesa | (0.56, 0.52, 0.42, 0.22), (0.62, 0.6, 0.56, 0.28), (0.78, 0.52, 0.33, 0.34) |
+| At night | 40 % of the rate |
+
+### ambient-leaves
+
+Leaves.
+
+![Leaves](../assets/vfx/ambient-leaves.gif)
+
+| Parameter | Value |
+| --- | --- |
+| Rate at full density | 9 per s |
+| Around the camera | 22 m, up to 7 m high |
+| Fall | 0.6 m/s, blown with the wind |
+| Size | 0.08 to 0.15 m |
+| Lifetime | 4 to 7 s |
+| Colours (linear RGBA) | (0.34, 0.27, 0.08, 0.9) and (0.18, 0.24, 0.06, 0.9) |
+
+### ambient-birds
+
+Birds over high ground.
+
+![Birds over high ground](../assets/vfx/ambient-birds.gif)
+
+| Parameter | Value |
+| --- | --- |
+| Flocks at full density | 3, 4 to 7 birds each |
+| High ground | within 320 m, 14 m above the mean ground there |
+| Height over it | 20 to 38 m |
+| Circle radius | 12 to 28 m |
+| Speed, wing beats | 9 m/s, 2.6 per s |
+| Wingspan | 1.5 m |
+
+### ambient-fireflies
+
+Fireflies.
+
+![Fireflies](../assets/vfx/ambient-fireflies.gif)
+
+| Parameter | Value |
+| --- | --- |
+| Rate at full density and full night | 16 per s |
+| Around the camera | 22 m, up to 1.8 m high |
+| Size, lifetime | 0.13 m, 3 to 6 s |
+| Colour (HDR linear RGB) | (2.6, 3.2, 0.8) |
+| Night | from the sun's direction y 0.06 (none) to -0.1 (full) |
+
+### ambient-spores
+
+Glowing spores.
+
+![Glowing spores](../assets/vfx/ambient-spores.gif)
+
+| Parameter | Value |
+| --- | --- |
+| Rate, area, size | as the fireflies |
+| Colour (HDR linear RGB) | (0.5, 1.6, 3) |
+| Motion | rising slowly (gravity −0.12 m/s²) |
+
 ## World day/night lighting
 
 The [world lighting clock](../architecture/world-rendering.md#day-and-night)

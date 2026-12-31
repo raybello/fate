@@ -1241,7 +1241,14 @@ The layout is made once per world, in 3 to 7 ms (`cargo run --release -p fate-wo
 ??? note "New models"
     `shack_abandoned` (6,000 triangles, 5 m), `outpost_tower` (5,000, 7 m) and `fence_wood` (1,500, a 4 m segment with end anchors) went through the asset pipeline: Codex concepts, TRELLIS.2, Blender, `tools/blender/split_yard.py` and `fate-tools mesh-opt` LOD chains. They are in [World props](../design/world-props.md#outposts-and-fences-fate-128). None has a moving part.
 
-ALIVE_PERF
+**Frame time.** Main (`005b415f`) against this branch merged with it. Each figure is the median of three runs on an M1 Pro, at Medium: `fate-client-native --perf-capture` natively (the larger of CPU and GPU), and `scripts/perf-web.mjs` on the web (headless Chromium, WebGPU, main-thread time). It is the p99 frame, with frames over 16.7 ms in brackets.
+
+| Scene | Native before | Native after | Web before | Web after |
+| --- | --- | --- | --- | --- |
+| Sandbox drive (`world.sandbox`) | 21.48 ms (33) | 22.36 ms (36) | 15.80 ms (4) | 15.90 ms (6) |
+| Mission 1 (`m1`) | 14.98 ms (45) | 15.42 ms (58) | 11.60 ms (4) | 11.60 ms (5) |
+
+The web holds 60 fps in both scenes. Native Mission 1 runs none of this (it has no foliage), so its change is load on the shared machine. The native sandbox misses 60 fps on main as much as here: its slow frames are terrain streaming, which the stream budget (PR 315) fixes. With PR 315 merged in, this branch's native sandbox p99 is 13.56 ms with no frame over 16.7 ms, and Mission 1's is 11.75 ms. The web build is 6.92 MB gzip, measured locally on the merged tree without wasm-opt as CI does (6.88 MB on main before grass), against the 7.0 MB budget.
 
 ### Parameters
 
