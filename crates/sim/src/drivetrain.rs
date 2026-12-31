@@ -171,8 +171,11 @@ impl DriveAxle {
 pub struct DriveInput {
     /// Throttle 0..1.
     pub throttle: f32,
-    /// Ask for reverse (applies below a walking pace).
+    /// Ask for reverse, at any speed.
     pub reverse: bool,
+    /// The vehicle's speed along its nose, forward positive, m/s: tells
+    /// rolling backwards from the wheels spinning backwards.
+    pub forward_mps: f32,
     /// Manual shifting: `shift_up` / `shift_down` move one gear.
     pub manual: bool,
     /// Shift up (manual).
@@ -244,6 +247,9 @@ pub struct Drivetrain {
 const RPM_PER_RAD_S: f32 = 60.0 / core::f32::consts::TAU;
 /// Shortest time in a gear before an automatic shift, s.
 const MIN_GEAR_S: f32 = 1.0;
+/// Moving backward faster than this along its nose, the vehicle rolls
+/// backwards, m/s: coasting, the box then keeps reverse.
+const ROLLING_BACK_MPS: f32 = 1.0;
 
 impl EngineDef {
     /// Full-throttle torque at `rpm`, linearly interpolated, flat beyond the ends.
@@ -416,13 +422,26 @@ impl Drivetrain {
         self.since_shift += dt;
         let slowest = driven.iter().fold(f32::MAX, |m, &i| m.min(w[i].abs()));
         let wheel_rpm = slowest * RPM_PER_RAD_S;
-        let slow = shaft_w.abs() * 0.375 < 1.0;
-        if input.reverse && slow && self.gear > 0 {
+        // The pedal held decides the direction, whichever way the vehicle
+        // or its wheels turn. The box used to wait for the wheels to slow:
+        // pinned against a wall with them spinning, the reverse pedal drove
+        // it into the wall, and rolling back down a slope it hunted between
+        // reverse and first.
+        let rolls_back = input.forward_mps < -ROLLING_BACK_MPS;
+        let forward = !input.reverse && input.throttle > 0.0;
+        if input.reverse && self.gear > 0 {
             self.gear = -1;
             self.shift_timer = g.shift_time_s;
-        } else if !input.reverse && self.gear < 0 && slow {
+        } else if self.gear < 0 && (forward || (!input.reverse && !rolls_back)) {
             self.gear = 1;
             self.shift_timer = g.shift_time_s;
+        } else if forward && rolls_back && !input.manual {
+            // Rolling back on the throttle: first, whatever the wheels say.
+            if self.gear > 1 {
+                self.gear = 1;
+                self.shift_timer = g.shift_time_s;
+                self.since_shift = 0.0;
+            }
         } else if self.gear > 0 && self.shift_timer <= 0.0 {
             let top = g.ratios.len() as i8;
             if input.manual {
@@ -752,6 +771,34 @@ mod tests {
         }
         let rel = (wa - wb).abs() / wa.abs().max(wb.abs());
         assert!(rel < 0.01, "ω {wa} vs {wb}");
+    }
+
+    #[test]
+    fn the_pedal_held_decides_the_direction() {
+        let d = def();
+        let gear_after = |gear: i8, pedal: f32, forward_mps: f32, wheels: f32| {
+            let mut dt = Drivetrain::new(&d);
+            dt.gear = gear;
+            let inp = DriveInput {
+                throttle: pedal.abs(),
+                reverse: pedal < 0.0,
+                forward_mps,
+                ..Default::default()
+            };
+            dt.step(&d, 1.0 / 60.0, &[wheels; 4], &inp);
+            dt.gear
+        };
+        // Standing with the wheels spinning, either way round.
+        assert_eq!(gear_after(1, -1.0, 0.0, 50.0), -1);
+        assert_eq!(gear_after(-1, 1.0, 0.0, -50.0), 1);
+        // Rolling the other way, whatever the gear and the wheels.
+        assert_eq!(gear_after(3, -1.0, 8.0, 20.0), -1);
+        assert_eq!(gear_after(-1, 1.0, -8.0, -20.0), 1);
+        assert_eq!(gear_after(4, 1.0, -8.0, -20.0), 1);
+        assert_eq!(gear_after(1, 1.0, -8.0, -80.0), 1, "no shift up backwards");
+        // Off the pedals it keeps reverse until it is slow.
+        assert_eq!(gear_after(-1, 0.0, -8.0, -20.0), -1);
+        assert_eq!(gear_after(-1, 0.0, -0.5, -1.0), 1);
     }
 
     #[test]
