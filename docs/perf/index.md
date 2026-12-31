@@ -16,6 +16,7 @@ The work goes in rounds, each profiled before and after:
 | 3a | glb preparation stepped and sliced on the single-threaded web build; exact sRGB tables for 3 to 4 times faster mips | [Round 3](round-3.md) |
 | 3d | Digging's on-screen remeshes: row-masked surface nets and border-only skirts (a dig's remesh 1.76 → 0.24 ms), terrain textures by sRGB lookup | [Round 3](round-3.md#3d-diggings-on-screen-remeshes-item-4) |
 | 4 | Neon pass: shared wall-clock frame streaming deadline, residency budget accounting, lazy dent subdivision, sliced GLB GPU upload — every web scene ≤ 12.2 ms p99 | [Round 4](round-4.md) |
+| 5 | The open world at noon (FATE-128): far shadow cascade at half size and cached, small casters near only, cheaper terrain shading, front-to-back order, far trees as impostor cards, cutouts fixed. Sandbox noon 15.4 → 13.2 ms GPU p99 on the M1 | [Round 5](round-5.md) |
 | Gate | The Phase 2 gate's final table, every scene natively and on the web, from main at 7539326: every scene ≤ 13.8 ms p99 | [Phase 2 gate results](#phase-2-gate-results) |
 
 ## The profiler

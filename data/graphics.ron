@@ -29,12 +29,15 @@
 //   data/model_lods.ron) draws as its far version (FATE-128).
 // - structure_draw_m: how far those structures are drawn; never past the far
 //   ground (LOD 3 reaches 1,024 m, data/residency.ron).
+// - impostor_m: from how far a tree with a baked impostor atlas draws as one
+//   camera-facing card, dithered across structure_fade of it (0: never);
+//   at the shadow distance, as cards cast no shadow (FATE-128 noon perf).
 (
     version: 1,
     presets: [
-        (id: Low,    shadow_size: 1024, cascades: 1, shadow_distance: 60.0,  terrain_texture: 256, particles: 2048,  decals: 16, bloom: false, fxaa: false, msaa: 1, part_lod_distance: 40.0, lod_distance_scale: 0.6, vfx_density: 0.4, foliage_distance_m: 170.0, bush_distance_m: 50.0, bush_density: 0.4, grass_distance_m: 0.0, grass_density: 0.0, structure_far_m: 220.0, structure_draw_m: 700.0, prop_distance_m: 260.0, ambient_density: 0.35),
-        (id: Medium, shadow_size: 2048, cascades: 3, shadow_distance: 150.0, terrain_texture: 512, particles: 8192,  decals: 64, bloom: true,  fxaa: true,  msaa: 4, part_lod_distance: 60.0, lod_distance_scale: 1.0, vfx_density: 0.65, foliage_distance_m: 260.0, bush_distance_m: 90.0, bush_density: 0.7, grass_distance_m: 40.0, grass_density: 0.5, structure_far_m: 320.0, structure_draw_m: 1000.0, prop_distance_m: 420.0, ambient_density: 0.7),
-        (id: High,   shadow_size: 2048, cascades: 4, shadow_distance: 220.0, terrain_texture: 512, particles: 16384, decals: 64, bloom: true,  fxaa: true,  msaa: 4, part_lod_distance: 90.0, lod_distance_scale: 1.5, vfx_density: 1.0, foliage_distance_m: 400.0, bush_distance_m: 140.0, bush_density: 1.0, grass_distance_m: 75.0, grass_density: 1.0, structure_far_m: 450.0, structure_draw_m: 1000.0, prop_distance_m: 650.0, ambient_density: 1.0),
+        (id: Low,    shadow_size: 1024, cascades: 1, shadow_distance: 60.0,  terrain_texture: 256, particles: 2048,  decals: 16, bloom: false, fxaa: false, msaa: 1, part_lod_distance: 40.0, lod_distance_scale: 0.6, vfx_density: 0.4, foliage_distance_m: 170.0, bush_distance_m: 50.0, bush_density: 0.4, grass_distance_m: 0.0, grass_density: 0.0, structure_far_m: 220.0, structure_draw_m: 700.0, prop_distance_m: 260.0, ambient_density: 0.35, impostor_m: 60.0),
+        (id: Medium, shadow_size: 2048, cascades: 3, shadow_distance: 150.0, terrain_texture: 512, particles: 8192,  decals: 64, bloom: true,  fxaa: true,  msaa: 4, part_lod_distance: 60.0, lod_distance_scale: 1.0, vfx_density: 0.65, foliage_distance_m: 260.0, bush_distance_m: 90.0, bush_density: 0.7, grass_distance_m: 40.0, grass_density: 0.5, structure_far_m: 320.0, structure_draw_m: 1000.0, prop_distance_m: 420.0, ambient_density: 0.7, impostor_m: 150.0),
+        (id: High,   shadow_size: 2048, cascades: 4, shadow_distance: 220.0, terrain_texture: 512, particles: 16384, decals: 64, bloom: true,  fxaa: true,  msaa: 4, part_lod_distance: 90.0, lod_distance_scale: 1.5, vfx_density: 1.0, foliage_distance_m: 400.0, bush_distance_m: 140.0, bush_density: 1.0, grass_distance_m: 75.0, grass_density: 1.0, structure_far_m: 450.0, structure_draw_m: 1000.0, prop_distance_m: 650.0, ambient_density: 1.0, impostor_m: 220.0),
     ],
     // Practical split scheme: 0 is uniform, 1 is logarithmic.
     cascade_lambda: 0.8,

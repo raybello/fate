@@ -495,6 +495,45 @@ impl Frame {
         self.draws.push((mesh, tex, i));
     }
 
+    /// [`Frame::draw_foliage`] on the screen-door pixels `dither` keeps
+    /// (FATE-128 noon perf: a tree crossing to its impostor card).
+    pub fn draw_foliage_dithered(
+        &mut self,
+        mesh: MeshId,
+        material: MaterialId,
+        transform: Mat4,
+        sway_m: f32,
+        tint: [f32; 3],
+        dither: lod::Dither,
+    ) {
+        self.draw_foliage(mesh, material, transform, sway_m, tint);
+        if let (Some(w), Some(d)) = (dither.encode(), self.draws.last_mut()) {
+            d.2.emissive[3] = w;
+        }
+    }
+
+    /// Draws an impostor card (FATE-128 noon perf): tinted, on the pixels
+    /// `dither` keeps, and casting no shadow (`params.z` below 0, which the
+    /// shadow passes skip and the lit shader reads as no checker).
+    pub fn draw_card(
+        &mut self,
+        mesh: MeshId,
+        material: MaterialId,
+        transform: Mat4,
+        tint: [f32; 3],
+        dither: lod::Dither,
+    ) {
+        let (tex, mut i) = self.instance(material, transform);
+        i.params[2] = -1.0;
+        for (a, t) in i.albedo.iter_mut().zip(tint) {
+            *a *= t;
+        }
+        if let Some(w) = dither.encode() {
+            i.emissive[3] = w;
+        }
+        self.draws.push((mesh, tex, i));
+    }
+
     /// Draws `mesh` once per transform. Draws of the same mesh and texture
     /// become one instanced draw call.
     pub fn draw_instanced(&mut self, mesh: MeshId, material: MaterialId, transforms: &[Mat4]) {

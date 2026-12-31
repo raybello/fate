@@ -23,6 +23,12 @@ use fate_render::{Frame, MaterialDesc, MaterialId, MeshId, Renderer};
 /// Most texels per view side uploaded.
 pub const VIEW_PX: u32 = 128;
 
+/// The card's colour against the bake's: a crown shades most of itself
+/// (its own shadow, leaves facing away, the dark undersides), which the
+/// bake, unlit, and the card, one plane casting no shadow, do not show.
+/// Matched by eye against the models at noon in `world.sandbox`.
+const SHADE: f32 = 0.12;
+
 /// Alpha under which a card texel is not drawn.
 const CUTOFF: f32 = 0.45;
 
@@ -68,7 +74,9 @@ impl Impostors {
         }
         if let Load::Running(job) = slot {
             match job.try_take() {
-                Some(Some((def, tex, mips))) => *slot = Load::Ready(Arc::new(upload(r, def, &tex, &mips))),
+                Some(Some((def, tex, mips))) => {
+                    *slot = Load::Ready(Arc::new(upload(r, def, &tex, &mips)))
+                }
                 Some(None) => *slot = Load::None,
                 None => return None,
             }
@@ -111,12 +119,14 @@ fn start(model_path: &str) -> Load {
             .map_err(|e| tracing::warn!("{png_path}: {e}"))
             .ok()?;
         t.srgb = true;
+        fill_clear(&mut t.rgba);
         // Down to VIEW_PX a view: the level whose views are that size.
         let mut skip = 0u32;
         while def.view_px >> skip > VIEW_PX {
             skip += 1;
         }
-        let chain = fate_render::textures::mip_chain(&t);
+        let mut chain = fate_render::textures::mip_chain(&t);
+        keep_coverage(&mut chain, CUTOFF);
         let base = (t.width >> skip).max(1);
         let tall = (t.height >> skip).max(1);
         let mut levels = chain.into_iter().skip(skip as usize);
@@ -131,6 +141,70 @@ fn start(model_path: &str) -> Load {
         Some((def, tex, mips))
     });
     Load::Running(job)
+}
+
+/// Gives every clear texel the mean colour of the solid ones, so the box
+/// filter blends a crown's edge with leaf colour and not the bake's
+/// background (a pale halo on every far tree otherwise).
+pub fn fill_clear(rgba: &mut [u8]) {
+    let (mut sum, mut n) = ([0u64; 3], 0u64);
+    for p in rgba.as_chunks::<4>().0.iter().filter(|p| p[3] >= 128) {
+        for c in 0..3 {
+            sum[c] += u64::from(p[c]);
+        }
+        n += 1;
+    }
+    if n == 0 {
+        return;
+    }
+    let mean = sum.map(|v| (v / n) as u8);
+    for p in rgba
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .filter(|p| p[3] < 128)
+    {
+        p[..3].copy_from_slice(&mean);
+    }
+}
+
+/// The share of `rgba`'s texels whose alpha is at least `cutoff`.
+fn coverage(rgba: &[u8], cutoff: f32, scale: f32) -> f32 {
+    let n = rgba.len() / 4;
+    let kept = rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|p| f32::from(p[3]) * scale >= cutoff * 255.0)
+        .count();
+    kept as f32 / n.max(1) as f32
+}
+
+/// Scales each mip level's alpha so as many of its texels pass the cutoff
+/// as of the full-size atlas's: a box-filtered level averages thin twigs
+/// and needles under the cutoff, and a far card would lose its crown.
+pub fn keep_coverage(levels: &mut [Vec<u8>], cutoff: f32) {
+    let Some(top) = levels.first() else {
+        return;
+    };
+    let want = coverage(top, cutoff, 1.0);
+    for level in levels.iter_mut().skip(1) {
+        let (mut lo, mut hi) = (1.0f32, 8.0f32);
+        if coverage(level, cutoff, 1.0) >= want {
+            continue;
+        }
+        for _ in 0..12 {
+            let mid = 0.5 * (lo + hi);
+            if coverage(level, cutoff, mid) < want {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        for p in level.as_chunks_mut::<4>().0 {
+            p[3] = (f32::from(p[3]) * hi).min(255.0) as u8;
+        }
+    }
 }
 
 fn upload(r: &mut Renderer, def: ImpostorDef, tex: &TextureData, mips: &[Vec<u8>]) -> Impostor {
@@ -193,7 +267,8 @@ pub fn place(def: &ImpostorDef, pos: Vec3, yaw: f32, scale: f32, eye: Vec3) -> (
     let to = eye - pos;
     let face = to.x.atan2(to.z);
     let view = def.view_for(face - yaw);
-    let m = Mat4::from_scale_rotation_translation(Vec3::splat(scale), Quat::from_rotation_y(face), pos);
+    let m =
+        Mat4::from_scale_rotation_translation(Vec3::splat(scale), Quat::from_rotation_y(face), pos);
     (view, m)
 }
 
@@ -201,10 +276,19 @@ impl Impostor {
     /// Draws the card for a tree at `pos` (its yaw and scale as placed),
     /// dithered by `dither`, casting no shadow.
     #[allow(clippy::too_many_arguments)]
-    pub fn draw(&self, f: &mut Frame, pos: Vec3, yaw: f32, scale: f32, eye: Vec3, tint: [f32; 3], dither: Dither) {
+    pub fn draw(
+        &self,
+        f: &mut Frame,
+        pos: Vec3,
+        yaw: f32,
+        scale: f32,
+        eye: Vec3,
+        tint: [f32; 3],
+        dither: Dither,
+    ) {
         let (view, m) = place(&self.def, pos, yaw, scale, eye);
         if let Some(mesh) = self.cards.get(view as usize) {
-            f.draw_card(*mesh, self.material, m, tint, dither);
+            f.draw_card(*mesh, self.material, m, tint.map(|c| c * SHADE), dither);
         }
     }
 }
@@ -251,8 +335,39 @@ mod tests {
         assert_eq!(v, 2);
         assert!((m.transform_vector3(Vec3::Z) - Vec3::X).length() < 1e-5);
         // The same camera, the tree turned a quarter: it sees the front.
-        let (v, _) = place(&d, Vec3::ZERO, core::f32::consts::FRAC_PI_2, 1.0, Vec3::new(50.0, 0.0, 0.0));
+        let (v, _) = place(
+            &d,
+            Vec3::ZERO,
+            core::f32::consts::FRAC_PI_2,
+            1.0,
+            Vec3::new(50.0, 0.0, 0.0),
+        );
         assert_eq!(v, 0);
+    }
+
+    #[test]
+    fn mips_keep_the_share_of_texels_over_the_cutoff() {
+        // A 4 x 4 level with one opaque column (a quarter), and its 2 x 2
+        // box filter: every texel at half alpha, under a 0.6 cutoff.
+        let mut top = vec![0u8; 64];
+        for y in 0..4 {
+            top[(y * 4) * 4 + 3] = 255;
+        }
+        let mut levels = vec![
+            top,
+            vec![0, 0, 0, 128, 0, 0, 0, 0, 0, 0, 0, 128, 0, 0, 0, 0],
+        ];
+        assert_eq!(coverage(&levels[1], 0.6, 1.0), 0.0);
+        keep_coverage(&mut levels, 0.6);
+        assert_eq!(coverage(&levels[1], 0.6, 1.0), 0.5);
+    }
+
+    #[test]
+    fn clear_texels_take_the_solid_ones_mean_colour() {
+        let mut px = vec![255, 255, 255, 0, 10, 20, 30, 255, 30, 40, 50, 200];
+        fill_clear(&mut px);
+        assert_eq!(&px[..4], &[20, 30, 40, 0]);
+        assert_eq!(&px[4..8], &[10, 20, 30, 255]);
     }
 
     #[test]

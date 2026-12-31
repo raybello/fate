@@ -110,6 +110,14 @@ pub struct GraphicsPreset {
     /// further than the far ground reaches (`data/residency.ron`).
     #[serde(default = "default_structure_draw")]
     pub structure_draw_m: f32,
+    /// From how far a tree with a baked impostor draws as its card, m
+    /// (FATE-128 noon perf); 0 keeps every tree a model.
+    #[serde(default = "default_impostor")]
+    pub impostor_m: f32,
+}
+
+fn default_impostor() -> f32 {
+    150.0
 }
 
 fn default_prop_distance() -> f32 {
@@ -242,6 +250,9 @@ impl GraphicsTable {
             if p.shadow_distance <= 0.0 || p.part_lod_distance <= 0.0 || p.lod_distance_scale <= 0.0
             {
                 return Err(format!("{:?}: distances must be positive", p.id));
+            }
+            if p.impostor_m < 0.0 {
+                return Err(format!("{:?}: impostor_m must be 0 or more", p.id));
             }
             if p.structure_far_m <= 0.0 || p.structure_draw_m <= p.structure_far_m {
                 return Err(format!(
