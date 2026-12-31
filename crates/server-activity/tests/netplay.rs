@@ -634,11 +634,13 @@ fn a_reconnect_and_a_late_join_after_respawns_have_the_vehicles_there_are_now() 
             _ => {}
         }
         for c in clients.iter_mut() {
-            // By 640 slot 1 is up against a wall, so it backs out.
-            let back = into >= 640 && c.np.overlay().slot == Some(1);
-            let input = if into < 760 {
+            // Back in play, slot 1 brakes short of the wall ahead of it and
+            // then backs away. On the throttle it would lean on the wall with
+            // its wheels spinning, and those keep it out of reverse.
+            let one = c.np.overlay().slot == Some(1);
+            let input = if into < 760 && !(one && (370..640).contains(&into)) {
                 InputFrame {
-                    throttle: if back { -127 } else { 127 },
+                    throttle: if one && into >= 640 { -127 } else { 127 },
                     ..Default::default()
                 }
             } else {

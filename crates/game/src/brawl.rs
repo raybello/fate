@@ -546,15 +546,13 @@ pub fn respawn_spots(def: &BrawlDef, slot: usize) -> Vec<fate_sim::Isometry> {
     let mut spots: Vec<fate_sim::Isometry> = (first..first + def.team_size)
         .map(|s| spawn_pose(def, s))
         .collect();
-    let far = |s: &fate_sim::Isometry| libm::hypotf(s.pos.x - own.x, s.pos.z - own.z);
-    spots.sort_by(|a, b| far(a).total_cmp(&far(b)));
+    crate::activity::nearest_first(own, &mut spots);
     spots
 }
 
 /// Gives every wrecked player a fresh vehicle at the first of their
-/// [`respawn_spots`] that is clear. With none clear they wait: a husk on
-/// the spot would wreck them again. Their own husk stops counting at the end
-/// of its time, since [`brawl_tidy`] clears it on the tick it is replaced.
+/// [`respawn_spots`] that is clear ([`crate::activity::respawn_spot`]).
+/// [`brawl_tidy`] clears the husks after it.
 pub fn brawl_respawn(world: &mut World) {
     let now = world.resource::<Tick>().0;
     let clock = *world.resource::<MatchClock>();
@@ -566,13 +564,9 @@ pub fn brawl_respawn(world: &mut World) {
     };
     let def = world.resource::<BrawlRun>().def.clone();
     for (wreck, driver) in crate::activity::respawn_due(world, crate::ai::ticks(def.respawn_s)) {
-        let husk = world.get::<Wrecked>(wreck).map(|w| w.tick);
+        let spots = respawn_spots(&def, driver.0);
         let life = crate::ai::ticks(def.wreck_life_s);
-        let leaving = husk.filter(|t| now >= t + life).map(|_| wreck);
-        let at = crate::activity::server_spot(world).or_else(|| {
-            let spots = respawn_spots(&def, driver.0);
-            crate::activity::clear_spot(world, spots, def.respawn_clear_m, leaving)
-        });
+        let at = crate::activity::respawn_spot(world, wreck, spots, def.respawn_clear_m, life);
         let Some(at) = at else { continue };
         if crate::activity::respawn_at(world, wreck, driver, &vehicle, at).is_some() {
             world.resource_mut::<BrawlRun>().respawns += 1;

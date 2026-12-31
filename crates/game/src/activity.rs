@@ -286,7 +286,7 @@ pub fn respawns_run(world: &World, playing: bool) -> bool {
 
 /// Where the server put the vehicle it has just respawned, in a networked
 /// client's world.
-pub fn server_spot(world: &World) -> Option<fate_sim::Isometry> {
+fn server_spot(world: &World) -> Option<fate_sim::Isometry> {
     world.get_resource::<ServerRespawn>().map(|r| r.1)
 }
 
@@ -322,9 +322,37 @@ pub fn seat(world: &mut World, e: Entity, slot: Option<usize>, team: Option<crat
     }
 }
 
+/// Orders spawn points for a respawn: by distance from the player's `own`,
+/// which comes first, and as given (by number) where that is equal.
+pub fn nearest_first(own: fate_core::Vec3, spots: &mut [fate_sim::Isometry]) {
+    let far = |s: &fate_sim::Isometry| libm::hypotf(s.pos.x - own.x, s.pos.z - own.z);
+    spots.sort_by(|a, b| far(a).total_cmp(&far(b)));
+}
+
+/// Where the player of `wreck` respawns: where the server put them, or else
+/// the first of `spots` ([`nearest_first`]) with no vehicle or husk within
+/// `clear_m`. `None` while none is clear, and they wait: a husk on the spot
+/// would wreck them again. Their own husk stops counting `husk_life` ticks
+/// after the wreck, so the scene must run [`clear_wrecks`] with that time
+/// after its respawns, on the same tick.
+pub fn respawn_spot(
+    world: &World,
+    wreck: Entity,
+    spots: impl IntoIterator<Item = fate_sim::Isometry>,
+    clear_m: f32,
+    husk_life: u32,
+) -> Option<fate_sim::Isometry> {
+    let now = world.resource::<fate_core::Tick>().0;
+    let leaving = world
+        .get::<crate::damage::Wrecked>(wreck)
+        .filter(|w| now >= w.tick + husk_life)
+        .map(|_| wreck);
+    server_spot(world).or_else(|| clear_spot(world, spots, clear_m, leaving))
+}
+
 /// The first of `spots` with no vehicle or husk within `clear_m` of it.
 /// `leaving` does not count: a husk that goes as soon as it is replaced.
-pub fn clear_spot(
+fn clear_spot(
     world: &World,
     spots: impl IntoIterator<Item = fate_sim::Isometry>,
     clear_m: f32,

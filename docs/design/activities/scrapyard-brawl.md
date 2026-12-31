@@ -54,6 +54,7 @@ A player respawns on their own spawn point if no husk or vehicle is within `resp
 it, otherwise on their team's nearest point that is clear (ties go to the lower number). If none is
 clear, the respawn waits until one is. Husks still stay for 20 s. Without this rule, a player wrecked
 on their spawn point came back inside their own husk and was wrecked again until it was cleared.
+[Quarry Rush](quarry-rush.md) uses the same rule with a 6 m radius.
 
 ## Scoring
 
