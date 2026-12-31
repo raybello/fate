@@ -365,6 +365,9 @@ fn rgb(v: &[f32]) -> String {
     format!("({})", c.join(", "))
 }
 
+/// One ambient effect's catalogue table: id, name and rows.
+type AmbientTable = (&'static str, &'static str, Vec<(&'static str, String)>);
+
 /// The "Ambient life" section from `data/ambient.ron`.
 fn ambient_section(root: &Path) -> String {
     let text = std::fs::read_to_string(root.join("data/ambient.ron")).unwrap_or_default();
@@ -388,7 +391,7 @@ fn ambient_section(root: &Path) -> String {
          | [Glowing spores](#ambient-spores) | by night, over rocky hills and mesas | additive glow, rising |\n",
     );
     let (d, l, b, g) = (&p.dust, &p.leaves, &p.birds, &p.glow);
-    let tables: [(&str, &str, Vec<(&str, String)>); 5] = [
+    let tables: [AmbientTable; 5] = [
         ("ambient-dust", "Wind-blown dust", vec![
             ("Rate at full density", format!("{} per s", d.rate_per_s)),
             ("Around the camera", format!("{} m, up to {} m high", d.radius_m, d.height_m)),
