@@ -1409,6 +1409,17 @@ impl SceneLoad {
             t.residency.config.loads_per_update = usize::MAX;
             t.residency.config.far_budget = Some((clock_ms, WEB_LOAD_BUDGET_MS));
         }
+        // Natively too (FATE-128): far loads and new columns' layers within
+        // `client_budget_ms` per update, so streaming never stalls a frame.
+        // Headless captures load everything, so a frame never depends on
+        // how fast the machine streams.
+        #[cfg(not(target_arch = "wasm32"))]
+        if !showcase::WAIT_FOR_MODELS.load(std::sync::atomic::Ordering::Relaxed)
+            && let Some(mut t) = app.world.get_resource_mut::<fate_game::terrain::Terrain>()
+        {
+            t.residency.config.far_budget =
+                Some((clock_ms, fate_world::residency::client_budget().native));
+        }
     }
 
     /// The bodies to make meshes for.
@@ -3703,7 +3714,8 @@ impl Demo {
                     .get_resource_mut::<fate_game::terrain::Terrain>()
                     && let Some((_, ms)) = t.residency.config.far_budget.as_mut()
                 {
-                    *ms = stream_budget(2.5) as f32;
+                    *ms =
+                        stream_budget(f64::from(fate_world::residency::client_budget().web)) as f32;
                 }
                 let before = self.mission_complete();
                 if self.net.is_some() {
@@ -3981,6 +3993,15 @@ impl Demo {
         self.feed_audio(&cam);
         self.aim = (cam.target - cam.eye).normalize_or_zero();
         self.last_eye = cam.eye;
+        // Far chunks in view load first (FATE-128).
+        if let Some(mut t) = self
+            .app
+            .world
+            .get_resource_mut::<fate_game::terrain::Terrain>()
+        {
+            let f = fate_core::Vec2::new(self.aim.x, self.aim.z);
+            t.residency.view_dir = (f.length() > 1e-3).then(|| f.normalize());
+        }
         {
             let (w, h) = r.size();
             let aspect = w as f32 / h.max(1) as f32;
