@@ -356,7 +356,7 @@ impl NetPlay {
     }
 
     /// A datagram from the server, arrived at local `now_us`.
-    pub fn on_datagram(&mut self, app: &mut App, bytes: &[u8], now_us: u64) {
+    pub fn on_datagram(&mut self, bytes: &[u8], now_us: u64) {
         match self.conn.receive(bytes, &self.cfg) {
             // Before JoinAccepted there is no telling the own vehicle from the
             // others: the snapshot only sets up the session (acks, baseline).
@@ -947,14 +947,14 @@ mod tests {
                 NetEntity::quantise(&s, &cfg)
             })
             .collect();
-        let mut send = |np: &mut NetPlay, host: &mut fate_game::sim_host::SimHost, tick: u32| {
+        let mut send = |np: &mut NetPlay, tick: u32| {
             let mut out = Vec::new();
             server.write_snapshot(tick, &world, &Observer::default(), &cfg, &mut out);
             for d in &out {
-                np.on_datagram(&mut host.app, d, u64::from(tick) * 16_667);
+                np.on_datagram(d, u64::from(tick) * 16_667);
             }
         };
-        send(&mut np, &mut host, 2);
+        send(&mut np, 2);
         assert_eq!(np.remote.len(), 0, "nothing before the join");
         np.on_event(
             &mut host.app,
@@ -966,7 +966,7 @@ mod tests {
                 activity_cfg: String::new(),
             },
         );
-        send(&mut np, &mut host, 4);
+        send(&mut np, 4);
         assert_eq!(np.remote.len(), 1);
         assert!(
             np.remote.get(NetId(0)).is_none(),
@@ -1007,7 +1007,7 @@ mod tests {
             server_time_us: 0,
             echo_client_time_us: us(0) as u32,
         };
-        np.on_datagram(&mut host.app, &server.write_time_sync(&sync, &cfg), us(0));
+        np.on_datagram(&server.write_time_sync(&sync, &cfg), us(0));
         for f in 0..40 {
             np.frame(&mut host.app, us(f), 1.0 / 60.0, InputFrame::default());
         }
@@ -1029,7 +1029,7 @@ mod tests {
                 }],
                 ..Default::default()
             };
-            np.on_datagram(&mut host.app, &server.write_own_state(&own, &cfg), us(40));
+            np.on_datagram(&server.write_own_state(&own, &cfg), us(40));
         }
         assert_eq!(np.pending_own.as_ref().map(|o| o.tick), Some(now - 6));
         np.frame(&mut host.app, us(40), 1.0 / 60.0, InputFrame::default());

@@ -106,7 +106,7 @@ impl Player {
         let now_us = (now - self.start).as_micros() as u64;
         for i in link.poll() {
             match i {
-                Incoming::Datagram(d) => self.net.on_datagram(&mut self.host.app, &d, now_us),
+                Incoming::Datagram(d) => self.net.on_datagram(&d, now_us),
                 Incoming::Event(e) => self.net.on_event(&mut self.host.app, &e),
                 Incoming::Closed(_) if self.may_close => {
                     self.link = None;

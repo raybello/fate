@@ -227,7 +227,7 @@ fn own_body(c: &Client) -> Option<fate_sim::BodyState> {
 fn poll(c: &mut Client, now_us: u64) {
     for i in c.link.poll() {
         match i {
-            Incoming::Datagram(d) => c.np.on_datagram(&mut c.host.app, &d, now_us),
+            Incoming::Datagram(d) => c.np.on_datagram(&d, now_us),
             Incoming::Event(e) => c.np.on_event(&mut c.host.app, &e),
             Incoming::Closed(why) => panic!("closed: {why}"),
         }

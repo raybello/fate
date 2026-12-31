@@ -1951,9 +1951,7 @@ impl Demo {
         let now_us = ((clock_ms() - net.start_ms) * 1000.0).max(0.0) as u64;
         for i in net.link.poll() {
             match i {
-                fate_transport::Incoming::Datagram(d) => {
-                    net.play.on_datagram(&mut self.app, &d, now_us)
-                }
+                fate_transport::Incoming::Datagram(d) => net.play.on_datagram(&d, now_us),
                 fate_transport::Incoming::Event(e) => net.play.on_event(&mut self.app, &e),
                 fate_transport::Incoming::Closed(why) => net.closed = Some(why),
             }
