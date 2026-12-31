@@ -19,6 +19,7 @@ use wgpu::util::DeviceExt;
 
 use crate::decals::{DecalRaw, DecalSet};
 use crate::particles::{FeedMode, ParticlePool};
+use crate::post::{PostConfig, PostQuality, QualityGovernor};
 use crate::textures::{TextureData, mip_chain};
 use crate::{
     Backend, BackendPreference, Blend, Camera, Decal, DecalId, Frame, Lighting, MaterialDesc,
@@ -390,6 +391,8 @@ pub struct Renderer {
     dense_of: std::collections::HashMap<MeshId, (MeshId, u32)>,
     /// The LOD each draw had last frame, for the hysteresis.
     lod_memory: lod::LodMemory,
+    /// Renderer time at the last frame, s: how far LOD fades move.
+    lod_time: f32,
     /// Whether models switch LODs (off for before-and-after captures).
     model_lods: bool,
     /// Whether placed structures switch to their far version and stop at
@@ -422,6 +425,10 @@ pub struct Renderer {
     stats: RenderStats,
     /// Scene lighting, read every frame.
     pub lighting: Lighting,
+    /// Post-processing frame graph configuration (bloom, quality tier, etc.).
+    pub post: PostConfig,
+    /// Automatic GPU-timed quality tier governor.
+    governor: QualityGovernor,
 }
 
 fn map_backend(b: wgpu::Backend) -> Backend {
@@ -788,6 +795,7 @@ impl Renderer {
             groups: Vec::new(),
             dense_of: Default::default(),
             lod_memory: Default::default(),
+            lod_time: 0.0,
             model_lods: true,
             far_structures: true,
             glb_uploads: Default::default(),
@@ -803,6 +811,8 @@ impl Renderer {
             time: 0.0,
             stats: RenderStats::default(),
             lighting: Lighting::default(),
+            post: PostConfig::for_preset(cfg.preset, eff.bloom),
+            governor: QualityGovernor::new(cfg!(target_arch = "wasm32")),
         };
         let white = r.texture_bind(&TextureData::solid([255; 4]));
         r.textures.push(white);
@@ -832,6 +842,43 @@ impl Renderer {
     /// The graphics preset in force.
     pub fn preset(&self) -> PresetId {
         self.preset
+    }
+
+    /// Active post-processing configuration.
+    pub fn post(&self) -> &PostConfig {
+        &self.post
+    }
+
+    /// Mutable post-processing configuration.
+    pub fn post_mut(&mut self) -> &mut PostConfig {
+        &mut self.post
+    }
+
+    /// Active post-processing quality tier.
+    pub fn post_quality(&self) -> PostQuality {
+        self.post.quality
+    }
+
+    /// Feeds the latest GPU timestamps into the automatic quality governor
+    /// when `self.post.auto_quality` is enabled.
+    fn update_post_governor(&mut self) {
+        if !self.post.auto_quality {
+            return;
+        }
+        let (Some(post_ms), Some(frame_ms)) = (self.stats.post_ms(), self.stats.gpu_frame_ms)
+        else {
+            return;
+        };
+        if let Some(next) = self.governor.observe(self.post.quality, post_ms, frame_ms) {
+            tracing::info!(
+                from = self.post.quality.name(),
+                to = next.name(),
+                post_ms,
+                frame_ms,
+                "post quality tier adjusted by GPU governor"
+            );
+            self.post.set_quality(next);
+        }
     }
 
     /// Shadow cascades in force (the preset, capped on WebGL2).
@@ -884,6 +931,8 @@ impl Renderer {
             .sample_count_supported(4);
         let eff = effective(table.preset(id), table, self.backend, self.msaa_cap, hdr_ms);
         self.preset = id;
+        self.post = PostConfig::for_preset(id, eff.bloom);
+        self.governor.reset();
         if eff == self.eff {
             return;
         }
@@ -1811,7 +1860,9 @@ impl Renderer {
             t.collect();
             self.stats.gpu_ms = t.last.clone();
             self.stats.gpu_frame_ms = t.span;
+            self.stats.gpu_post_ms = t.post_span;
         }
+        self.update_post_governor();
     }
 
     /// Renders the frame offscreen and submits it, with no read-back (for
@@ -1845,6 +1896,7 @@ impl Renderer {
             t.collect();
             self.stats.gpu_ms = t.last.clone();
             self.stats.gpu_frame_ms = t.span;
+            self.stats.gpu_post_ms = t.post_span;
         }
     }
 
@@ -1914,6 +1966,7 @@ impl Renderer {
             t.wait(&self.device);
             self.stats.gpu_ms = t.last.clone();
             self.stats.gpu_frame_ms = t.span;
+            self.stats.gpu_post_ms = t.post_span;
         }
         let data = slice
             .get_mapped_range()

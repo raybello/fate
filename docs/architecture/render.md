@@ -112,7 +112,7 @@ the gas station, and puts every feature in one frame:
 ```mermaid
 flowchart LR
   subgraph cpu["CPU (end_frame)"]
-    groups["part groups:<br/>per part, or merged<br/>beyond LOD distance"] --> lod["model LOD<br/>per draw, by distance"] --> cull["frustum cull<br/>(main + each cascade)"]
+    groups["part groups:<br/>per part, or merged<br/>beyond LOD distance"] --> lod["model LOD<br/>per draw, by size on screen,<br/>cross-faded"] --> cull["frustum cull<br/>(main + each cascade)"]
     cull --> batch["sort by pipeline, texture, mesh, LOD<br/>one instanced draw per run"]
     batch --> up["upload instances, globals,<br/>decals, particles"]
   end
@@ -554,14 +554,17 @@ become 2 merged draws: the body texture and the hub texture.
 
 Imported models also carry up to three **coarser levels** per mesh (FATE-127):
 index lists over the same vertices, kept behind the full mesh in its index
-buffer. Every draw of such a mesh picks its level by its distance from the
-camera, with the switch distances of `data/model_lods.ron` for its asset
-class, scaled by the preset's `lod_distance_scale`. A level never draws while
-its measured deviation covers more than a pixel, and going back to a finer one
-takes 10 % less distance, so switches neither show nor flicker. Each part picks
-on its own and keeps its pose, so moving parts move the same at every level.
-Merged meshes have levels too, and the shadow passes draw the level the view
-does. `Renderer::set_model_lods(false)` turns them off to compare
+buffer. Every draw of such a mesh picks its level by its size on screen: the
+switch distances of `data/model_lods.ron` for its asset class, written for a
+1080-pixel, 60° view, move with the view's pixels per metre (0.5 to 2 times)
+and the preset's `lod_distance_scale`. A level never draws while its measured
+deviation covers more than a pixel, and going back to a finer one takes 10 %
+less distance, so switches neither show nor flicker. A switch cross-fades over
+`fade_s` (0.25 s): both levels draw on complementary pixels of the same
+screen-door dither as a structure's far switch, so every pixel draws once.
+Each part picks on its own and keeps its pose, so moving parts move the same
+at every level. Merged meshes have levels too, and the shadow passes draw the
+level going out. `Renderer::set_model_lods(false)` turns them off to compare
 (`--no-model-lods` with `--perf-capture`, `?lods=off` on the web).
 [LOD chains](../specs/mesh-optimisation.md#lod-chains) has the method, the
 numbers and the charts.
@@ -902,7 +905,7 @@ start to the last pass's end.
     - particle motion matches ballistics and terminal velocity, bursts are deterministic, the ring is bounded, dirty runs wrap, and CPU mode moves particles and drops the dead;
     - decal sets replace the oldest, stale ids do nothing, the inverse maps the box to the unit cube, and shrinking keeps the newest;
     - merged LOD meshes group by texture, and the merged mesh is used only far away and when the vehicle is whole;
-    - model LODs switch at their distance and return inside the hysteresis band, wait for their deviation to fit a pixel, are remembered per draw, and a merged mesh joins its parts' levels;
+    - model LODs switch at their distance and return inside the hysteresis band, wait for their deviation to fit a pixel, are remembered per draw, cross-fade over `fade_s` (backwards when a switch turns back), follow the size on screen, and a merged mesh joins its parts' levels;
     - terrain layers tile seamlessly and average to the material colour, mip chains end at 1 texel, and sRGB round-trips;
     - the pickup glb loads with its textures and without its hulls;
     - dent meshes keep every edge under the limit, keep the surface's area and facing, split shared edges the same way (no cracks) and respect the triangle cap.

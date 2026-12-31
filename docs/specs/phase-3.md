@@ -65,8 +65,10 @@ calls and tables, and [ADR 0016](../adr/0016-sign-in.md) the design.
       id_token. `Credential::Oidc { issuer, subject }` is only the memory
       store's stand-in for a checked token. Plane has
       `Credential::Anonymous(token)` and `Oidc { issuer, subject }`.
-    - **The provider is proposed (Auth0 passwordless email), not chosen**:
-      it waits for the owner to approve an account.
+    - **The provider is Auth0's free tier, passwordless email,** chosen
+      by the owner on 31 December 2026. The code reads it from the
+      `FATE_OIDC_*` repository variables; the tenant waits for the owner
+      ([Sign-in provider](../guides/sign-in-provider.md)).
 
 ## Netcode architecture (FATE-54 to FATE-59)
 
@@ -296,7 +298,10 @@ vehicle, one objective zone, no scoreboard on the client yet).
     - **The nightly load test runs on GitHub's hosted Linux,** whose CPU is
       the same generation as the cloud class priced for the cost report.
       The reference machine and its ADR are still to choose.
-    - **The 1-hour soak hosts `server.yard30` as a free run**
-      (`scripts/ci/activity-soak.sh`), the yard of `activity.yard_skirmish`, because that activity's
-      match ends after 10 minutes.
+    - **The 1-hour soak runs three servers:** `server.yard30` as a free
+      run with 30 bots (the yard of `activity.yard_skirmish`, whose match
+      ends after 10 minutes), and Scrapyard Brawl and Quarry Rush with a bot
+      in each of their 12 slots, match after match in one process
+      (`--rematch`), since their scenes hold 12 (`scripts/ci/activity-soak.sh`).
+      The nightly load test hosts the same three.
 
