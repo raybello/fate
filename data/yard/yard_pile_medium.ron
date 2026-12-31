@@ -1,0 +1,16 @@
+// Scrapyard Brawl prop (FATE-62): A medium scrap pile, 6 x 6 x 2.7 m. The model is
+// assets/props/yard_pile_medium/yard_pile_medium.glb (Codex/GenCraft + TRELLIS.2, fitted to the Brawl
+// map's footprint, origin at ground centre); these boxes are its collision,
+// inside the footprint, the cover a vehicle hides behind.
+(
+    version: 1,
+    id: "yard.pile_medium",
+    mesh: "assets/props/yard_pile_medium/yard_pile_medium.glb#yard_pile_medium",
+    model: Some(("assets/props/yard_pile_medium/yard_pile_medium.glb", "yard_pile_medium")),
+    salvage: None,
+    pieces: [
+        (name: "base", half: (3.0, 0.45, 3.0), offset: (0, 0.45, 0), mass: 5000.0, break_impulse: None, colour: (0.4, 0.3, 0.22)),
+        (name: "mid", half: (2.0, 0.45, 2.0), offset: (0, 1.35, 0), mass: 5000.0, break_impulse: None, colour: (0.4, 0.3, 0.22)),
+        (name: "top", half: (1.0, 0.45, 1.0), offset: (0, 2.25, 0), mass: 5000.0, break_impulse: None, colour: (0.4, 0.3, 0.22)),
+    ],
+)
