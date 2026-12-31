@@ -199,6 +199,7 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
     // Off until there is a scene to show it over.
     ui.show_hud = false;
     ui.demo_hud = opts.hud == "demo";
+    ui.activity_preview = opts.hud.strip_prefix("activity_").map(str::to_string);
     if opts.playtest {
         ui.set_missions(crate::Playtest::builtin().mission_rows());
     }

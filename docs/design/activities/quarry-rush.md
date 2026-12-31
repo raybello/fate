@@ -21,9 +21,11 @@ and the activity server plays it with `QuarryRules` (`crates/server-activity/src
       point, and the ore in the wreck's bed stays behind as a pile; the husk is cleared 20 s
       after the wreck (`wreck_clear_s`) so a long match does not pile up bodies. Plane gives
       Quarry Rush no wreck rule; this follows the Brawl proposal without the loaner.
-    - **The HUD (quota bar, timer, role icons, wave warning) is not in yet.** The objective cues
-      are; the HUD reads the same `QuarryRun` ledger and comes with the networked client's
-      activity state.
+    - **The HUD's role icons are placeholders.** The crew panel draws each role's initial in a
+      hexagon until the `role.digger`, `role.hauler` and `role.guard` icons arrive from the UI
+      art pipeline; the quota bar, timer and wave warning are final.
+    - **The wave warning shows 15 s before each wave** (`warn_s`). Plane asks for a warning, not
+      its lead time.
     - **The veins hold far more than twice the quota.** They are at least three (`min_veins`), so
       four diggers have room; with the 10 kg unit, three veins hold 7.5 to 8.5 times the
       12-player quota.
@@ -190,6 +192,24 @@ their wheels and parts), as in the server's `server.yard30` load scene (p50 8.5 
 quarry's own systems and the terrain mesher are about 1% each. Quarry Rush costs more than the yard
 because the pickups stand on terrain trimeshes instead of a box and the Hollow are in play. The
 fix is in vehicle physics and the LOD tiers, not in the quarry.
+
+## HUD
+
+The activity HUD ([Activity HUD](activity-hud.md)) shows the quota bar, the match clock, the crew's
+roles and the wave line, which turns into a warning banner `warn_s` (15 s) before each wave.
+`QuarryRules::hud_state` fills them from the ledger on the server, and every client gets them
+in the activity record.
+
+![Quarry Rush HUD in a networked match with 11 bots, a timelapse of the whole match](../../assets/img/fate-63/hud-quarry.gif){ width="640" }
+
+The GIF is a timelapse of a networked match: `fate-server-activity --activity
+activity.quarry_rush --listen 127.0.0.1:4455 --bots 11`, joined by `fate-client-native --join`.
+It runs from the countdown through the first wave's warning, wave 2 with its Hollow left, and
+ore climbing to 5,265 of 10,800. It is a frame every minute or so because a predicting client in
+the quarry spends about a second a frame saving the physics world for rewinds, terrain colliders
+included (the netcode lane has the profile).
+
+![The networked client 7 minutes in: ore 5,265 of 10,800, the next wave's clock and the crew](../../assets/img/fate-63/hud-quarry-net.jpg){ width="640" }
 
 ## Objective cues
 
