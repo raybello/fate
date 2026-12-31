@@ -50,6 +50,9 @@ const MIN_TICK_HZ = Number(opt("--min-tick-hz", 57));
 // player, times 30, must stay under it.
 const MAX_OUT_MB_S_AT_30 = Number(opt("--max-out-mb-s", 1.2));
 
+// The most the joins may take before the measured window starts.
+const JOIN_SECONDS = 20;
+
 const WT_PORT = 25433;
 const WS_PORT = WT_PORT + 1;
 const HTTP_PORT = 25480;
@@ -100,21 +103,6 @@ const server = await startServer();
 const http = spawn("python3", ["scripts/devserve.py", "--dir", dist, "--port", String(HTTP_PORT)], { stdio: "ignore" });
 await sleep(800);
 
-// Desktop players: one process each, for the whole run plus the joins.
-const natives = [];
-for (let i = 0; i < NATIVE; i++) {
-  const p = spawn(
-    clientBin,
-    ["--port", String(WT_PORT), "--ws-port", String(WS_PORT), "--hash", server.hash, "--seconds", String(SECONDS + 15), "--token", `desktop-${i}`, "--summary"],
-    { stdio: ["ignore", "pipe", "pipe"] },
-  );
-  const n = { i, out: "", exit: null };
-  p.stdout.on("data", (d) => (n.out += d));
-  p.stderr.on("data", (d) => (n.out += d));
-  n.done = new Promise((r) => p.on("exit", (c) => r((n.exit = c))));
-  natives.push(n);
-}
-
 // Browser players: one page each in one headless Chrome.
 const browser = await pw.chromium.launch({
   executablePath: opt("--chrome", defaultChrome()),
@@ -133,13 +121,31 @@ for (let i = 0; i < WEB; i++) {
   await page.goto(`http://127.0.0.1:${HTTP_PORT}/probe.html?${q}`);
   pages.push({ i, page, forced, logs });
 }
+// Desktop players: one process each. They leave by their own clock, so they
+// start once the pages are open (Chrome takes from 2 to 15 s on a CI runner)
+// and stay for the joins, the measured window and some seconds more.
+const natives = [];
+for (let i = 0; i < NATIVE; i++) {
+  const p = spawn(
+    clientBin,
+    ["--port", String(WT_PORT), "--ws-port", String(WS_PORT), "--hash", server.hash, "--seconds", String(JOIN_SECONDS + SECONDS + 10), "--token", `desktop-${i}`, "--summary"],
+    { stdio: ["ignore", "pipe", "pipe"] },
+  );
+  const n = { i, out: "", exit: null };
+  p.stdout.on("data", (d) => (n.out += d));
+  p.stderr.on("data", (d) => (n.out += d));
+  n.done = new Promise((r) => p.on("exit", (c) => r((n.exit = c))));
+  natives.push(n);
+}
+
 const attrs = (p) => p.page.evaluate(() => Object.fromEntries([...document.body.attributes].map((a) => [a.name, a.value])));
 
 // Everyone joins, then the measured window.
-const joinBy = Date.now() + 20000;
+const joinBy = Date.now() + JOIN_SECONDS * 1000;
 while (Date.now() < joinBy) {
   const all = await Promise.all(pages.map(attrs));
-  if (all.every((a) => a["data-joined"] === "true" && Number(a["data-snapshots"]) > 0)) break;
+  const joined = all.every((a) => a["data-joined"] === "true" && Number(a["data-snapshots"]) > 0);
+  if (joined && (await ticks()).players === NATIVE + WEB) break;
   await sleep(250);
 }
 await sleep(2000);

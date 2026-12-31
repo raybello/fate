@@ -111,7 +111,13 @@ fn lit_vs(v: Vertex, i: Instance) -> VsOut {
 
 @fragment
 fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
-    return lit_fs(in, front, textureSample(base_tex, base_samp, in.uv).rgb);
+    let tex = textureSample(base_tex, base_samp, in.uv);
+    // An alpha-tested cutout (FATE-128): a negative albedo alpha holds the
+    // cutoff, and texels under it are not drawn.
+    if in.albedo.a < 0.0 && tex.a < -in.albedo.a {
+        discard;
+    }
+    return lit_fs(in, front, tex.rgb);
 }
 
 // See-through draws (FATE-158): the player's own vehicle, dithered away
