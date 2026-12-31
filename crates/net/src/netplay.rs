@@ -376,9 +376,10 @@ impl NetPlay {
                 self.clock.on_time_sync(&ts, now_us);
             }
             Ok(ClientIncoming::OwnVehicleState(own)) => {
-                if self.synced {
-                    self.reconcile(app, &own);
-                } else {
+                // Only the newest counts, once a frame: each correction runs
+                // every tick since again, so doing it for all that queued up
+                // in a slow frame would make the next one slower still.
+                if self.pending_own.as_ref().is_none_or(|p| own.tick >= p.tick) {
                     self.pending_own = Some(own);
                 }
             }
@@ -510,6 +511,9 @@ impl NetPlay {
                 self.reconcile(app, &own);
             }
         } else {
+            if let Some(own) = self.pending_own.take() {
+                self.reconcile(app, &own);
+            }
             match self.clock.rate(self.tick_f, now_us) {
                 Some(r) => self.tick_f += r * f64::from(dt) * 1e6 / TICK_US,
                 None => self.tick_f = target,
@@ -969,5 +973,67 @@ mod tests {
             "the own vehicle is no remote"
         );
         assert!(np.remote.get(NetId(1)).is_some());
+    }
+
+    /// Every correction runs the ticks since the server's state again. When a
+    /// slow frame lets several states queue up, only the newest corrects, or
+    /// the next frame would be slower still, until the client stops drawing.
+    #[test]
+    fn queued_server_states_make_one_correction() {
+        let cfg = NetConfig::builtin();
+        let mut host = fate_game::sim_host::SimHost::new("test.lagcomp.strafe", 1).expect("scene");
+        let mut np = NetPlay::new(2, InputFrame::default());
+        let mut server = ServerConn::new(&cfg);
+        np.on_event(
+            &mut host.app,
+            &Event::JoinAccepted {
+                player_id: 0,
+                own_net_id: NetId(0),
+                tick: 0,
+                world_seed: 1,
+                activity_cfg: String::new(),
+            },
+        );
+        np.on_event(
+            &mut host.app,
+            &Event::MatchPhase {
+                playing_from: 5,
+                playing_until: None,
+            },
+        );
+        let us = |frame: u64| 1_000_000 + frame * 16_667;
+        let sync = crate::messages::TimeSync {
+            server_tick: 10,
+            server_time_us: 0,
+            echo_client_time_us: us(0) as u32,
+        };
+        np.on_datagram(&mut host.app, &server.write_time_sync(&sync, &cfg), us(0));
+        for f in 0..40 {
+            np.frame(&mut host.app, us(f), 1.0 / 60.0, InputFrame::default());
+        }
+        assert_eq!(np.overlay.corrections, 0);
+        let now = host.app.tick().0;
+        // Five states, each 3 m from what was predicted; the last is late.
+        for tick in [now - 12, now - 10, now - 8, now - 6, now - 9] {
+            let p = np.predicted(tick).expect("in the ring");
+            let size = f64::from(fate_core::CHUNK_SIZE);
+            let at = [p.pos[0], p.pos[1] + 3.0, p.pos[2]];
+            let chunk = at.map(|v| (v / size).floor());
+            let own = OwnVehicleState {
+                tick,
+                chunk: chunk.map(|c| c as i16),
+                bodies: vec![crate::messages::BodyState {
+                    local: std::array::from_fn(|k| (at[k] - chunk[k] * size) as f32),
+                    rot: p.rot.to_array(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+            np.on_datagram(&mut host.app, &server.write_own_state(&own, &cfg), us(40));
+        }
+        assert_eq!(np.pending_own.as_ref().map(|o| o.tick), Some(now - 6));
+        np.frame(&mut host.app, us(40), 1.0 / 60.0, InputFrame::default());
+        assert_eq!(np.overlay.corrections, 1);
+        assert!(np.pending_own.is_none());
     }
 }
