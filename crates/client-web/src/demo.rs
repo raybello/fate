@@ -41,6 +41,8 @@ pub mod game_ui;
 pub mod garage_roster;
 #[path = "garage_view.rs"]
 pub mod garage_view;
+#[path = "look_view.rs"]
+pub mod look_view;
 #[path = "map_view.rs"]
 pub mod map_view;
 #[path = "online.rs"]
@@ -858,6 +860,9 @@ pub struct Demo {
     /// The open world's ambient life (FATE-128): dust, leaves, birds and
     /// night glow, the client's alone.
     pub ambient: ambient_view::AmbientView,
+    /// The open world's look (FATE-128): grade, sky and fog by biome and
+    /// time of day.
+    pub look: look_view::LookView,
     /// Last frame's camera eye, local (foliage gathers around it).
     last_eye: fate_core::Vec3,
     /// The open world's grass (FATE-128).
@@ -1605,6 +1610,7 @@ impl SceneLoad {
             foliage: Default::default(),
             roadside: Default::default(),
             ambient: Default::default(),
+            look: Default::default(),
             last_eye: fate_core::Vec3::ZERO,
             grass: Default::default(),
             late_material,
@@ -1689,6 +1695,7 @@ impl Demo {
             foliage: Default::default(),
             roadside: Default::default(),
             ambient: Default::default(),
+            look: Default::default(),
             last_eye: fate_core::Vec3::ZERO,
             grass: Default::default(),
             late_material: None,
@@ -1783,6 +1790,7 @@ impl Demo {
                 foliage: Default::default(),
                 roadside: Default::default(),
                 ambient: Default::default(),
+                look: Default::default(),
                 last_eye: fate_core::Vec3::ZERO,
                 grass: Default::default(),
                 late_material: None,
@@ -1925,6 +1933,7 @@ impl Demo {
             foliage: Default::default(),
             roadside: Default::default(),
             ambient: Default::default(),
+            look: Default::default(),
             last_eye: fate_core::Vec3::ZERO,
             grass: Default::default(),
             late_material: None,
@@ -4112,6 +4121,8 @@ impl Demo {
             drop(_p);
             let _p = fate_core::prof::span("roadside and ambient gather");
             self.roadside.frame(r, &self.app, eye);
+            self.look.frame(r, &self.app, eye, dt);
+            self.ambient.dust_scale = self.look.dust;
             self.ambient.frame(r, &self.app, eye, dt);
         }
         drop(p);

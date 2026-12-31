@@ -135,6 +135,18 @@ fn roadside_type(path: &str) -> &'static str {
     }
 }
 
+/// The struct type at each path of `data/world_look.ron`.
+fn look_type(path: &str) -> &'static str {
+    match path {
+        "" => "LookParams",
+        "times" => "TimeLooks",
+        "times.dawn" | "times.noon" | "times.dusk" | "times.night" => "TimeLook",
+        "biomes" => "BiomeLooks",
+        "biomes.plains" | "biomes.hills" | "biomes.mesa" => "BiomeLook",
+        other => panic!("data/world_look.ron: no type for `{other}`"),
+    }
+}
+
 /// The struct type at each path of `data/ambient.ron`.
 fn ambient_type(path: &str) -> &'static str {
     match path {
@@ -244,6 +256,7 @@ fn main() {
     worldgen();
     generic("roadside", roadside_type);
     generic("ambient", ambient_type);
+    generic("world_look", look_type);
     let path = "../../data/foliage.ron";
     println!("cargo:rerun-if-changed={path}");
     let src = std::fs::read_to_string(path).expect("data/foliage.ron");

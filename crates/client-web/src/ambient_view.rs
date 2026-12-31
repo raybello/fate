@@ -66,6 +66,9 @@ pub struct AmbientView {
     pub bird_count: usize,
     /// Turned off (captures' before frames).
     pub hidden: bool,
+    /// The dust rate's multiplier from the open world's look (biome dust);
+    /// 0 is read as 1 (no look).
+    pub dust_scale: f32,
 }
 
 /// A small hash to a 0..1 value.
@@ -172,7 +175,12 @@ impl AmbientView {
                 n
             };
             let mut seed = self.seed;
-            // Dust, coloured by the biome.
+            // Dust, coloured by the biome, as thick as the look says.
+            let dust_scale = if self.dust_scale > 0.0 {
+                self.dust_scale
+            } else {
+                1.0
+            };
             let d = &p.dust;
             let c = match col.biome {
                 Biome::Plains => &d.plains,
@@ -181,7 +189,7 @@ impl AmbientView {
             };
             self.emitted += emit(
                 r,
-                d.rate_per_s * (1.0 - 0.6 * night),
+                d.rate_per_s * (1.0 - 0.6 * night) * dust_scale,
                 ParticleBurst {
                     origin: centre - wind * (d.radius_m * 0.4) + Vec3::Y * (d.height_m * 0.5),
                     spread: Vec3::new(d.radius_m, d.height_m * 0.5, d.radius_m),
