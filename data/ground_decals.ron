@@ -1,0 +1,79 @@
+// Ground decals of the open world (FATE-161): faded lane paint, cracks,
+// potholes, oil stains and tyre skid marks on the roads, and scorch marks at
+// the wrecks, outposts and points of interest. Placed from the world seed by
+// `fate_world::ground_decals` (read as code on wasm32); drawn by the client's
+// `decal_view.rs` as one instanced draw of flat quads, each laid on its own
+// patch of road or ground. Presentation only: no sim system reads them, so no
+// replay or golden moves. Docs: docs/architecture/ground-decals.md.
+//
+// - cell_m: decals are kept by square cells of this size; the client gathers
+//   the cells around the camera, nearest first.
+// - distance_m and max, per preset [low, medium, high]: how far decals are
+//   drawn (they fade out over the last quarter), and the most drawn at once
+//   (the budget; the farthest cells are dropped first).
+// - lift_m: how far above the surface the quads sit (with a depth bias).
+// - paint: centre-line dashes (`dash_m` every `period_m`, white or, on
+//   `yellow_share` of the roads, yellow) and edge lines `edge_inset_m` in from
+//   the asphalt's edge, in pieces of one road step; `missing` of the dashes and
+//   `edge_missing` of the edge pieces have worn away, and the rest keep
+//   `alpha` of their paint.
+// - cracks, potholes, oil: `per_km` per kilometre of road, anywhere on the
+//   asphalt (oil near the middle of a lane).
+// - skids: `per_km` per kilometre on straight road, up to `bend_boost` times
+//   more on bends; each is a pair of tyre tracks `width_m` across, laid in
+//   pieces of at most `piece_m` along the road.
+// - scorch: at each wreck (chance `at_wreck`), outpost shack or tower
+//   (`at_outpost`), and `per_poi` around each point of interest within
+//   `poi_radius_m`.
+// Sizes and alphas are [min, max] ranges.
+(
+    version: 1,
+    cell_m: 64.0,
+    distance_m: [70.0, 140.0, 220.0],
+    max: [600, 2000, 4000],
+    lift_m: 0.03,
+    paint: (
+        dash_m: 3.0,
+        period_m: 9.0,
+        width_m: 0.14,
+        edge_inset_m: 0.35,
+        edge_width_m: 0.12,
+        missing: 0.2,
+        edge_missing: 0.3,
+        yellow_share: 0.5,
+        alpha: [0.25, 0.7],
+    ),
+    cracks: (
+        per_km: 110.0,
+        size_m: [1.2, 3.6],
+        alpha: [0.55, 0.95],
+    ),
+    potholes: (
+        per_km: 22.0,
+        size_m: [0.6, 1.7],
+        alpha: [0.85, 1.0],
+    ),
+    oil: (
+        per_km: 36.0,
+        size_m: [0.8, 2.4],
+        alpha: [0.5, 0.85],
+    ),
+    skids: (
+        per_km: 5.0,
+        bend_boost: 5.0,
+        length_m: [6.0, 16.0],
+        width_m: 1.7,
+        piece_m: 4.0,
+        alpha: [0.35, 0.7],
+    ),
+    scorch: (
+        at_wreck: 0.9,
+        wreck_size_m: [4.0, 7.0],
+        at_outpost: 0.5,
+        outpost_size_m: [2.5, 5.0],
+        per_poi: 6,
+        poi_radius_m: 30.0,
+        poi_size_m: [2.0, 6.0],
+        alpha: [0.6, 0.95],
+    ),
+)

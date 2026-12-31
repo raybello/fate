@@ -12,6 +12,7 @@ nav:
   - Combat: combat.md
   - world: world.md
   - World rendering: world-rendering.md
+  - Ground decals: ground-decals.md
   - World persistence: world-persistence.md
   - game: game.md
   - "AI: the Hollow": ai.md

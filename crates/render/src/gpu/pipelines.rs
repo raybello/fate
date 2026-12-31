@@ -20,6 +20,10 @@ pub(crate) fn sources() -> Vec<(&'static str, String)> {
         ("sky", scene(include_str!("../shaders/sky.wgsl"))),
         ("water", scene(include_str!("../shaders/water.wgsl"))),
         (
+            "ground_decals",
+            scene(include_str!("../shaders/ground_decals.wgsl")),
+        ),
+        (
             "particles",
             scene(include_str!("../shaders/particles.wgsl")),
         ),
@@ -188,6 +192,9 @@ pub(super) struct Pipelines {
     pub water_tint: wgpu::RenderPipeline,
     pub particles_add: wgpu::RenderPipeline,
     pub particles_alpha: wgpu::RenderPipeline,
+    /// Ground decals (FATE-161): instanced quads, alpha-blended over the
+    /// opaque scene, depth-tested with a bias, never writing depth.
+    pub ground_decals: wgpu::RenderPipeline,
     pub shadow_lit: wgpu::RenderPipeline,
     pub shadow_terrain: wgpu::RenderPipeline,
     pub bloom_prefilter: wgpu::RenderPipeline,
@@ -221,6 +228,9 @@ const WATER_ATTRS: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![
 ];
 const WATER_INSTANCE_ATTRS: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![
     4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Float32x4
+];
+const GROUND_DECAL_ATTRS: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![
+    0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4
 ];
 const PARTICLE_ATTRS: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![
     0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4,
@@ -348,6 +358,7 @@ impl Pipelines {
         );
         let (bloom_m, tonemap_m, present_m) = (m("bloom"), m("tonemap"), m("present"));
         let water_m = m("water");
+        let ground_decals_m = m("ground_decals");
 
         let inst = wgpu::VertexStepMode::Instance;
         let vert = wgpu::VertexStepMode::Vertex;
@@ -566,6 +577,37 @@ impl Pipelines {
             "fs_alpha",
             wgpu::BlendState::ALPHA_BLENDING,
         );
+        // Ground decals (FATE-161) over the opaque scene: pulled towards the
+        // camera by a small depth bias (they also sit `lift_m` above the
+        // surface), so they win against the ground they lie on and lose
+        // against anything standing on it.
+        let ground_decal_buffers = [vb(
+            std::mem::size_of::<TerrainInstanceRaw>(),
+            inst,
+            &GROUND_DECAL_ATTRS,
+        )];
+        let ground_decals = build(
+            device,
+            Desc {
+                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                ..scene(
+                    "ground decals",
+                    &scene_l,
+                    &ground_decals_m,
+                    &ground_decal_buffers,
+                    None,
+                    (
+                        false,
+                        wgpu::CompareFunction::LessEqual,
+                        wgpu::DepthBiasState {
+                            constant: -2,
+                            slope_scale: -1.0,
+                            clamp: 0.0,
+                        },
+                    ),
+                )
+            },
+        );
         let shadow = |label, vs, buffers| {
             build(
                 device,
@@ -647,6 +689,7 @@ impl Pipelines {
             water_tint,
             particles_add,
             particles_alpha,
+            ground_decals,
             shadow_lit,
             shadow_terrain,
             bloom_prefilter,

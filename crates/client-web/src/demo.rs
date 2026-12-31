@@ -31,6 +31,8 @@ pub mod ambient_view;
 pub mod assets;
 #[path = "cue_view.rs"]
 pub mod cue_view;
+#[path = "decal_view.rs"]
+pub mod decal_view;
 #[path = "demo_aim.rs"]
 mod demo_aim;
 #[path = "demo_audio.rs"]
@@ -160,6 +162,9 @@ pub struct Demo {
     /// The open world's ambient life (FATE-128): dust, leaves, birds and
     /// night glow, the client's alone.
     pub ambient: ambient_view::AmbientView,
+    /// The open world's ground decals (FATE-161): road paint, cracks,
+    /// potholes, oil, skid marks and scorch.
+    pub decals: decal_view::DecalView,
     /// Last frame's camera eye, local (foliage gathers around it).
     last_eye: fate_core::Vec3,
     /// The open world's grass (FATE-128).
@@ -773,6 +778,7 @@ impl SceneLoad {
             foliage: Default::default(),
             roadside: Default::default(),
             ambient: Default::default(),
+            decals: Default::default(),
             last_eye: fate_core::Vec3::ZERO,
             grass: Default::default(),
             late_material,
@@ -857,6 +863,7 @@ impl Demo {
             foliage: Default::default(),
             roadside: Default::default(),
             ambient: Default::default(),
+            decals: Default::default(),
             last_eye: fate_core::Vec3::ZERO,
             grass: Default::default(),
             late_material: None,
@@ -951,6 +958,7 @@ impl Demo {
                 foliage: Default::default(),
                 roadside: Default::default(),
                 ambient: Default::default(),
+                decals: Default::default(),
                 last_eye: fate_core::Vec3::ZERO,
                 grass: Default::default(),
                 late_material: None,
@@ -1093,6 +1101,7 @@ impl Demo {
             foliage: Default::default(),
             roadside: Default::default(),
             ambient: Default::default(),
+            decals: Default::default(),
             last_eye: fate_core::Vec3::ZERO,
             grass: Default::default(),
             late_material: None,
@@ -1638,6 +1647,8 @@ impl Demo {
             let _p = fate_core::prof::span("roadside and ambient gather");
             self.roadside.frame(r, &self.app, eye);
             self.ambient.frame(r, &self.app, eye, dt);
+            let _p = fate_core::prof::span("ground decals gather");
+            self.decals.frame(r, &self.app, eye);
         }
         drop(p);
         let p = phase("meshes");
@@ -2147,6 +2158,7 @@ impl Demo {
             self.grass.draw(&mut f);
             self.roadside.draw(&mut f);
             self.ambient.draw(&mut f);
+            self.decals.draw(&mut f);
         }
         let fps = if self.frame_ms > 0.0 {
             1e3 / self.frame_ms

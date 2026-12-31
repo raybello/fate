@@ -228,6 +228,8 @@ pub struct RenderStats {
     pub vfx_draws: u32,
     /// Water surface draw calls in the main pass (FATE-137).
     pub water_draws: u32,
+    /// Ground decals drawn (FATE-161), all in one instanced draw.
+    pub ground_decals: u32,
     /// GPU time per pass group in ms, when the adapter has timestamp
     /// queries. Tile-based GPUs (Apple) overlap passes, so these can sum to
     /// more than the frame; use [`RenderStats::gpu_frame_ms`] for the total.
@@ -313,6 +315,23 @@ struct TerrainInstanceRaw {
     tint: [f32; 4],
 }
 
+/// One ground decal to draw (FATE-161): `transform` places the unit quad
+/// (x along the decal's length, z across, −0.5..0.5 each, y up) on the
+/// surface; its x and z columns carry the length and width in metres.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct GroundDecalDraw {
+    /// Unit quad to world (render origin).
+    pub transform: Mat4,
+    /// What it shows: the code of `fate_world::ground_decals::GroundDecalKind`
+    /// (0 white paint, 1 yellow paint, 2 crack, 3 pothole, 4 oil, 5 skid,
+    /// 6 scorch).
+    pub kind: u8,
+    /// Pattern seed.
+    pub seed: u32,
+    /// Strength, 0 to 1.
+    pub alpha: f32,
+}
+
 /// One overlay rectangle in pixels, sRGB colour.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, bytemuck::Pod, bytemuck::Zeroable)]
@@ -352,6 +371,9 @@ pub struct Frame {
     terrain: Vec<(MeshId, TerrainInstanceRaw)>,
     /// Water surfaces (FATE-137), placed like terrain chunks.
     water: Vec<(MeshId, TerrainInstanceRaw)>,
+    /// Ground decals (FATE-161): the quad's transform, and kind, seed,
+    /// strength and fade distance in the tint.
+    ground_decals: Vec<TerrainInstanceRaw>,
     /// Per part group: root, part transforms, and each part's dent slot + 1
     /// (0 = none; may be shorter than the parts).
     groups: Vec<GroupDraw>,
@@ -379,6 +401,7 @@ impl Frame {
             treads: Vec::new(),
             terrain: Vec::new(),
             water: Vec::new(),
+            ground_decals: Vec::new(),
             groups: Vec::new(),
             dents: Vec::new(),
             rects: Vec::new(),
@@ -507,6 +530,21 @@ impl Frame {
                 tint: [0.0; 4],
             },
         ));
+    }
+
+    /// Draws ground decals (FATE-161), all in one instanced draw after the
+    /// opaque scene, blended over it. Each fades out over the last quarter
+    /// of `fade_m` from the camera.
+    pub fn draw_ground_decals(
+        &mut self,
+        decals: impl IntoIterator<Item = GroundDecalDraw>,
+        fade_m: f32,
+    ) {
+        self.ground_decals
+            .extend(decals.into_iter().map(|d| TerrainInstanceRaw {
+                model: d.transform.to_cols_array_2d(),
+                tint: [f32::from(d.kind), (d.seed % 97) as f32, d.alpha, fade_m],
+            }));
     }
 
     /// Draws a terrain chunk mixed towards a debug tint (rgb, strength).

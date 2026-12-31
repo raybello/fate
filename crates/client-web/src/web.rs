@@ -319,6 +319,7 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
     if let Some(time) = time {
         demo.set_time(time);
     }
+    demo.decals.hidden = opts.no_decals;
     if let Some(tier) = opts
         .gi
         .as_deref()
