@@ -1143,10 +1143,22 @@ mod tests {
         let replay = rec.finish();
         let bytes = replay.to_bytes().unwrap();
         let raw = zstd::decode_all(bytes.as_slice()).unwrap();
-        assert_eq!(u16::from_le_bytes([raw[8], raw[9]]), VERSION);
+        assert_eq!(u16::from_le_bytes([raw[8], raw[9]]), VERSION_CLOCK);
         let back = Replay::from_bytes(&bytes).unwrap();
         assert_eq!(back.rewinds_at(3), vec![(0, 1)]);
         assert_eq!(back.clock, replay.clock);
         assert_eq!(back, replay);
+
+        // With a player's own vehicle it is version 7, and all of it is back.
+        let mut replay = replay;
+        let car = Loadout {
+            vehicle: "vehicle.sedan".into(),
+            ..Loadout::default()
+        };
+        replay.loadouts.push((0, 1, car));
+        let bytes = replay.to_bytes().unwrap();
+        let raw = zstd::decode_all(bytes.as_slice()).unwrap();
+        assert_eq!(u16::from_le_bytes([raw[8], raw[9]]), VERSION);
+        assert_eq!(Replay::from_bytes(&bytes).unwrap(), replay);
     }
 }
