@@ -1,4 +1,5 @@
-//! FATE-128: `data/foliage.ron` and `data/worldgen.ron` as Rust
+//! FATE-128: `data/foliage.ron`, `data/worldgen.ron`, `data/roadside.ron` and
+//! `data/ambient.ron` as Rust
 //! constructors for wasm32, so the browser build carries no RON
 //! deserializer for them (their visitors were about 15 KB of gzip). Native
 //! builds parse the files at run time, and tests check the two agree, so
@@ -53,6 +54,7 @@ enum Kind {
     Tree,
     Rock,
     Bush,
+    Prop,
 }
 
 #[derive(Deserialize, Debug)]
@@ -119,11 +121,38 @@ fn worldgen_type(path: &str) -> &'static str {
     }
 }
 
-/// `v` at `path` of `data/worldgen.ron` as a Rust expression.
-fn emit(v: &ron::Value, path: &str, field: &str, o: &mut String) {
+/// The struct type at each path of `data/roadside.ron`.
+fn roadside_type(path: &str) -> &'static str {
+    match path {
+        "" => "RoadsideParams",
+        "power" => "PowerParams",
+        "rails" => "RailParams",
+        "signs" => "SignParams",
+        "wrecks" => "WreckParams",
+        "fences" => "FenceParams",
+        "outposts" => "OutpostParams",
+        other => panic!("data/roadside.ron: no type for `{other}`"),
+    }
+}
+
+/// The struct type at each path of `data/ambient.ron`.
+fn ambient_type(path: &str) -> &'static str {
+    match path {
+        "" => "AmbientParams",
+        "dust" => "DustParams",
+        "leaves" => "LeafParams",
+        "birds" => "BirdParams",
+        "glow" => "GlowParams",
+        other => panic!("data/ambient.ron: no type for `{other}`"),
+    }
+}
+
+/// `v` at `path` of a data file as a Rust expression, with `ty` naming the
+/// struct at each path.
+fn emit(v: &ron::Value, path: &str, field: &str, o: &mut String, ty: fn(&str) -> &'static str) {
     match v {
         ron::Value::Map(m) => {
-            let _ = write!(o, "{} {{ ", worldgen_type(path));
+            let _ = write!(o, "{} {{ ", ty(path));
             for (k, val) in m.iter() {
                 let ron::Value::String(k) = k else {
                     panic!("data/worldgen.ron: a key at `{path}` is not a name")
@@ -134,7 +163,7 @@ fn emit(v: &ron::Value, path: &str, field: &str, o: &mut String) {
                     format!("{path}.{k}")
                 };
                 let _ = write!(o, "{k}: ");
-                emit(val, &child, k, o);
+                emit(val, &child, k, o, ty);
                 o.push_str(", ");
             }
             o.push('}');
@@ -142,13 +171,16 @@ fn emit(v: &ron::Value, path: &str, field: &str, o: &mut String) {
         ron::Value::Seq(items) => {
             o.push_str("vec![");
             for it in items {
-                emit(it, path, field, o);
+                emit(it, path, field, o, ty);
                 o.push_str(", ");
             }
             o.push(']');
         }
         ron::Value::String(s) if field == "material" => {
             let _ = write!(o, "Material::{s}");
+        }
+        ron::Value::String(s) => {
+            let _ = write!(o, "{s:?}.to_string()");
         }
         ron::Value::Number(n) => {
             let f = n.into_f64();
@@ -187,14 +219,31 @@ fn worldgen() {
         .join("\n");
     let v: ron::Value = ron::from_str(&src).expect("data/worldgen.ron is valid");
     let mut o = String::new();
-    emit(&v, "", "", &mut o);
+    emit(&v, "", "", &mut o, worldgen_type);
     let out =
         std::path::Path::new(&std::env::var("OUT_DIR").expect("OUT_DIR")).join("worldgen_data.rs");
     std::fs::write(out, o).expect("write worldgen_data.rs");
 }
 
+/// A data file (FATE-128: `roadside`, `ambient`) as code, in
+/// `OUT_DIR/<name>_data.rs`.
+fn generic(name: &str, ty: fn(&str) -> &'static str) {
+    let path = format!("../../data/{name}.ron");
+    println!("cargo:rerun-if-changed={path}");
+    let src = std::fs::read_to_string(&path).unwrap_or_else(|_| panic!("data/{name}.ron"));
+    let v: ron::Value =
+        ron::from_str(&src).unwrap_or_else(|e| panic!("data/{name}.ron is valid: {e}"));
+    let mut o = String::new();
+    emit(&v, "", "", &mut o, ty);
+    let out = std::path::Path::new(&std::env::var("OUT_DIR").expect("OUT_DIR"))
+        .join(format!("{name}_data.rs"));
+    std::fs::write(out, o).unwrap_or_else(|_| panic!("write {name}_data.rs"));
+}
+
 fn main() {
     worldgen();
+    generic("roadside", roadside_type);
+    generic("ambient", ambient_type);
     let path = "../../data/foliage.ron";
     println!("cargo:rerun-if-changed={path}");
     let src = std::fs::read_to_string(path).expect("data/foliage.ron");

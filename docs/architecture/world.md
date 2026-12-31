@@ -1142,7 +1142,13 @@ where $\rho$ is `per_ha`, $A$ the cell's area in hectares (0.1024), $f$ the spec
 !!! example "Worked example: birches in a cell"
     A plains cell inside a wood ($W = 1$): $E = 14 \times 0.1024 \times (1 - 0.85 + 0.85) = 1.43$, so one birch, and a second with a 43 % chance. In a clearing ($W = 0$) $E = 14 \times 0.1024 \times 0.15 = 0.22$: a birch in about one cell in five.
 
-**Variant areas.** A biome is one family of plants, but its areas should not all look alike. Species can share a **variant group** (`group` in `data/foliage.ron`). A group's field (fBm of `group_scale_m`, 1.6 km, stretched to spread evenly over 0 to 1) is cut into one band per species, with soft edges (`group_edge`), and each species grows only in its band. So one valley is birch woods and the next oak woods, with a mixed fringe between them. The client also tints every plant a little (brightness ±12 %, slightly towards yellow or green, from a hash of its cell and index), so no two trees of a species look the same. `variants_keep_to_their_own_areas` checks that most 512 m blocks are mostly one variant.
+**Variant areas.** A biome is one family of plants, but its areas should not all look alike. Species can share a **variant group** (`group` in `data/foliage.ron`). A group's field (fBm of `group_scale_m`, 1.6 km, stretched to spread evenly over 0 to 1) is cut into one band per species, with soft edges (`group_edge`), and each species grows only in its band. So one valley is birch woods and the next oak woods, with a mixed fringe between them. The groups are `plains_broadleaf` (birch, oak), `hill_conifer` (pine, spruce), `mesa_tree` (juniper, pinyon, low juniper), `hill_rock` (boulder, granite pile), `mesa_rock` (sandstone slab, hoodoo) and `scrub` (scrub, meadow shrub). Species in no group grow everywhere their rules allow (willow, young birch, dead tree, mossy rock, heather, sage).
+
+![The sandbox seed, 4 km: each 32 m cell coloured by its commonest tree, birch yellow, oak orange, pine dark green, spruce light green, juniper teal, pinyon pale, low juniper navy, dead tree brown](../assets/img/world/fate-128-foliage-variants-map.png)
+
+*`cargo run --release -p fate-world --example foliage_map -- 26 map.png 4096`.* The client also tints every plant a little (brightness ±12 %, slightly towards yellow or green, from a hash of its cell and index), so no two trees of a species look the same. `variants_keep_to_their_own_areas` checks that most 512 m blocks are mostly one variant.
+
+**Cost of the variants.** With all 19 species, the web sandbox runs at 10.0 ms main-thread p50 and 18.0 ms p99, with 1 missed vsync in 1,770 frames and an interval p99 of 16.7 ms. That is against 9.4 ms and 15.9 ms with the first 8 species. The frames over 16.7 ms are terrain streaming in this open-world drive (`terrain::terrain_pre` 14 ms and client terrain 5 ms on those frames, natively), not foliage. The client places at most two new foliage cells a frame, nearest first, and rebuilds a cell's transforms from its cached placement when the origin shifts or a dig removes something.
 
 **Colliders.** Trees get an upright capsule (their trunk), boulders a ball, slabs a box turned with the model; bushes have none. The simulation keeps them only for cells within 56 m of a focus body (the terrain collider reach and its margin), so the physics world holds a few hundred static colliders at a time, wherever the player goes.
 
@@ -1184,7 +1190,7 @@ where $\rho$ is `per_ha`, $A$ the cell's area in hectares (0.1024), $f$ the spec
 
 *`perf-web.mjs`, `world.sandbox`, WebGPU, median of three. Grass costs about 1.7 ms of main-thread time a frame on the web, mostly gathering and submitting about 3,000 tuft instances. The frame interval holds at 16.7 ms.*
 
-**The models** come from the asset-3d pipeline: GenCraft concepts (Codex was out of quota for this batch), TRELLIS.2, Blender (512 px textures, a `COL_` hull where they collide), then `fate-tools mesh-opt` with LOD chains. They live in `assets/props/<id>/`, with prompts and credits.
+**The models** (19 species) come from the asset-3d pipeline: GenCraft concepts (Codex was out of quota for both batches), TRELLIS.2, Blender (512 px textures, a `COL_` hull where they collide), then `fate-tools mesh-opt` with LOD chains. They live in `assets/props/<id>/`, with prompts and credits.
 
 ![The eight concepts: birch, pine, dead tree, juniper, willow, boulder, sandstone slab, scrub](../assets/img/world/fate-128-foliage-concepts.jpg)
 
@@ -1198,13 +1204,69 @@ where $\rho$ is `per_ha`, $A$ the cell's area in hectares (0.1024), $f$ the spec
 | `rock_boulder` | 2.5 m | 1,500 / 1,269 / 796 / 306 | ball 1.1 m |
 | `rock_slab` | 1.4 m | 1,500 / 1,252 / 856 / 434 | box 6.6 × 1.3 × 3.8 m |
 | `bush_scrub` | 1.2 m | 11,219 / 5,609 / 2,243 / 673 | none |
+| `tree_oak` | 12 m | 12,508 / 7,644 | trunk 0.45 × 4.5 m |
+| `tree_birch_young` | 7 m | 2,994 / 1,900 / 279 | trunk 0.12 × 4 m |
+| `tree_spruce` | 16 m | 3,499 / 2,534 | trunk 0.3 × 8 m |
+| `tree_pinyon` | 6 m | 11,072 / 6,545 / 1,462 | trunk 0.25 × 3 m |
+| `tree_juniper_low` | 3 m | 9,383 / 6,175 / 3,029 | trunk 0.35 × 1.5 m |
+| `bush_meadow` | 1 m | 2,476 / 1,166 / 232 | none |
+| `bush_heather` | 0.7 m | 4,710 / 1,884 / 565 | none |
+| `bush_sage` | 1.1 m | 2,424 / 969 / 290 | none |
+| `rock_mossy` | 1.4 m | 1,116 / 421 / 129 | ball 0.7 m |
+| `rock_granite_pile` | 2.4 m | 1,153 / 653 / 250 | ball 1.0 m |
+| `rock_hoodoo` | 6 m | 1,500 / 1,256 / 820 | trunk 1.4 × 5.5 m |
 
 **Tests.** `crates/world/tests/foliage.rs`: every instance in 1.2 km follows its rules (biome, dry land, on the ground, clear of roads, its scale range) and all three kinds appear; trees gather into woods (the variance of trees per 128 m block is over three times the mean); a crater at a tree's foot removes it, a shovel beside it and a fill do not. Unit tests: mission worlds have no foliage, and cells are pure. `crates/game/tests/world_sandbox.rs`: the trees and rocks around the pickup have colliders.
 
 ??? warning "Differences from Plane (FATE-128)"
     - **No impostors yet.** Far trees use their coarsest LOD level (288 to 2,292 triangles) out to the tier's distance, and the frame time holds (above). Billboard impostors would let High draw farther; they are a follow-up if the owner wants the draw distance raised.
     - **Roadside props** (signs, fences, wrecks) come with grass. The tunnel portals are already in.
-    - **The second set of variants** (oak, young birch and meadow shrub on the plains; spruce, granite piles and heather in the hills; pinyon, low juniper, hoodoos and sage in mesa country) follows in the next PR, with their groups, once their models are through the pipeline. A species never ships before its model, so nothing collides unseen.
+
+### Roadside props and ambient life (FATE-128)
+
+The roads carry the signs of the people who lived along them. Power lines run from the town to the settlement and out to the outposts, guard rails line the sharp bends, and signs, wrecks and wooden fences stand beside the road. Abandoned outposts sit at the points of interest. Above it, the client adds life of its own: dust and leaves on the wind, birds over the hills by day, and fireflies and glowing spores by night.
+
+![The pickup driving a road beside a power line at the end of the afternoon](../assets/img/world/fate-128-alive-drive.gif)
+
+*`fate-client-native --world-capture`: `world.sandbox`, Medium, 16:30.*
+
+| | Day | Night |
+| --- | --- | --- |
+| An outpost | ![Outpost by day](../assets/img/world/fate-128-alive-outpost-day.jpg) | ![Outpost by night](../assets/img/world/fate-128-alive-outpost-night.jpg) |
+| A power line | ![Power line by day](../assets/img/world/fate-128-alive-power-day.jpg) | ![Power line by night](../assets/img/world/fate-128-alive-power-night.jpg) |
+| Guard rails on a bend | ![Rails by day](../assets/img/world/fate-128-alive-rails-day.jpg) | ![Rails by night](../assets/img/world/fate-128-alive-rails-night.jpg) |
+| A roadside wreck | ![Wreck by day](../assets/img/world/fate-128-alive-wreck-day.jpg) | ![Wreck by night, with fireflies](../assets/img/world/fate-128-alive-wreck-night.jpg) |
+
+**Props from the seed.** `fate_world::roadside` lays the props along the road network, as a pure function of the seed (`data/roadside.ron`):
+
+- **Power lines.** A line of `power_pylon`s runs along the mission road from the town to the settlement, which has the design's grid point ([Power](../design/power.md#grid-points)). More lines run along each road from the settlement out to an outpost. There is a pylon every 58 m along the road, 17 m to one side. Lines skip ground steeper than 0.55 and never cross a tunnel. A line that reaches its outpost ends at a `grid_pylon` terminal.
+- **Guard rails.** 4 m `guard_rail` segments line the outside of a bend that turns more than 45° within 48 m, and any fill more than 5 m above the ground beside it.
+- **Signs.** A `road_sign` stands 45 m from each end of a road, and one more every 650 m. It is on the right shoulder and faces the traffic.
+- **Wrecks.** `wreck_roadside`s are pushed off the road, 1.4 per kilometre, 8 to 10 m from the centre line.
+- **Fences.** Wooden `fence_wood` runs of 24 to 72 m follow roads through the plains, 1.4 per kilometre, 10.5 m out.
+- **Outposts.** Each seeded point of interest gets a `shack_abandoned` and an `outpost_tower` beside the road's end, with three `yard_fence_chain` panels behind them. A dead end also gets two `concrete_barrier`s just past its asphalt. No tree or rock grows within 26 m.
+
+The layout is made once per world, in 3 to 7 ms (`cargo run --release -p fate-world --example roadside_stats`). On the sandbox seed that is 361 props: 33 pylons in 3 lines, 157 rail segments, 23 signs, 17 wrecks, 102 fence segments and 5 outposts.
+
+**They are foliage.** Every prop is a foliage species of kind `Prop` in `data/foliage.ron`, which gives its model and its collider (a box from the model's `COL_` hull; the pylon's covers only its legs, since its arms are 8.5 m up). Props are listed after the plants and are never scattered. `scatter_cell` appends the props whose base is in a cell to that cell's instances, after the plants, so every plant keeps its draws. Plants keep clear of the ground the props stand on. So the props collide within 56 m of a vehicle, stream with their cells and are dug away like rocks, the same on the server, every client and every tier, with no new machinery in the simulation. The client draws them out to the preset's `prop_distance_m` (260, 420 and 650 m), farther than plants, because pylons stand 18 m tall.
+
+**No prop on a road.** Every prop is checked before it is placed. The edges of its collider's footprint, sampled every half metre, must all lie outside every road's asphalt and shoulder (4 m and 1.5 m each side of the centre line). Otherwise the prop is left out. `tests/roadside.rs` checks this on four seeds. The bot drive (`crates/game/tests/roads.rs`) still drives every road end to end with the props in place.
+
+**Cables.** The wires are the client's alone (`roadside_view.rs`). Each span hangs as a parabola that sags 3.5 % of its length, with one wire each side of the pylon per arm: three arms, at 8.7, 11.6 and 14 m. They are drawn as thin boxes in one instanced draw, with 8 segments per span near the camera and 3 beyond 160 m.
+
+**Ambient life** is the client's alone too (`ambient_view.rs`, `data/ambient.ron`). Dust, leaves and the night glow are bursts into the renderer's particle pools, and the birds are one procedural mesh in three wing poses, instanced. It is scaled by the preset's `ambient_density` (0.35, 0.7, 1). Draws come from a counter, so captures are the same every run. The [VFX catalogue](../reference/vfx.md#ambient-life-fate-128) has each effect's GIF and numbers.
+
+??? note "New models"
+    `shack_abandoned` (6,000 triangles, 5 m), `outpost_tower` (5,000, 7 m) and `fence_wood` (1,500, a 4 m segment with end anchors) went through the asset pipeline: Codex concepts, TRELLIS.2, Blender, `tools/blender/split_yard.py` and `fate-tools mesh-opt` LOD chains. They are in [World props](../design/world-props.md#outposts-and-fences-fate-128). None has a moving part.
+
+**Frame time.** Main (`005b415f`) against this branch merged with it. Each figure is the median of three runs on an M1 Pro, at Medium: `fate-client-native --perf-capture` natively (the larger of CPU and GPU), and `scripts/perf-web.mjs` on the web (headless Chromium, WebGPU, main-thread time). It is the p99 frame, with frames over 16.7 ms in brackets.
+
+| Scene | Native before | Native after | Web before | Web after |
+| --- | --- | --- | --- | --- |
+| Sandbox drive (`world.sandbox`) | 21.48 ms (33) | 22.36 ms (36) | 15.80 ms (4) | 15.90 ms (6) |
+| Mission 1 (`m1`) | 14.98 ms (45) | 15.42 ms (58) | 11.60 ms (4) | 11.60 ms (5) |
+
+The web holds 60 fps in both scenes. Native Mission 1 runs none of this (it has no foliage), so its change is load on the shared machine. The native sandbox misses 60 fps on main as much as here: its slow frames are terrain streaming, which the stream budget (PR 315) fixes. With PR 315 merged in, this branch's native sandbox p99 is 13.56 ms with no frame over 16.7 ms, and Mission 1's is 11.75 ms. The web build is 6.92 MB gzip, measured locally on the merged tree without wasm-opt as CI does (6.88 MB on main before grass), against the 7.0 MB budget.
 
 ### Parameters
 

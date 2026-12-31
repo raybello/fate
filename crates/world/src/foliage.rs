@@ -18,6 +18,11 @@
 //!
 //! Trees and big rocks collide (a trunk capsule, a rock ball); bushes do
 //! not. Grass is the client's alone and is not placed here.
+//!
+//! A cell's instances end with the roadside props whose base is in it
+//! ([`crate::roadside`]): power pylons, guard rails, signs, wrecks, fences
+//! and outposts, placed along the roads from the seed. Plants and rocks keep
+//! clear of the ground those props stand on.
 
 use std::sync::OnceLock;
 
@@ -39,6 +44,10 @@ pub enum FoliageKind {
     Rock,
     /// Sways; no collider.
     Bush,
+    /// A roadside or landmark prop (FATE-128, [`crate::roadside`]): still,
+    /// with a box collider, never scattered (its `per_ha` is 0); placed
+    /// along the roads and drawn farther out than plants.
+    Prop,
 }
 
 /// A collider for a species, in its model's frame at scale 1.
@@ -370,8 +379,14 @@ pub fn scatter_cell(g: &Generator, p: &FoliageParams, cell: FoliageCell) -> Vec<
     let x0 = cx as f32 * p.cell_m;
     let z0 = cz as f32 * p.cell_m;
     let sea = g.params().sea_level_m;
+    let roadside = crate::roadside::layout(g);
     let mut out = Vec::new();
     for (si, s) in p.species.iter().enumerate() {
+        // Props are placed along the roads, not scattered (they come last in
+        // the file, so skipping them shifts no plant's draws).
+        if s.kind == FoliageKind::Prop {
+            continue;
+        }
         // Every species draws the same number of values per candidate, kept
         // or not, so one species' rules never shift another's draws.
         let centre = Vec2::new(x0 + p.cell_m * 0.5, z0 + p.cell_m * 0.5);
@@ -411,7 +426,8 @@ pub fn scatter_cell(g: &Generator, p: &FoliageParams, cell: FoliageCell) -> Vec<
             {
                 continue;
             }
-            if g.route_clearance(Vec2::new(x, z)) < p.route_clear_m {
+            if g.route_clearance(Vec2::new(x, z)) < p.route_clear_m || roadside.cleared(cell, x, z)
+            {
                 continue;
             }
             if roads
@@ -432,6 +448,11 @@ pub fn scatter_cell(g: &Generator, p: &FoliageParams, cell: FoliageCell) -> Vec<
                 scale: s.scale.0 + (s.scale.1 - s.scale.0) * k,
             });
         }
+    }
+    // The roadside props after the plants, so indices of plants stay as
+    // they were placed.
+    if let Some(props) = roadside.cells.get(&cell) {
+        out.extend_from_slice(props);
     }
     out
 }
@@ -460,6 +481,33 @@ mod tests {
         let p = FoliageParams::builtin();
         assert!(p.species.len() >= 6);
         assert!(p.species.iter().any(|s| s.kind == FoliageKind::Tree));
+    }
+
+    /// Every variant group has a species in each of its bands, of one kind
+    /// and biome set, so no area of a biome goes bare.
+    #[test]
+    fn variant_groups_are_complete() {
+        let p = FoliageParams::builtin();
+        let mut groups: std::collections::BTreeMap<&str, Vec<&FoliageSpecies>> = Default::default();
+        for s in &p.species {
+            if let Some((name, _, _)) = &s.group {
+                groups.entry(name.as_str()).or_default().push(s);
+            }
+        }
+        assert!(groups.len() >= 5, "{} groups", groups.len());
+        for (name, members) in groups {
+            let count = members[0].group.as_ref().unwrap().2;
+            let mut bands: Vec<u8> = members
+                .iter()
+                .map(|s| s.group.as_ref().unwrap().1)
+                .collect();
+            bands.sort_unstable();
+            assert_eq!(bands, (0..count).collect::<Vec<_>>(), "{name}: bands");
+            assert!(
+                members.iter().all(|s| s.kind == members[0].kind),
+                "{name}: kinds"
+            );
+        }
     }
 
     #[test]
