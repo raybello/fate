@@ -33,3 +33,7 @@ harness = false
 [[bench]]
 name = "nav"
 harness = false
+
+[build-dependencies]
+serde.workspace = true
+ron.workspace = true

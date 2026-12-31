@@ -98,7 +98,9 @@ pub fn verify(
             }
             compared += 1;
             let actual = host.hash();
-            if actual == cp.hash {
+            // The object hashes too: a part's health is not in the state
+            // hash (FATE-64 part 2).
+            if fate_replay::playback::checkpoint_matches(cp, &host.app.world, actual) {
                 return ControlFlow::Continue(());
             }
             found = Some(Verdict::Diverged {
