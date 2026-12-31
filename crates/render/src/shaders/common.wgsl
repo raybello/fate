@@ -20,6 +20,10 @@ struct Globals {
     // Position and inverse range, direction and outer cone cosine,
     // linear radiance and inner cone cosine.
     headlight: array<vec4<f32>, 3>,
+    // xyz: grid lower corner, w: inverse spacing (zero disables).
+    irradiance_min: vec4<f32>,
+    // x: ambient floor, y: normal bias in cells, z: number of cells per side.
+    irradiance_params: vec4<f32>,
     // rgb: sun radiance, w: exposure.
     sun_color: vec4<f32>,
     zenith: vec4<f32>,
@@ -52,6 +56,8 @@ struct Decals {
 @group(0) @binding(1) var<uniform> decals: Decals;
 @group(0) @binding(2) var shadow_map: texture_depth_2d_array;
 @group(0) @binding(3) var shadow_samp: sampler_comparison;
+@group(0) @binding(4) var irradiance_tex: texture_3d<f32>;
+@group(0) @binding(5) var irradiance_samp: sampler;
 
 const PI: f32 = 3.14159265;
 
@@ -241,18 +247,34 @@ fn shade(s: Surface, n_in: vec3<f32>, world: vec3<f32>, emissive: vec3<f32>) -> 
     var color = (diffuse + spec) * g.sun_color.rgb * ndl * sh;
     let sky_mid = mix(g.horizon.rgb, g.zenith.rgb, 0.5);
     let hemi = mix(g.ground.rgb, sky_mid, n.y * 0.5 + 0.5);
-    color = color + hemi * s.albedo * (1.0 - metal);
+    var ambient = vec4<f32>(0.0, 0.0, 0.0, 1.0);
+    if g.irradiance_min.w > 0.0 {
+        let cells = g.irradiance_params.z;
+        let p = (world - g.irradiance_min.xyz) * g.irradiance_min.w
+            + n * g.irradiance_params.y;
+        let edge = min(p, vec3<f32>(cells) - p);
+        let fade = clamp(min(min(edge.x, edge.y), edge.z), 0.0, 1.0);
+        if fade > 0.0 {
+            let probe = textureSampleLevel(irradiance_tex, irradiance_samp, p / cells, 0.0);
+            ambient = mix(ambient, probe, fade);
+        }
+    }
+    let ao = mix(g.irradiance_params.x, 1.0, ambient.a);
+    color = color + (hemi * ao + sky_mid * ambient.rgb) * s.albedo * (1.0 - metal);
     let ndv = max(dot(n, v), 0.0);
     let fr = f0 + (max(vec3<f32>(1.0 - rough), f0) - f0) * pow(1.0 - ndv, 5.0);
     let r = reflect(-v, n);
-    color = color + sky_color(r) * fr * (1.0 - rough * 0.7) * (0.35 + 0.65 * sh);
-    color += diffuse * g.moon_color.rgb * max(dot(n, g.moon_dir.xyz), 0.0);
+    color = color + sky_color(r) * fr * (1.0 - rough * 0.7) * (0.35 + 0.65 * sh) * ao;
+    color += diffuse * g.moon_color.rgb * max(dot(n, g.moon_dir.xyz), 0.0) * ao;
     if g.headlight[0].w > 0.0 {
         let to_light = g.headlight[0].xyz - world;
         let dist = length(to_light);
         let light = to_light / max(dist, 0.01);
         let cone = smoothstep(g.headlight[1].w, g.headlight[2].w, -dot(light, g.headlight[1].xyz));
-        let falloff = max(1.0 - dist * g.headlight[0].w, 0.0);
+        // Flat to mid range, then down to zero at the range: the road ahead
+        // lights at grazing angles as far as a low beam throws.
+        let reach = dist * g.headlight[0].w;
+        let falloff = max(1.0 - reach * reach, 0.0);
         color += diffuse * g.headlight[2].rgb * max(dot(n, light), 0.0) * cone * falloff * falloff;
     }
     color += emissive;

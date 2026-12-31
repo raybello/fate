@@ -1,0 +1,12 @@
+// A salvage crate (FATE-128 world loot cache): one charge. Its model is split
+// into the body and the lid (hinged at the back); the boxes are its collision.
+(
+    version: 1,
+    id: "cache.crate",
+    mesh: "assets/props/cache_crate/cache_crate.glb#cache_crate",
+    model: Some(("assets/props/cache_crate/cache_crate.glb", "cache_crate")),
+    salvage: Some((table: "salvage.crate", charges: 1)),
+    pieces: [
+        (name: "body", half: (0.69, 0.375, 0.46), offset: (0.0, 0.375, 0.0), mass: 60.0, break_impulse: None, colour: (0.36, 0.40, 0.24)),
+    ],
+)

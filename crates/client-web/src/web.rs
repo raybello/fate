@@ -261,22 +261,29 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
         Some(addr) => {
             // A networked match (FATE-57): the network worker owns the
             // WebTransport session (or the WebSocket fallback).
-            let (host, port) = addr.rsplit_once(':').ok_or_else(|| err("join=host:port"))?;
-            let port: u16 = port.parse().map_err(|_| err("join port"))?;
-            let ws = opts.join_ws.unwrap_or(port + 1);
+            let urls = fate_transport::endpoint::match_urls(
+                addr,
+                &fate_transport::endpoint::Route {
+                    ws_template: opts.join_ws_url.clone(),
+                    ws_port: opts.join_ws,
+                    webtransport: opts.join_wt,
+                },
+            )
+            .map_err(|e| err(&e))?;
+            let no_webtransport = urls.wt.is_none();
             let link =
                 fate_transport::web::WorkerTransport::start(&fate_transport::web::WebOptions {
                     worker_url: "./net-worker.js".into(),
-                    wt_url: Some(format!("https://{host}:{port}/play")),
+                    wt_url: urls.wt,
                     cert_hashes: opts
                         .join_hash
                         .as_deref()
                         .and_then(fate_transport::cert::parse_hash)
                         .into_iter()
                         .collect(),
-                    ws_url: Some(format!("ws://{host}:{ws}/play-ws")),
+                    ws_url: Some(urls.ws),
                     wt_timeout_ms: 3000,
-                    no_webtransport: false,
+                    no_webtransport,
                     join: fate_net::netplay::NetPlay::join(
                         opts.join_token_hex
                             .as_deref()
@@ -310,6 +317,13 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
     };
     if let Some(time) = time {
         demo.set_time(time);
+    }
+    if let Some(tier) = opts
+        .gi
+        .as_deref()
+        .and_then(fate_render::irradiance::Tier::parse)
+    {
+        demo.set_irradiance(tier);
     }
     let save_slot = {
         let s = &mut *state.borrow_mut();

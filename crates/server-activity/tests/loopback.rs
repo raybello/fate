@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use fate_game::replicate::Detail;
 use fate_game::sim_host::SimHost;
-use fate_replay::HashLine;
+use fate_replay::{HashLine, Replay, playback};
 use fate_server_activity::ActivityServer;
 use fate_server_activity::loopback::BotLink;
 
@@ -74,6 +74,37 @@ fn thirty_players_share_a_match_across_the_lod_tiers() {
     }
     assert_eq!(drivers.len(), 30);
     assert_eq!(tiers, BTreeSet::from([0, 1, 2, 3]));
+}
+
+/// FATE-64 part 2: a match replay as the server writes it for a report plays
+/// back in the replay viewer's playback (`fate_replay::playback`) to every
+/// checkpoint's state and object hashes.
+#[test]
+fn a_reported_match_replays_in_the_viewer_to_the_same_hashes() {
+    let mut server = ActivityServer::new(YARD, 7).expect("activity");
+    server.record_match(41, YARD, 0);
+    let mut link = BotLink::new(YARD, server.players(), 0.05, 7).expect("activity");
+    for _ in 0..240 {
+        server.tick(&mut link);
+    }
+    let (replay, hashes) = server.finish();
+    let replay = Replay::from_bytes(&replay.to_bytes().expect("encode")).expect("decode");
+    let log = replay.match_log.as_ref().expect("a match log");
+    assert_eq!(log.checkpoints.len(), hashes.len());
+    assert!(log.checkpoints.iter().all(|c| !c.objects.is_empty()));
+
+    let mut app = fate_core::App::new();
+    let mut scenario = fate_game::scenarios::make(&replay.header.scenario).expect("scenario");
+    scenario.build(&mut app, replay.header.seed);
+    let ticks = replay.ticks();
+    playback::install(&mut app, std::sync::Arc::new(replay));
+    app.step_ticks(ticks);
+    let p = app.world.resource::<playback::Playback>();
+    assert_eq!(
+        p.mismatch, None,
+        "the reported match diverged in the viewer"
+    );
+    assert_eq!(p.checked, hashes.len());
 }
 
 #[test]

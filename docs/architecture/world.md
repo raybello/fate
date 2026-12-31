@@ -1150,11 +1150,11 @@ where $\rho$ is `per_ha`, $A$ the cell's area in hectares (0.1024), $f$ the spec
 
 **Drawing.** The client places the cells within the preset's distance with the same function, leaves out the dug ones, and draws each species instanced (`Frame::draw_foliage`), with the model's LOD chain choosing the level by distance. The trees and bushes sway in the vertex shader: a vertex $y$ m above the base moves sideways by about $s\,(y/10)^2$, with $s$ the species' `sway_m`, phased by where the plant stands, so a wood does not sway in step. Nothing is split into moving parts.
 
-| Tier | Trees and rocks drawn to | Bushes drawn to | Share of bushes |
-| --- | --- | --- | --- |
-| Low | 170 m | 50 m | 40 % |
-| Medium (web default) | 260 m | 90 m | 70 % |
-| High | 400 m | 140 m | 100 % |
+| Tier | Trees and rocks drawn to | Bushes drawn to | Share of bushes | Grass drawn to | Share of grass |
+| --- | --- | --- | --- | --- | --- |
+| Low | 170 m | 50 m | 40 % | off | |
+| Medium (web default) | 260 m | 90 m | 70 % | 40 m | 50 % |
+| High | 400 m | 140 m | 100 % | 75 m | 100 % |
 
 *Trees and rocks collide, so they are the same on every tier; tiers change only how far they are drawn, never under the 56 m their colliders reach. Bushes have no collider, so tiers thin them.*
 
@@ -1172,6 +1172,17 @@ where $\rho$ is `per_ha`, $A$ the cell's area in hectares (0.1024), $f$ the spec
 | Native, High | 7.19 ms | 15.75 ms | 11 of 1,770 | |
 
 *Without foliage the web sandbox ran at 7.7 to 8.0 ms p50 (PRs 285 and 296), so it costs little on the web's main thread. Natively, Medium goes from 5.05 to 5.76 ms p50. The machine was shared with other workers' builds.*
+
+**Grass** is the client's alone: no colliders, nothing in the simulation. `fate_world::foliage::grass_cell` places tufts on a jittered 1 m grid in 16 m cells, on grass ground (and dry tufts on half the mesa's dirt), on slopes under 0.8, at least 6 m from a road. It samples the generator once per lattice point, then takes each tuft's height by bilinear interpolation and its slope from the lattice. A tuft is nine thin blades, 0.35 to 0.7 m tall, leaning out from a small clump. It is a procedural mesh with both faces and normals up, so it lights like the ground under it; there is no model file. It is coloured by biome (`grass` in `data/foliage.ron`) and sways in the wind through `draw_foliage`. The client builds one cell per frame (about 300 generator samples). A cell an edit touches is placed again without the tufts the dig reached. Tufts shrink away over the last 30 % of the preset's distance.
+
+![Driving over grass between the trees](../assets/img/world/fate-128-grass-drive.gif)
+
+| | Web main thread p50 | p99 | Worst | Missed vsync |
+| --- | --- | --- | --- | --- |
+| Foliage, no grass | 7.7 ms | 11.6 ms | 26.5 ms | 0 |
+| Foliage and grass (Medium: 40 m, 50 %) | 9.4 ms | 15.9 ms | 28.6 ms | 1 of 1,770 |
+
+*`perf-web.mjs`, `world.sandbox`, WebGPU, median of three. Grass costs about 1.7 ms of main-thread time a frame on the web, mostly gathering and submitting about 3,000 tuft instances. The frame interval holds at 16.7 ms.*
 
 **The models** come from the asset-3d pipeline: GenCraft concepts (Codex was out of quota for this batch), TRELLIS.2, Blender (512 px textures, a `COL_` hull where they collide), then `fate-tools mesh-opt` with LOD chains. They live in `assets/props/<id>/`, with prompts and credits.
 
@@ -1192,7 +1203,6 @@ where $\rho$ is `per_ha`, $A$ the cell's area in hectares (0.1024), $f$ the spec
 
 ??? warning "Differences from Plane (FATE-128)"
     - **No impostors yet.** Far trees use their coarsest LOD level (288 to 2,292 triangles) out to the tier's distance, and the frame time holds (above). Billboard impostors would let High draw farther; they are a follow-up if the owner wants the draw distance raised.
-    - **Grass is a separate PR**: GPU-instanced blades near the camera, client-only, off roads.
     - **Roadside props** (signs, fences, wrecks) come with grass. The tunnel portals are already in.
     - **The second set of variants** (oak, young birch and meadow shrub on the plains; spruce, granite piles and heather in the hills; pinyon, low juniper, hoodoos and sage in mesa country) follows in the next PR, with their groups, once their models are through the pipeline. A species never ships before its model, so nothing collides unseen.
 

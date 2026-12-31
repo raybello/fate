@@ -18,7 +18,7 @@ fate-game.workspace = true
 fate-net.workspace = true
 fate-transport.workspace = true
 xxhash-rust.workspace = true
-fate-replay.workspace = true
+fate-replay = { workspace = true, features = ["s3"] }
 fate-meta.workspace = true
 fate-meta-spacetime.workspace = true
 anyhow.workspace = true
@@ -26,9 +26,6 @@ bevy_ecs.workspace = true
 clap.workspace = true
 ed25519-dalek.workspace = true
 pollster.workspace = true
-ureq.workspace = true
-rustls.workspace = true
-ring.workspace = true
 ron.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -44,6 +41,8 @@ rustix.workspace = true
 fate-meta = { workspace = true, features = ["conformance"] }
 fate-meta-memory.workspace = true
 fate-net = { workspace = true, features = ["game"] }
+# The time of day each client derives from the server clock (FATE-128).
+fate-render.workspace = true
 fate-sim.workspace = true
 # The match hosts, and `replay verify` for the match replays (dev only: no
 # server links it).
