@@ -88,7 +88,6 @@
         items: [
             (species: "stray_tyres",        per_km: 3.0, plains: 1.0, hills: 0.8, mesa: 0.8, offset_min_m: 7.0, offset_max_m: 18.0, count_min: 1, count_max: 3, spread_m: 3.0, max_slope: 0.5, face_road: false),
             (species: "stray_drum",         per_km: 2.5, plains: 1.0, hills: 0.8, mesa: 0.9, offset_min_m: 7.0, offset_max_m: 20.0, count_min: 1, count_max: 4, spread_m: 3.5, max_slope: 0.5, face_road: false),
-            (species: "stray_car_door",     per_km: 1.5, plains: 1.0, hills: 1.0, mesa: 1.0, offset_min_m: 6.5, offset_max_m: 14.0, count_min: 1, count_max: 2, spread_m: 4.0, max_slope: 0.5, face_road: false),
             (species: "stray_rubble",       per_km: 1.2, plains: 0.8, hills: 1.0, mesa: 1.0, offset_min_m: 7.0, offset_max_m: 16.0, count_min: 1, count_max: 3, spread_m: 3.0, max_slope: 0.6, face_road: false),
             (species: "stray_pole",         per_km: 1.0, plains: 1.0, hills: 1.0, mesa: 0.7, offset_min_m: 11.0, offset_max_m: 14.0, count_min: 1, count_max: 1, spread_m: 0.0, max_slope: 0.4, face_road: true),
             (species: "stray_fence_broken", per_km: 0.8, plains: 1.0, hills: 0.5, mesa: 0.3, offset_min_m: 9.0, offset_max_m: 14.0, count_min: 1, count_max: 2, spread_m: 4.0, max_slope: 0.4, face_road: true),
