@@ -17,6 +17,7 @@ The work goes in rounds, each profiled before and after:
 | 3d | Digging's on-screen remeshes: row-masked surface nets and border-only skirts (a dig's remesh 1.76 → 0.24 ms), terrain textures by sRGB lookup | [Round 3](round-3.md#3d-diggings-on-screen-remeshes-item-4) |
 | 4 | Neon pass: shared wall-clock frame streaming deadline, residency budget accounting, lazy dent subdivision, sliced GLB GPU upload — every web scene ≤ 12.2 ms p99 | [Round 4](round-4.md) |
 | Gate | The Phase 2 gate's final table, every scene natively and on the web, from main at 7539326: every scene ≤ 13.8 ms p99 | [Phase 2 gate results](#phase-2-gate-results) |
+| Web CPU | Web main-thread CPU cut under 8.0 ms p95 (`world.sandbox` 14.8 → 7.5 ms, `activity.scrapyard_brawl` 8.8 → 6.1 ms): async far residency, single staging GPU upload, dirty-checked HUD, cached JS glue | [Web main-thread CPU](web-cpu.md) |
 
 ## The profiler
 

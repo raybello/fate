@@ -63,6 +63,12 @@ jobs:
           target/release/fate-client-native --postfx-gpu postfx-gpu.json --size 1920x1080 --frames 20
           cargo run --release -q -p fate-tools --bin fate-tools -- budget-check postfx-gpu.json perf-budgets.toml \
             gpu.post_ms_metal=post_gpu_ms 2>&1 | tee postfx.log
+      - name: Web CPU frame-time budget (WebGPU, 1080p)
+        id: web_cpu
+        if: hashFiles('dist/web/index.html') != ''
+        run: |
+          set -o pipefail
+          scripts/ci/web-cpu-budget.sh dist/web web-cpu-out 2>&1 | tee web-cpu.log
       - name: cargo test --workspace
         id: test
         run: |
