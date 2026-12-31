@@ -77,16 +77,24 @@ tail came to rest first, the cabin section skewed across the trench, and
 the nose ploughed on furthest. A wing with its engine was torn off to one
 side. Nine rows of seats and eleven piles of luggage are strewn around it.
 
+| Day | Night |
+| --- | --- |
+| ![The crashed airliner by day, smoke rising from the nose and the wing](../assets/img/fate-128/landmarks/landmark-crashed_airliner-day.jpg) | ![The crashed airliner by night](../assets/img/fate-128/landmarks/landmark-crashed_airliner-night.jpg) |
+
+![An orbit of the airliner at dusk](../assets/img/fate-128/landmarks/landmark-crashed_airliner.gif)
+
+*`fate-client-native --landmark-capture <dir>`: `world.sandbox` (seed 26), Medium, 11:30, 22:30 and an orbit at 19:36.*
+
 | Part | Species | At (u, v) | Turn | Sunk | Collider (half extents) |
 | --- | --- | --- | --- | --- | --- |
 | scorch trench | `lm_scorch_trench` | (−34, 0.5) | 0° | 0.15 m | none |
 | scorch trench | `lm_scorch_trench` | (−6, 1.5) | 4° | 0.15 m | none |
-| tail | `lm_plane_tail` | (−18, −3) | 18° | 0.5 m | 6.0 × 1.9 × 1.9 m |
-| cabin section | `lm_plane_mid` | (0, 4) | −24° | 0.6 m | 4.5 × 1.9 × 1.9 m |
-| nose | `lm_plane_nose` | (17, −1) | 9° | 0.7 m | 5.5 × 2.0 × 1.9 m |
-| wing | `lm_plane_wing` | (−3, −17) | 74° | 0.2 m | 7.5 × 1.0 × 2.2 m |
+| tail | `lm_plane_tail` | (−18, −3) | 18° | 0.5 m | 6.0 × 1.9 × 1.9 m (fuselage, not the fin) |
+| cabin section | `lm_plane_mid` | (0, 4) | −24° | 0.6 m | 4.5 × 2.0 × 1.95 m |
+| nose | `lm_plane_nose` | (17, −1) | 9° | 0.7 m | 5.5 × 2.1 × 1.98 m |
+| wing | `lm_plane_wing` | (−3, −17) | 74° | 0.2 m | 7.5 × 1.3 × 2.1 m |
 | seats × 9 | `lm_plane_seats` | within 24 m of (2, 0) | random | | 0.8 × 0.55 × 0.35 m |
-| luggage × 11 | `lm_luggage` | within 28 m of (6, 2) | random | | 0.7 × 0.35 × 0.5 m |
+| luggage × 11 | `lm_luggage` | within 28 m of (6, 2) | random | | 0.75 × 0.45 × 0.75 m |
 
 - **Loot:** two salvage crates (`cache_crate`) at (4, 10) and (22, 6.5),
   rolling `salvage.landmark.airliner` (`data/loot/landmark_airliner.ron`:
@@ -100,10 +108,16 @@ side. Nine rows of seats and eleven piles of luggage are strewn around it.
 Two per world, a disc of 20 m. A four-storey concrete block whose corner
 fell into a rubble heap, with a car crushed by the debris.
 
+| Day | Night |
+| --- | --- |
+| ![The apartment block by day](../assets/img/fate-128/landmarks/landmark-ruined_block-day.jpg) | ![The apartment block by night](../assets/img/fate-128/landmarks/landmark-ruined_block-night.jpg) |
+
+![An orbit of the apartment block at dusk](../assets/img/fate-128/landmarks/landmark-ruined_block.gif)
+
 | Part | Species | At (u, v) | Turn | Sunk | Collider (half extents) |
 | --- | --- | --- | --- | --- | --- |
-| block | `lm_ruin_block` | (0, 0) | 0° | 0.3 m | 8.0 × 7.0 × 6.0 m |
-| rubble heap | `lm_rubble_heap` | (10.5, 3) | 12° | 0.4 m | 5.0 × 1.4 × 4.0 m |
+| block | `lm_ruin_block` | (0, 0) | 0° | 0.3 m | 6.0 × 7.0 × 5.6 m (the solid core) |
+| rubble heap | `lm_rubble_heap` | (10.5, 3) | 12° | 0.4 m | 4.0 × 1.0 × 2.8 m (the solid core) |
 | crushed car | `wreck_roadside` | (−5, 11.5) | 160° | | 2.25 × 0.7 × 0.9 m |
 
 - **Loot:** a salvage crate at (−3, 9), rolling `salvage.landmark.ruin`
@@ -111,6 +125,22 @@ fell into a rubble heap, with a car crushed by the debris.
   and polymer, or a tyre or armour panel).
 - **Lighting moment:** grit sifts off the broken floors, and a stairwell
   light by the door stutters at night.
+
+## Models
+
+Every part went through the asset pipeline: a Codex concept, TRELLIS.2, Blender (`optimize_glb.py`, then `tools/blender/split_yard.py` to fit, name and add a `COL_` box), and `fate-tools mesh-opt` LOD chains. Each has its `<id>.prompt.md`, preview and credit row in `assets/props/<id>/`. None has a moving part. Size is length × depth × height, base at y = 0.
+
+| Preview | Species | What | Size | Triangles (LOD 0) |
+| --- | --- | --- | --- | --- |
+| ![nose and cockpit](../assets/img/fate-128/landmarks/lm_plane_nose.png) | `lm_plane_nose` | nose and cockpit | 11 × 4.0 × 4.2 m | 6,000 |
+| ![cabin section](../assets/img/fate-128/landmarks/lm_plane_mid.png) | `lm_plane_mid` | cabin section | 9 × 3.9 × 4.0 m | 5,000 |
+| ![tail and fin](../assets/img/fate-128/landmarks/lm_plane_tail.png) | `lm_plane_tail` | tail and fin | 12 × 7.8 × 7.0 m | 6,000 |
+| ![wing and engine](../assets/img/fate-128/landmarks/lm_plane_wing.png) | `lm_plane_wing` | wing and engine | 15 × 4.3 × 2.6 m | 4,999 |
+| ![seat row](../assets/img/fate-128/landmarks/lm_plane_seats.png) | `lm_plane_seats` | seat row | 1.6 × 0.7 × 1.1 m | 2,500 |
+| ![luggage pile](../assets/img/fate-128/landmarks/lm_luggage.png) | `lm_luggage` | luggage pile | 1.5 × 1.6 × 0.9 m | 2,499 |
+| ![scorch trench (no collider)](../assets/img/fate-128/landmarks/lm_scorch_trench.png) | `lm_scorch_trench` | scorch trench (no collider) | 30 × 7 × 0.6 m | 1,999 |
+| ![apartment block](../assets/img/fate-128/landmarks/lm_ruin_block.png) | `lm_ruin_block` | apartment block | 14 × 13.3 × 14 m | 10,000 |
+| ![rubble heap](../assets/img/fate-128/landmarks/lm_rubble_heap.png) | `lm_rubble_heap` | rubble heap | 10 × 7.1 × 2.6 m | 4,000 |
 
 ## Lighting moments
 
@@ -122,7 +152,7 @@ renderer's pools, so they cost no draw calls of their own.
 | Moment | When | Look | Parameters |
 | --- | --- | --- | --- |
 | `smoke` | always | dark soft wisps, 0.9 to 3.2 m, rising 1.1 m/s for 5 to 8 s | `smoke_rate_per_s` 7, `smoke`, `smoke_size_m`, `smoke_life_s`, `smoke_rise_mps` |
-| `flicker` | night | a warm HDR glow (it blooms), lit in 45 % of 9 steps a second, by a hash of the step so every run stutters the same | `flicker_hz`, `flicker_on`, `flicker`, `flicker_size_m` |
+| `flicker` | night | a warm HDR glow (it blooms), lit in 45 % of 9 steps a second, by a hash of the step so every run stutters the same | `flicker_hz` 9, `flicker_on` 0.45, `flicker` (4.0, 2.7, 1.3), `flicker_size_m` 0.9 |
 | `dust` | always | pale grit falling from the moment's height | `dust_rate_per_s` 5, `dust` |
 
 `range_m` is 260 m.
