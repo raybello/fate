@@ -499,17 +499,23 @@ struct Args {
     meta_db: String,
     /// The identity provider for --link-account and --recover-account
     /// (an OIDC issuer URL; `fate-auth --dev` in development).
+    /// A release build has the one it was built with (FATE_OIDC_ISSUER).
     #[arg(long, value_name = "URL")]
     issuer: Option<String>,
-    /// The provider's client id for this app.
-    #[arg(long, value_name = "ID", default_value = "fate-desktop")]
-    client_id: String,
+    /// The provider's client id for this app (default: the build's
+    /// FATE_OIDC_DESKTOP_CLIENT, else fate-desktop).
+    #[arg(long, value_name = "ID")]
+    client_id: Option<String>,
+    /// The loopback port the provider redirects to (default: the build's
+    /// FATE_OIDC_LOOPBACK_PORT, else any free one).
+    #[arg(long, value_name = "PORT")]
+    redirect_port: Option<u16>,
     /// Link this machine's account to the provider, in the browser, and exit.
-    #[arg(long, requires_all = ["meta", "issuer"])]
+    #[arg(long, requires = "meta")]
     link_account: bool,
     /// Sign in to the provider's account on this machine, in the browser,
     /// and exit: the account recovered from another device.
-    #[arg(long, requires_all = ["meta", "issuer"])]
+    #[arg(long, requires = "meta")]
     recover_account: bool,
     /// Forget the kept sign-in token and exit.
     #[arg(long)]
@@ -1934,10 +1940,14 @@ fn account_commands(args: &Args) -> Result<Option<i32>> {
         db: args.meta_db.clone(),
     };
     if args.link_account || args.recover_account {
-        let provider = Provider {
-            issuer: args.issuer.clone().unwrap_or_default(),
-            client: args.client_id.clone(),
-        };
+        let provider = Provider::configured(
+            args.issuer.as_deref(),
+            args.client_id.as_deref(),
+            args.redirect_port,
+        )?
+        .context(
+            "no identity provider: pass --issuer, or use a build made with FATE_OIDC_ISSUER",
+        )?;
         let id_token = provider.id_token(&account::open_browser)?;
         let acc = if args.link_account {
             meta.sign_in(&Keychain::APP)?;

@@ -306,43 +306,57 @@ impl Renderer {
             }
         }
         draws.extend(f.draws.iter().map(|(m, t, r)| (*m, *t, false, 0, *r)));
-        // Each model mesh at the LOD its distance asks for (FATE-127). The
-        // shadow passes draw the same one, so a mesh never shadows itself
-        // with a different shape.
-        let lod_view = self.model_lods.then(|| {
-            let lods = fate_core::lods::ModelLods::builtin();
-            lod::LodView::new(cam.fov_y, h, eff.lod_scale, lods)
-        });
+        // Each model mesh at the LOD its size on screen asks for (FATE-127),
+        // a switch dithered across `fade_s`. The shadow passes draw the
+        // level going out, so a mesh never shadows itself with a
+        // different shape.
+        let lods = fate_core::lods::ModelLods::builtin();
+        let lod_view = self
+            .model_lods
+            .then(|| lod::LodView::new(cam.fov_y, h, eff.lod_scale, lods));
+        let lod_step = if lods.fade_s > 0.0 {
+            (self.time - self.lod_time) / lods.fade_s
+        } else {
+            f32::INFINITY
+        };
+        self.lod_time = self.time;
         self.lod_memory.begin();
         let memory = &mut self.lod_memory;
-        let mut level = |mesh: MeshId, gm: &super::GpuMesh, model: Mat4| -> u8 {
+        let mut level = |mesh: MeshId, gm: &super::GpuMesh, model: Mat4| -> lod::Fade {
             let Some(view) = lod_view.filter(|_| !gm.lods.is_empty()) else {
-                return 0;
+                return lod::Fade {
+                    level: 0,
+                    from: None,
+                };
             };
             let d = (model.transform_point3(gm.centre).distance(cam.eye) - gm.radius).max(0.0);
-            memory.next(mesh, |last| lod::select(last, &gm.lods, d, &view))
+            memory.next(mesh, lod_step, |last| lod::select(last, &gm.lods, d, &view))
         };
+        let mut fades = Vec::with_capacity(draws.len());
         for d in &mut draws {
+            let mut from = None;
             if let Some(Some(gm)) = self.meshes.get(d.0.0 as usize) {
                 d.2 = gm.kind == MeshKind::Lit { double_sided: true };
-                d.3 = level(d.0, gm, inst_model(&d.4));
+                let f = level(d.0, gm, inst_model(&d.4));
+                d.3 = f.level;
+                from = f.from;
             }
+            fades.push(from);
         }
         // Placed structures (FATE-128): past the preset's `structure_far_m`
         // their far version, dithered across the switch, and dithered out
-        // before `structure_draw_m`.
-        if let Some(view) = lod_view.filter(|_| self.far_structures) {
-            let mut out = Vec::with_capacity(draws.len());
-            for d in draws.drain(..) {
-                let far = self.meshes.get(d.0.0 as usize).and_then(|m| {
-                    let gm = m.as_ref()?;
-                    let i = gm.lods.iter().position(|l| l.far)?;
-                    Some((gm, i as u8 + 1))
-                });
-                let Some((gm, far_level)) = far else {
-                    out.push(d);
-                    continue;
-                };
+        // before `structure_draw_m`. Elsewhere a fading switch draws both
+        // levels; not for a draw already dithered or primed (`emissive.w`
+        // not 0) or see-through, whose pipeline has no dither.
+        let mut out = Vec::with_capacity(draws.len());
+        for (d, from) in draws.drain(..).zip(fades) {
+            let far = lod_view.filter(|_| self.far_structures).and_then(|view| {
+                let gm = self.meshes.get(d.0.0 as usize)?.as_ref()?;
+                let i = gm.lods.iter().position(|l| l.far)?;
+                Some((view, gm, i as u8 + 1))
+            });
+            let mut levels = lod::Fade { level: d.3, from }.draws();
+            if let Some((view, gm, far_level)) = far {
                 let model = inst_model(&d.4);
                 let dist =
                     (model.transform_point3(gm.centre).distance(cam.eye) - gm.radius).max(0.0);
@@ -353,17 +367,25 @@ impl Renderer {
                     far_m: eff.far.far_m.max(dev * view.clear_m),
                     ..eff.far
                 };
-                for (level, dither) in lod::far_draws(d.3, far_level, dist, &fv) {
-                    let mut nd = d;
-                    nd.3 = level;
-                    if let Some(w) = dither.encode() {
-                        nd.4.emissive[3] = w;
-                    }
-                    out.push(nd);
+                let fd = lod::far_draws(d.3, far_level, dist, &fv);
+                if fd != [(d.3, lod::Dither::Solid)] {
+                    levels = fd;
                 }
             }
-            draws = out;
+            if levels.len() == 2 && far.is_none() && (d.4.emissive[3] != 0.0 || d.4.albedo[3] > 0.5)
+            {
+                levels = vec![(d.3, lod::Dither::Solid)];
+            }
+            for (level, dither) in levels {
+                let mut nd = d;
+                nd.3 = level;
+                if let Some(w) = dither.encode() {
+                    nd.4.emissive[3] = w;
+                }
+                out.push(nd);
+            }
         }
+        draws = out;
         draws.sort_by_key(|d| (d.2, d.1, d.0, d.3));
         // Treads (FATE-135): their own instances for the main pass, the
         // loop from each mesh's bounds; in the shadow passes they are
@@ -380,7 +402,7 @@ impl Renderer {
             let Some(Some(gm)) = self.meshes.get(mesh.0 as usize) else {
                 continue;
             };
-            let l = level(*mesh, gm, inst_model(raw));
+            let l = level(*mesh, gm, inst_model(raw)).level;
             treads.push((
                 *mesh,
                 *tex,

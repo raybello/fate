@@ -22,6 +22,17 @@
     // A mesh goes back to the finer level this share inside the distance
     // it left it at, so one on a boundary does not switch back and forth.
     hysteresis: 0.1,
+    // A switch between levels takes this long, s: the level going out and
+    // the one coming in share the pixels by a screen-door dither, as at a
+    // structure's far switch. 0 switches at once.
+    fade_s: 0.25,
+    // The `distance_m` below are for a view 1080 pixels high with a 60
+    // degree field of view, where 1 m at 1 m covers 935 pixels. A view
+    // switches at its own pixels per metre over this, inside
+    // `screen_scale`, so a mesh switches at the same size on screen: a 720
+    // pixel canvas at two thirds of the distance, a 4K window at twice.
+    reference_px_per_m: 935.3,
+    screen_scale: (0.5, 2.0),
     // Meshes under this many triangles get no chain.
     min_triangles: 64,
     // A level is kept only if it has at most this share of the triangles

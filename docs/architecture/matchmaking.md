@@ -173,12 +173,13 @@ server's order and before `JoinAccepted`.
 | Nothing (a bot, or a dev join with no token) | The scene's vehicle | Nothing |
 | One with no weapon, where `armed_only` is set (Scrapyard Brawl) | The scene's vehicle | "… cannot play: it has no weapon, and this activity takes armed vehicles only" |
 | A wrecked one, an unknown class, a part where it does not fit, or an engine, tyre or other needed part missing | The scene's vehicle | "… cannot play:" and why |
-| Any, joining a match that already runs (`late_join`) | The scene's vehicle | "… stays home: the match is under way" |
+| Any of these, joining a match that already runs (`late_join`) | The same as before the start: built before the tick they join on, in every world and the replay | The same |
 
 ![The message a player reads when their vehicle has no weapon in Scrapyard Brawl](../assets/net/own-vehicle-refused.jpg)
 
 A vehicle that stays home cannot be lost: wrecking the stand-in is not reported as a wreck of it. If a
-player leaves before the start and somebody else takes the slot, they do not inherit the vehicle.
+player leaves, before the start or during it, and somebody else takes the slot, they do not inherit the
+vehicle: the slot gets the scene's back, or the newcomer's own.
 
 ## The player's way through it
 
@@ -350,8 +351,6 @@ free, so a machine with 8 cores runs up to 7 servers. Never commit a key.
     - **The token also names the team.**
     - **The token carries the whole vehicle,** not only its id, because the activity server has no
       connection to the store when a player joins.
-    - **A player in after the start drives the scene's vehicle,** not their own (`late_join`
-      activities only).
     - **`match_queue` has no region.** There is one pool of machines.
     - **The clients run `fate-meta-spacetime`** (the dependency rules allow it since FATE-60): the
       player's own lobby is the SpacetimeDB SDK, as the servers' store is. The native client links it;

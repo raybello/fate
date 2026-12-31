@@ -126,6 +126,19 @@ impl TickTimes {
         }
     }
 
+    /// Adds another run's ticks, as if they had been recorded here (a soak's
+    /// matches, one after another). The other's log is not kept.
+    pub fn merge(&mut self, other: &TickTimes) {
+        for (a, b) in self.buckets.iter_mut().zip(&other.buckets) {
+            *a += b;
+        }
+        self.count += other.count;
+        self.total += other.total;
+        self.max = self.max.max(other.max);
+        self.over += other.over;
+        self.cpu += other.cpu;
+    }
+
     /// Keeps every tick's cost from here on, for [`Self::log`].
     pub fn keep_log(&mut self) {
         self.log = Some(Vec::new());
@@ -228,6 +241,26 @@ mod tests {
         assert!((t.percentile_ms(100.0) - 20.0).abs() < 1e-9);
         // 420.95 ms of work in 1666.67 ms.
         assert!((t.core_pct() - 25.257).abs() < 0.01, "{}", t.core_pct());
+    }
+
+    #[test]
+    fn merged_runs_count_as_one() {
+        let mut runs = [TickTimes::default(), TickTimes::default()];
+        let mut both = TickTimes::default();
+        for i in 0..50u64 {
+            let d = Duration::from_micros(1_000 + 400 * i);
+            runs[(i % 2) as usize].record(d.into());
+            both.record(d.into());
+        }
+        let [mut a, mut b] = runs;
+        b.record(Duration::from_millis(30).into());
+        both.record(Duration::from_millis(30).into());
+        a.merge(&b);
+        assert_eq!(a.count(), both.count());
+        assert_eq!(a.over_budget(), both.over_budget());
+        assert_eq!(a.max_ms(), both.max_ms());
+        assert_eq!(a.percentile_ms(99.0), both.percentile_ms(99.0));
+        assert!((a.core_pct() - both.core_pct()).abs() < 1e-9);
     }
 
     #[test]
