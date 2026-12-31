@@ -11,7 +11,8 @@
 
 use fate_meta::{ChunkCoord, MetaError, MetaStore, Session, WorldAuth, WorldSettings};
 use fate_world::persist::{
-    Append, ChunkKey, EditRecord, StoreError, WorldId, WorldKind, WorldMeta, WorldStore,
+    Append, ChunkKey, EditRecord, StoreError, WorldId, WorldKind, WorldMeta, WorldProfile,
+    WorldStore,
 };
 
 /// The player's worlds in a [`MetaStore`], as the account `session`.
@@ -80,6 +81,29 @@ fn kind_from_meta(k: fate_meta::WorldKind) -> WorldKind {
     }
 }
 
+/// A world's own settings in the store's `settings_ron` (FATE-128). A
+/// mission world keeps it empty, as worlds made before profiles do.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct Settings {
+    #[serde(default)]
+    profile: WorldProfile,
+}
+
+fn settings_ron(profile: WorldProfile) -> String {
+    match profile {
+        WorldProfile::Mission => String::new(),
+        p => ron::to_string(&Settings { profile: p }).expect("settings serialise"),
+    }
+}
+
+/// The profile in `settings_ron`; an empty, older or unreadable one is a
+/// mission world.
+fn profile_of(settings_ron: &str) -> WorldProfile {
+    ron::from_str::<Settings>(settings_ron)
+        .map(|s| s.profile)
+        .unwrap_or_default()
+}
+
 fn req(parts: &[u8]) -> fate_meta::RequestId {
     xxhash_rust::xxh3::xxh3_128(parts)
 }
@@ -90,6 +114,7 @@ impl WorldStore for MetaWorldStore<'_> {
         seed: u64,
         gen_version: u32,
         kind: WorldKind,
+        profile: WorldProfile,
     ) -> Result<WorldId, StoreError> {
         let mut b = b"create_world".to_vec();
         b.extend_from_slice(&self.session.account.to_le_bytes());
@@ -98,9 +123,11 @@ impl WorldStore for MetaWorldStore<'_> {
         self.created += 1;
         b.extend_from_slice(&seed.to_le_bytes());
         b.extend_from_slice(&gen_version.to_le_bytes());
+        let settings_ron = settings_ron(profile);
+        b.extend_from_slice(settings_ron.as_bytes());
         let settings = WorldSettings {
             kind: kind_to_meta(kind),
-            settings_ron: String::new(),
+            settings_ron,
             gen_version: gen_version.min(u32::from(u16::MAX)) as u16,
         };
         let id =
@@ -120,6 +147,7 @@ impl WorldStore for MetaWorldStore<'_> {
                 seed: v.seed,
                 gen_version: u32::from(v.settings.gen_version),
                 kind: kind_from_meta(v.settings.kind),
+                profile: profile_of(&v.settings.settings_ron),
             })),
             Err(MetaError::NotFound) => Ok(None),
             Err(e) => Err(err(id, e)),

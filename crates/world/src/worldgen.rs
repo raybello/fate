@@ -1253,6 +1253,14 @@ impl ChunkSource for Generator {
         std::mem::replace(&mut self.gen_version, v) != v
     }
 
+    fn profile(&self) -> crate::persist::WorldProfile {
+        if self.is_open_world() {
+            crate::persist::WorldProfile::OpenWorld
+        } else {
+            crate::persist::WorldProfile::Mission
+        }
+    }
+
     fn chunk(&self, c: ChunkCoord) -> Chunk {
         let h = c.voxel();
         let g0 = sample_index(c, 0, 0, 0);

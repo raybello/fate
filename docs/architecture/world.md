@@ -685,6 +685,8 @@ xychart-beta
 
 `tests/cross_platform.rs` pins the hash of 16 cave chunks, natively and on wasm32.
 
+**Open worlds (FATE-128).** A world also records which terrain its seed makes: `WorldMeta::profile` is `Mission` (`Generator::new`) or `OpenWorld` (`Generator::open_world`). `create_world` takes it, and `attach_world_store` passes the live terrain's `ChunkSource::profile`. `WorldMeta::generator` builds the right generator at the saved version. A header saved before profiles were recorded has no `profile` and reads as `Mission`. The fate-meta store keeps the profile in the world's `settings_ron`: empty for a mission world, as before, and `(profile:OpenWorld)` for an open world. A scene given a saved world of another profile makes a new world of its own, because the saved edits were made on other ground. Two tests check this: `a_world_keeps_its_profile_and_older_saves_are_missions` (world `tests/persist.rs`) and `the_store_keeps_the_profile_and_a_mission_skips_an_open_world` (game `tests/world_meta.rs`).
+
 ```mermaid
 flowchart LR
   O["open world"] --> V{"saved gen_version"}
