@@ -14,19 +14,12 @@ flowchart LR
     H -->|playtest-host.sh down| N
 ```
 
-!!! warning "Before the first session"
-    Not everything a session needs is on `main` yet. Both the servers and the testers' build must contain:
-
-    | Needed | Branch |
-    | --- | --- |
-    | **Play online** on the real store (`--meta-url`, `?meta=`) | `fate-60-meta-direct` |
-    | `fate-tools orchestrator --min-players`, and the server's summary after a match | `fate-60-join-tokens` |
-    | Scrapyard Brawl, with each player's kills, damage and holds in that summary | `fate-62-scrapyard-brawl` |
-    | Quarry Rush for people and bots on the server | #257 |
-    | A `results:` section in `data/activities/quarry_rush.ron` | nobody has it yet |
-    | Browser testers through the tunnel: the clients read `ws_url=` and `wt=0` ([ADR 0018](../adr/0018-playtest-public-access.md)) | the follow-up after #240 and `fate-60-meta-direct` |
-
-    Without the last one, Quarry Rush does not appear under **Play online**, because the list only shows activities that report a result.
+!!! warning "Before the first session with remote browser testers"
+    **Play online**, both activities, the match summaries and `--min-players` are on `main`. One
+    piece is not: the clients do not read the tunnel's `ws_url=` and `wt=0` yet
+    ([ADR 0018](../adr/0018-playtest-public-access.md)). #313 adds it. Without it, browser testers
+    who come through `--public` sign in and queue, but cannot join the match. Testers on the
+    host's network or a VPN are not affected.
 
 ## Get the game
 

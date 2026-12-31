@@ -46,6 +46,18 @@ At 200 ms it is 17 ticks, and the clamp judges the shot 12 ticks back. The
 5 ticks the clamp leaves out are the target's motion that the shooter has to
 lead.
 
+## In replays
+
+The server records each tick's rewinds in its match replay (format
+[version 5](../specs/replay-format.md#version-5-lag-compensation-rewinds-fate-64)):
+the shooter's slot and the history tick, after the clamp and the guard.
+`replay verify`, the headless runner and the replay viewer put the same
+`LagRewind` in the world before each tick, through
+`fate_game::lag_comp::apply_rewinds`, and keep the same history after it.
+`a_match_with_rewound_hits_replays_to_the_same_hashes` checks the strafe run
+at 150 ms: it replays to every checkpoint with its rewinds, and stops
+matching them without.
+
 ## Abuse guard
 
 A client could claim an old view tick to shoot where a target was. The
@@ -96,8 +108,8 @@ rewound tick only re-poses the parts that a history frame holds.
       round do, until that reaches now.
     - **The view tick goes per input packet, not per InputFrame.** The lag
       changes slowly, and `InputFrame` (the replay format) stays as it is.
-      Match replays (FATE-64) will need the rewind ticks recorded beside the
-      inputs.
+      Match replays record the rewinds beside the inputs instead (format
+      version 5, FATE-64).
     - **The guard's plausible lag is a whole RTT** (plus a tick plus the
       longest interpolation delay), since the client both leads and trails
       by half an RTT.

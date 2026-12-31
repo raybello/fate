@@ -58,6 +58,20 @@ fn a_quarry_rush_bot_match_verifies_past_its_first_wave() {
     assert_verifies(replay);
 }
 
+/// Scrapyard Brawl, 40 s of it: twelve bots fight, and the replay plays the
+/// same fight. CI runs it in release (the golden job).
+#[test]
+#[cfg_attr(debug_assertions, ignore = "release only")]
+fn a_scrapyard_brawl_bot_match_verifies() {
+    let mut def = activity::find("activity.scrapyard_brawl").expect("scrapyard brawl");
+    def.countdown_s = 1.0;
+    def.duration_s = Some(40.0);
+    def.results_s = 1.0;
+    let replay = play(&def, 1);
+    assert_eq!(replay.header.player_count, 12);
+    assert_verifies(replay);
+}
+
 /// The whole 12 minutes, as `fate-server-activity --activity
 /// activity.quarry_rush --record` plays them. Nightly (soak.yml).
 #[test]
