@@ -91,6 +91,8 @@ struct Globals {
     viewport: [f32; 4],
     /// See-through circles (FATE-158): centre px, radius px, strength.
     cut: [[f32; 4]; 2],
+    /// The wind field (FATE-128 motion): [`crate::wind::WindState::raw`].
+    wind: [[f32; 4]; 3],
 }
 
 #[repr(C)]
@@ -419,6 +421,8 @@ pub struct Renderer {
     impact: Option<vfx::ImpactGpu>,
     ui: Option<ui::UiPainter>,
     time: f32,
+    /// The wind (FATE-128 motion).
+    wind: crate::wind::WindState,
     stats: RenderStats,
     /// Scene lighting, read every frame.
     pub lighting: Lighting,
@@ -646,7 +650,9 @@ impl Renderer {
             "decals",
             std::mem::size_of::<DecalRaw>() * MAX_DECALS as usize,
         );
-        let light_bufs: Vec<wgpu::Buffer> = (0..4).map(|_| uniform("light", 64)).collect();
+        // A cascade's light matrix, then the wind (FATE-128) so foliage shadows
+        // sway with the foliage.
+        let light_bufs: Vec<wgpu::Buffer> = (0..4).map(|_| uniform("light", 112)).collect();
         let water_buf = uniform("water", std::mem::size_of::<WaterParamsRaw>());
         queue.write_buffer(
             &water_buf,
@@ -801,6 +807,7 @@ impl Renderer {
             impact: None,
             ui: None,
             time: 0.0,
+            wind: crate::wind::WindState::default(),
             stats: RenderStats::default(),
             lighting: Lighting::default(),
         };
@@ -940,6 +947,18 @@ impl Renderer {
     /// Advances renderer time by `dt` seconds: particles age and move.
     pub fn update(&mut self, dt: f32) {
         self.time += dt.max(0.0);
+        self.wind.advance(dt);
+    }
+
+    /// Sets the wind the foliage moves in (FATE-128 motion), from the
+    /// weather state; until then `data/wind.ron`'s default blows.
+    pub fn set_wind(&mut self, wind: crate::wind::Wind) {
+        self.wind.wind = wind;
+    }
+
+    /// The wind the foliage moves in.
+    pub fn wind(&self) -> crate::wind::Wind {
+        self.wind.wind
     }
 
     /// Emits a burst of particles now.

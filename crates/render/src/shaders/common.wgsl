@@ -43,6 +43,8 @@ struct Globals {
     // pixels, w strength (0 = off). The reticle, then the locked target.
     cut0: vec4<f32>,
     cut1: vec4<f32>,
+    // The wind field (FATE-128 motion), as `wind.wgsl` reads it.
+    wind: array<vec4<f32>, 3>,
 };
 
 struct DecalRaw {

@@ -485,6 +485,7 @@ impl Renderer {
                 bytemuck::cast_slice(&decals[..n_decals]),
             );
         }
+        let wind = self.wind.raw(self.time);
         let mut cascade_vp = [[[0f32; 4]; 4]; 4];
         let mut splits = [0f32; 4];
         for (i, c) in casc.iter().take(4).enumerate() {
@@ -492,6 +493,8 @@ impl Renderer {
             splits[i] = c.far;
             self.queue
                 .write_buffer(&self.light_bufs[i], 0, bytemuck::bytes_of(&cascade_vp[i]));
+            self.queue
+                .write_buffer(&self.light_bufs[i], 64, bytemuck::bytes_of(&wind));
         }
         let (irradiance_min, irradiance_params) =
             f.irradiance
@@ -541,6 +544,7 @@ impl Renderer {
                 f32::from(u8::from(self.manual_srgb)),
             ],
             cut: f.cuts,
+            wind,
         };
         self.queue
             .write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));

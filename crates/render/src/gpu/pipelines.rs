@@ -7,6 +7,8 @@ use crate::particles::ParticleRaw;
 use crate::{InstanceRaw, RectRaw, TerrainInstanceRaw, TreadInstanceRaw};
 
 pub(super) const COMMON: &str = include_str!("../shaders/common.wgsl");
+/// The wind field (FATE-128 motion), for the lit and shadow shaders.
+pub(super) const WIND: &str = include_str!("../shaders/wind.wgsl");
 pub(super) const FULLSCREEN: &str = include_str!("../shaders/fullscreen.wgsl");
 pub(super) const POST_PRELUDE: &str = include_str!("../shaders/post_prelude.wgsl");
 
@@ -15,7 +17,10 @@ pub(crate) fn sources() -> Vec<(&'static str, String)> {
     let scene = |s: &str| format!("{COMMON}\n{s}");
     let full = |s: &str| format!("{FULLSCREEN}\n{s}");
     vec![
-        ("lit", scene(include_str!("../shaders/lit.wgsl"))),
+        (
+            "lit",
+            scene(&format!("{WIND}\n{}", include_str!("../shaders/lit.wgsl"))),
+        ),
         ("terrain", scene(include_str!("../shaders/terrain.wgsl"))),
         ("sky", scene(include_str!("../shaders/sky.wgsl"))),
         ("water", scene(include_str!("../shaders/water.wgsl"))),
@@ -24,7 +29,10 @@ pub(crate) fn sources() -> Vec<(&'static str, String)> {
             scene(include_str!("../shaders/particles.wgsl")),
         ),
         ("overlay", scene(include_str!("../shaders/overlay.wgsl"))),
-        ("shadow", include_str!("../shaders/shadow.wgsl").to_string()),
+        (
+            "shadow",
+            format!("{WIND}\n{}", include_str!("../shaders/shadow.wgsl")),
+        ),
         ("bloom", full(include_str!("../shaders/bloom.wgsl"))),
         ("tonemap", full(include_str!("../shaders/tonemap.wgsl"))),
         ("present", full(include_str!("../shaders/present.wgsl"))),
