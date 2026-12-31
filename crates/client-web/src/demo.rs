@@ -765,6 +765,9 @@ impl AimHudTracker {
     }
 }
 
+/// Systems installed on a built scenario, in place of its script.
+pub type Install = Box<dyn FnOnce(&mut App)>;
+
 /// A running demo scene.
 pub struct Demo {
     /// The ECS app stepping the scenario.
@@ -1151,6 +1154,8 @@ pub struct SceneLoad {
     tints: std::collections::BTreeMap<[u8; 3], MaterialId>,
     /// The match on the network it joins (FATE-57), if any.
     net: Option<NetSession>,
+    /// What drives it instead of its script, if not the player (FATE-64).
+    custom: Option<Install>,
     /// Time spent on the simulation's scene, the vehicles and props, and the
     /// terrain meshes, ms.
     spent: [f64; 3],
@@ -1212,6 +1217,7 @@ impl SceneLoad {
             focus: None,
             tints: Default::default(),
             net: None,
+            custom: None,
             spent: [0.0; 3],
         }
     }
@@ -1381,6 +1387,9 @@ impl SceneLoad {
                     record_hashes.after(fate_core::FixedPostUpdate),
                 ));
             }
+        } else if let Some(install) = self.custom.take() {
+            self.scenario = None;
+            install(app);
         } else if let Some(s) = self.scenario.take() {
             scenarios::script(app, s);
         }
@@ -1719,6 +1728,22 @@ impl Demo {
             });
         }
         SceneLoad::scenario(id, seed, play)?.whole(r)
+    }
+
+    /// Like [`Demo::new`], with the systems `install` puts on the built
+    /// scenario driving it instead of its script: the replay viewer's
+    /// playback (FATE-64).
+    pub fn with_install(
+        r: &mut Renderer,
+        id: &str,
+        seed: u64,
+        install: Install,
+    ) -> Result<Self, String> {
+        SceneLoad {
+            custom: Some(install),
+            ..SceneLoad::scenario(id, seed, false)?
+        }
+        .whole(r)
     }
 
     /// A networked match (FATE-57 part 3): scenario `id` with `seed`, as the

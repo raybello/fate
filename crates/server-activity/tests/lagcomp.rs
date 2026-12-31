@@ -6,8 +6,9 @@
 use bevy_ecs::message::{MessageCursor, Messages};
 use fate_core::{InputFrame, Quat, Vec3, WorldPos};
 use fate_game::aim::AimConfig;
-use fate_game::lag_comp::{LagHistory, LagRewind};
+use fate_game::lag_comp::{LagHistory, apply_rewinds};
 use fate_game::physics::Physics;
+use fate_game::replicate::{NetIds, SNAPSHOT_EVERY, replica_hashes};
 use fate_game::sim_host::SimHost;
 use fate_game::vehicle::{BUTTON_HANDBRAKE, Vehicles};
 use fate_game::weapons::{Armaments, BUTTON_FIRE, HitEvent};
@@ -16,6 +17,8 @@ use fate_net::entity::{EntityKind, EntityState, NetEntity, NetId};
 use fate_net::interp::{InterpConfig, RemoteVehicles};
 use fate_net::predict::TICK_US;
 use fate_net::sim_link::{LinkConfig, SimLink};
+use fate_replay::playback;
+use fate_replay::{Checkpoint, Header, Recorder, Replay};
 use fate_server_activity::lagcomp::LagComp;
 use fate_sim::PhysicsWorld;
 use glam::I64Vec3;
@@ -25,10 +28,12 @@ struct Outcome {
     hits: u32,
     lag_ticks: u32,
     guard_trips: u32,
+    /// With `record`: the run as a match replay, rewinds and all (FATE-64).
+    replay: Option<Replay>,
 }
 
 /// Runs the crossing with an RTT of `rtt_ms` (± `jitter_ms` each way).
-fn run(rtt_ms: u64, jitter_ms: u64, rewind: bool) -> Outcome {
+fn run(rtt_ms: u64, jitter_ms: u64, rewind: bool, record: bool) -> Outcome {
     let cfg = NetConfig::builtin();
     let icfg = InterpConfig::builtin();
     let aim = AimConfig::builtin();
@@ -61,6 +66,18 @@ fn run(rtt_ms: u64, jitter_ms: u64, rewind: bool) -> Outcome {
         )
     };
     let end_tick = 340;
+    let mut rec = record.then(|| {
+        let mut r = Recorder::new(Header {
+            build_hash: [0; 20],
+            seed: 1,
+            scenario: "test.lagcomp.strafe".into(),
+            tick_rate: 60,
+            start_tick: 0,
+            player_count: 2,
+        });
+        r.start_match(59, "test.lagcomp.strafe", 0);
+        r
+    });
     loop {
         now += 500;
         // Snapshots of the target reach the client.
@@ -138,13 +155,34 @@ fn run(rtt_ms: u64, jitter_ms: u64, rewind: bool) -> Outcome {
             lag.note(0, t, 1, Some(view_tick), Some(rtt_ms as f32));
             lag_ticks = lag_ticks.max(t.saturating_sub(view_tick));
         }
-        if rewind && let Some(r) = lag.rewind_tick(0, t) {
-            host.app
-                .world
-                .insert_resource(LagRewind([(shooter_entity, r)].into()));
+        let rewinds: Vec<(usize, u32)> = if rewind {
+            lag.rewind_tick(0, t).map(|r| (0, r)).into_iter().collect()
+        } else {
+            Vec::new()
+        };
+        // As the server does: the rewinds through `apply_rewinds`, recorded
+        // in the match replay.
+        apply_rewinds(&mut host.app.world, &rewinds);
+        if let Some(r) = rec.as_mut() {
+            r.record(t, &inputs);
+            r.record_rewinds(t, rewinds.iter().map(|&(s, v)| (s as u8, v)).collect());
         }
         host.step(inputs);
         LagHistory::record(&mut host.app.world, t + 1);
+        if let Some(r) = rec.as_mut() {
+            // As the server does: net ids on its snapshot ticks, then a
+            // checkpoint with the object hashes, which hold part health.
+            if (t + 1).is_multiple_of(SNAPSHOT_EVERY) {
+                NetIds::update(&mut host.app.world);
+            }
+            if (t + 1).is_multiple_of(60) {
+                r.record_checkpoint(Checkpoint {
+                    tick: t + 1,
+                    hash: host.hash(),
+                    objects: replica_hashes(&host.app.world),
+                });
+            }
+        }
         let world = &host.app.world;
         let msgs = world.resource::<Messages<HitEvent>>();
         hits += cursor
@@ -188,6 +226,7 @@ fn run(rtt_ms: u64, jitter_ms: u64, rewind: bool) -> Outcome {
         hits,
         lag_ticks,
         guard_trips,
+        replay: rec.map(Recorder::finish),
     }
 }
 
@@ -198,8 +237,8 @@ fn shots_hit_what_the_shooter_saw_up_to_200_ms() {
         .into_iter()
         .filter(|(r, _)| only.is_none_or(|o| o == *r))
     {
-        let with = run(rtt, jitter, true);
-        let without = run(rtt, jitter, false);
+        let with = run(rtt, jitter, true, false);
+        let without = run(rtt, jitter, false, false);
         let rate = |o: &Outcome| f64::from(o.hits) / f64::from(o.fired.max(1));
         eprintln!(
             "RTT {rtt} ms ± {jitter}, 2 % loss: view lag up to {} ticks (rewind clamped to 12); rewound {}/{} hit ({:.1} %), not rewound {}/{} ({:.1} %)",
@@ -230,4 +269,43 @@ fn shots_hit_what_the_shooter_saw_up_to_200_ms() {
             );
         }
     }
+}
+
+/// Plays `replay` back the way the replay viewer does (FATE-64 part 2):
+/// its scenario built with no script, inputs, terrain events and rewinds
+/// from the replay. Returns (checkpoints matched, first mismatch).
+fn play_back(replay: Replay) -> (usize, Option<(u32, u64, u64)>) {
+    let mut app = fate_core::App::new();
+    let mut scenario = fate_game::scenarios::make(&replay.header.scenario).expect("scenario");
+    scenario.build(&mut app, replay.header.seed);
+    let ticks = replay.ticks();
+    playback::install(&mut app, std::sync::Arc::new(replay));
+    app.step_ticks(ticks);
+    let p = app.world.resource::<playback::Playback>();
+    (p.checked, p.mismatch)
+}
+
+/// FATE-64 part 2: a match with rewound hits replays to the same hashes,
+/// because the replay holds the server's rewind decisions. Played back
+/// without them, the same inputs diverge: the hits land elsewhere and the
+/// target's part health (in the object hashes) differs.
+#[test]
+fn a_match_with_rewound_hits_replays_to_the_same_hashes() {
+    let run = run(150, 15, true, true);
+    assert!(run.hits > 0, "no rewound hits to replay");
+    let replay = run.replay.expect("a recording");
+    assert!(!replay.rewinds.is_empty(), "no rewinds recorded");
+    let checkpoints = replay.match_log.as_ref().unwrap().checkpoints.len();
+    // Through the file format (version 5), as a server writes it.
+    let replay = Replay::from_bytes(&replay.to_bytes().expect("encode")).expect("decode");
+    let (checked, mismatch) = play_back(replay.clone());
+    assert_eq!(mismatch, None, "the replay diverged");
+    assert_eq!(checked, checkpoints);
+    let mut bare = replay;
+    bare.rewinds.clear();
+    let (_, mismatch) = play_back(bare);
+    assert!(
+        mismatch.is_some(),
+        "the rewinds made no difference to the replay"
+    );
 }
