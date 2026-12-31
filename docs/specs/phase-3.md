@@ -12,7 +12,7 @@ The web build is hosted on Cloudflare (Workers static assets) at `/play/`
 `tools/deploy/web/_headers`, so `SharedArrayBuffer` works for the threaded
 build and the browser network worker from the first load. GitHub Pages keeps
 a copy as the fallback, isolated by a service worker (`coi.js`,
-`coi-sw.js`). CI's `web isolation (headless Chrome)` job checks both kinds of
+`coi-sw.js`). CI's `web isolation and sign-in (headless Chrome)` job checks both kinds of
 host on every code PR. The docs workflow checks each Cloudflare deploy and
 the GitHub Pages copy. See [ADR 0014](../adr/0014-web-hosting.md) for the
 measurements: cold load to the title menu at 50 Mbps in a median 2.08 s

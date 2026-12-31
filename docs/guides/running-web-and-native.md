@@ -103,7 +103,7 @@ sequenceDiagram
 ```
 
 `scripts/web-coi.mjs` checks this in headless Chrome. CI's
-`web isolation (headless Chrome)` job runs it on every code PR, and the docs
+`web isolation and sign-in (headless Chrome)` job runs it on every code PR, and the docs
 workflow runs it against the live site after each deploy:
 
 ```sh

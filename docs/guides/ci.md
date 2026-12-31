@@ -26,12 +26,15 @@ flowchart LR
   changes --> nu["native (ubuntu-latest)<br/>client + servers, release"]
   changes --> rt["release tools<br/>fate-tools, fate-sim-run,<br/>perf examples, release"]
   changes --> win["native (windows-latest)"]
-  shards --> test["test (ubuntu-latest)"]
+  changes --> docs["docs build<br/>(pull requests)"]
+  shards --> test["test (ubuntu-latest)<br/>(on a Mac)"]
   nu -- "release-native" --> visual["visual"]
   rt -- "release-tools" --> visual
   rt -- "release-tools" --> golden["golden"]
   rt -- "release-tools" --> perf["perf"]
   wasm -- "fate-client-web" --> perf
+  wasm -- "fate-client-web" --> web["web isolation and sign-in<br/>(optional)"]
+  wt -- "fate-threads-spike" --> web
 ```
 
 The two release builds upload their binaries as a tar (an artefact loses the executable bit),
@@ -45,7 +48,7 @@ download, so a failed build never lets a required check pass as skipped.
 | `changes` | GitHub | Classifies a pull request's files; everything below skips on a documentation-only PR ([below](#documentation-only-pull-requests-fate-144)). Then the dispatcher picks each routable job's runner ([Runners](#runners-github-hosted-rbpc-and-the-macs)) |
 | `lint` | dispatcher, key `lint` | `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, clippy on the wasm32 client, `fate-tools docs-gen --check`, `asset-check --all` and `credits-check` |
 | `test shard 1/4` to `4/4` | dispatcher, key `shard` (`shard-1` … `shard-4`) | The workspace tests in four shards (`cargo nextest run --partition count:i/4`), dependencies optimised (`opt-level=2`), as `[profile.dev.package."*"]` in `Cargo.toml` also builds them locally. Shard 2 also runs the doc tests, which nextest skips; shard 4 the release vehicle acceptance, including the full range-estimate drive to depletion (FATE-147) |
-| `test (ubuntu-latest)` | GitHub | The required check: passes when every shard passed |
+| `test (ubuntu-latest)` | the Macs when `USE_MAC` is `"true"` (this repository's code), else GitHub | The required check: passes when every shard passed. It only reads its `needs`' results, so since FATE-159 part 2 it runs on a Mac instead of waiting 8 to 12 minutes for a hosted runner; the name stays, as branch protection requires |
 | `wasm` | dispatcher, key `wasm` (listed nowhere today) | `fate-client-web` for `wasm32-unknown-unknown` (`wasm-release`), the wasm32 cross-platform tests in Node, `wasm-bindgen`, the packaged playtest page and the gzip size report; uploads `dist/web` as `fate-client-web` (7 days), a runnable page (`scripts/devserve.py --dir <dir>`) |
 | `wasm-threads` | dispatcher, key `wasm-threads` | Optional (ADR 0003), not a required check: the four threads and SIMD spike variants on the pinned nightly with `-Z build-std`, built under the runner's temp dir so the cache stays small, uploaded as `fate-threads-spike`. Its own job since FATE-159 (it was a group of `wasm`, and perf waited for it) |
 | `physics-bench` | dispatcher, key `physics-bench` | `scripts/ci/physics-bench.sh`: `bench.vehicles30` natively and on wasm32, against the hashes recorded on macOS arm64, artefact `physics-bench`, 30 days ([Physics benchmark](../specs/physics-benchmark.md)). Needs no other build, so it starts at once |
@@ -56,6 +59,8 @@ download, so a failed build never lets a required check pass as skipped.
 | `perf` | GitHub (calibrated) | `scripts/ci/perf.sh` against `perf-budgets.toml`, with the downloaded binaries and the wasm job's build (it `needs` the wasm job; FATE-145 polled for the artefact); stores `perf-result`, 90 days |
 | `spacetime` | GitHub | The SpacetimeDB module (`backend/spacetime`) and the `fate-meta-spacetime` adapter against a local standalone server, pinned to v2.19.0 (FATE-43) |
 | `native (windows-latest)` | GitHub (Windows) | Release build of `fate-client-native`, `fate-server-activity` and `fate-server-world`. macOS is in `macos.yml`, below |
+| `docs build` | dispatcher, key `docs` (pull requests only) | `fate-tools docs-gen` and `mkdocs build --strict` (`.github/actions/docs-build`). On `main`, `docs.yml` runs the same steps and deploys. Not a required check; it runs on a documentation-only PR too |
+| `web isolation and sign-in (headless Chrome)` | GitHub | Optional. The cross-origin isolation check (FATE-65, `scripts/web-coi.mjs`) and sign-in end to end (FATE-99, `scripts/web-sign-in.sh`), in one job since FATE-159 part 2 (they were two, each with its own runner, checkout and playwright install); artefacts `web-isolation` and `web-sign-in`, 7 days |
 
 The required check names are unchanged: `lint`, `test (ubuntu-latest)`, `wasm`,
 `native (ubuntu-latest)`, `native (windows-latest)`, `golden`, `perf`, `spacetime` and `visual`.
@@ -109,7 +114,8 @@ flowchart LR
   with it.
 - **Main and the weekly run always run everything**, so a documentation change that did break
   something (a doc test, a generated file) is still caught there.
-- The `Docs` workflow (`docs build`) runs on every PR as before.
+- `docs build` runs on every PR, a documentation-only one included (it is CI's job since
+  FATE-159 part 2; it was the `Docs` workflow's).
 
 The weekly Soak workflow also runs the five-minute empty-cell endurance check and ten release-only vehicle, terrain and Mission 2 regression binaries. The PR test shards cover the short empty-cell check and the full range-estimate drive.
 
@@ -120,8 +126,8 @@ except the **routable** ones, which can go to one of the owner's two self-hosted
 
 | Pool | Runners | Labels | Turned on by | Jobs it may take | Slots |
 | --- | --- | --- | --- | --- | --- |
-| RBPC | `rbpc-wsl-1`, `rbpc-wsl-2` on the owner's Windows PC (Linux in WSL, 12 threads shared) | `self-hosted, linux, x64, rbpc` | `USE_RBPC = "true"` | the keys in `RBPC_JOBS` | `RBPC_SLOTS` (2) |
-| Mac | `macmini-1`, `macmini-2` (the Mac mini) and `macpro-1` (the owner's Mac) | `self-hosted, macOS, ARM64, fate-mac` | `USE_MAC = "true"` | the keys in `MAC_JOBS` | `MAC_SLOTS` (3) |
+| RBPC | `rbpc-wsl-1` … `rbpc-wsl-4` on the owner's Windows PC (Linux in WSL, 12 threads shared) | `self-hosted, linux, x64, rbpc` | `USE_RBPC = "true"` | the keys in `RBPC_JOBS` | the online runners, or `RBPC_SLOTS` (4) |
+| Mac | `macmini-1`, `macmini-2` (the Mac mini) and `macpro-1` (the owner's Mac) | `self-hosted, macOS, ARM64, fate-mac` | `USE_MAC = "true"` | the keys in `MAC_JOBS`, and the `test (ubuntu-latest)` gate | the online runners, or `MAC_SLOTS` (3) |
 | GitHub | hosted | `ubuntu-latest`, `windows-latest`, `macos-latest` | always | everything else | about 20 jobs at once |
 
 ### The dispatcher (FATE-159)
@@ -134,10 +140,14 @@ routable job takes its runner from the dispatcher's output:
 
 1. **Load.** It reads, from the Actions API, every queued or running job in every workflow of the
    repository (CI, Docs, macOS, Soak, the playtests), and counts those whose labels name a pool
-   (`rbpc` or `fate-mac`). A pool's free slots are its runner count minus that load. A runner
-   that is offline keeps its jobs queued, so it counts as busy and the next runs go to GitHub.
+   (`rbpc` or `fate-mac`). A pool's free slots are its runner count minus that load. The runner
+   count is the pool's online runners, from the runners API, when the `RUNNERS_TOKEN` secret is
+   set (the workflow token may not list runners: that needs Administration: read); so a new
+   runner counts at once and an offline one not at all. Without the secret, or if that call
+   fails, it is `RBPC_SLOTS` or `MAC_SLOTS`, and an offline runner keeps its jobs queued, so it
+   counts as busy and the next runs go to GitHub.
 2. **Hand-out.** It walks the jobs in a fixed priority order, `lint, wasm-threads, physics-bench,
-   shard-1, shard-2, shard-3, shard-4, wasm`, and gives each to the first pool (RBPC, then
+   docs` (on a pull request), `shard-1, shard-2, shard-3, shard-4, wasm`, and gives each to the first pool (RBPC, then
    the Macs) whose list has the job's key and that still has a free slot; otherwise the job goes
    to its GitHub runner. The jobs nothing waits for come before the shards because the pools
    are not equal: on PR 210 a shard on a busy Mac mini (which also runs two workers) took 17
@@ -189,7 +199,7 @@ The job keys (the names to put in the variables):
 | `wasm-threads` | `wasm-threads` (optional) | `ci.yml` | `ubuntu-latest` |
 | `physics-bench` | `physics-bench` | `ci.yml` | `ubuntu-latest` |
 | `wasm` | `wasm` | `ci.yml` | `ubuntu-latest` |
-| `docs` | `docs build`, on a pull request only (dispatched by `docs route`) | `docs.yml` | `ubuntu-latest` |
+| `docs` | `docs build`, on a pull request only (since FATE-159 part 2 a CI job, dispatched by `changes`; it was `docs.yml`'s, with a `docs route` job of its own) | `ci.yml` | `ubuntu-latest` |
 | `native-macos` | `native (macos-latest)` (Mac pool only, static `runs-on`) | `macos.yml` | `macos-latest` |
 | `soak` | `soak` (RBPC only, static `runs-on`) | `soak.yml` | `ubuntu-latest` |
 
@@ -199,11 +209,12 @@ change before the FATE-159 workflow was on `main` without moving the old workflo
 | Variable | Value (set in FATE-159) | Effect |
 | --- | --- | --- |
 | `USE_RBPC` | `"true"` | RBPC takes the jobs in `RBPC_JOBS`; anything else is its kill switch |
-| `RBPC_JOBS` | `"lint,soak,shard"` (comma-separated, no spaces; was `"lint,soak"`) | The keys that may go to RBPC |
-| `RBPC_SLOTS` | `"2"` (new) | RBPC's runner count, for the dispatcher |
+| `RBPC_JOBS` | `"lint,soak,shard,physics-bench,wasm-threads"` (comma-separated, no spaces; was `"lint,soak"`, then `"lint,soak,shard"`); FATE-159 part 2 proposes adding `docs` | The keys that may go to RBPC |
+| `RBPC_SLOTS` | `"4"` (was `"2"`; 4 since `rbpc-wsl-3` and `-4`) | RBPC's runner count, for the dispatcher, when it cannot list the runners |
 | `USE_MAC` | `"true"` | The Mac pool takes the jobs in `MAC_JOBS`; anything else is its kill switch |
 | `MAC_JOBS` | `"native-macos,shard,physics-bench,docs"` (`wasm-threads` left on 30 December 2026; see the dispatcher's costs above) | The keys that may go to the Macs |
-| `MAC_SLOTS` | `"3"` (new) | The Macs' runner count, for the dispatcher |
+| `MAC_SLOTS` | `"3"` (new) | The Macs' runner count, for the dispatcher, when it cannot list the runners |
+| `RUNNERS_TOKEN` (a secret, optional; FATE-159 part 2) | a fine-grained token for this repository with Administration: read | The dispatcher counts each pool's online runners itself, so a new runner needs no `*_SLOTS` change |
 
 A key in both lists tries RBPC first. A routed job's `runs-on`, `lint` here:
 
@@ -233,11 +244,19 @@ runs-on: ${{ (github.event_name != 'pull_request'
   the calibration kernel to GitHub's reference runner, so they stay there to stay comparable;
   perf would also wobble with the machines' other work. golden could run on RBPC if its hashes
   match there (the shards on RBPC run the cross-platform hash tests); that is a follow-up.
-- **Docs.** `docs build` (`docs.yml`) is the key `docs`, dispatched by its own `docs route` job,
-  on pull requests only. On `main` it also builds the playtest wasm and uploads the Pages
+- **Docs.** On a pull request `docs build` is a CI job, the key `docs`, dispatched by `changes`
+  with the rest (FATE-159 part 2; it was `docs.yml`'s, behind a `docs route` job that took a
+  hosted runner of its own). `docs.yml` now runs on `main` only, with the same steps
+  (`.github/actions/docs-build`, one Rust cache under the shared key `docs`). On `main` it also builds the playtest wasm and uploads the Pages
   artefact, and `actions/upload-pages-artifact` runs `gtar` on macOS, which the Macs do not have
   (the `main` docs builds failed on `macpro-1`): so on `main` it always runs on GitHub, as
   `docs deploy` does.
+- **The test gate on the Macs.** `test (ubuntu-latest)` runs on the Mac pool whenever
+  `USE_MAC` is `"true"`, without the dispatcher (it starts at the end of the run, so a free slot
+  at the start says nothing). Its cost is a Mac's turn: when all three Macs are busy it queues
+  behind them like any job, at most one shard's length, against the 8 to 12 minutes it queued
+  for a hosted runner on 31 December 2026. `USE_MAC = "false"` sends it back to GitHub with the
+  rest.
 - **Packages on RBPC.** The runners have the system packages installed (build-essential, libudev,
   ALSA, Mesa's Vulkan drivers, cmake, clang, lld, binaryen, Node, rustup), so the apt steps are
   skipped there (`runner.environment == 'self-hosted'`).
@@ -351,6 +370,35 @@ heavy jobs of every run they have room for: with free pools a code PR holds 11 h
 windows and docs build), each for less time, and when the pools are busy it holds up to 16 rather
 than wait. The docs-only row counts `changes`, `docs route` and `docs build`.
 
+#### FATE-159 part 2: fewer hosted jobs per PR
+
+On 31 December 2026 all 20 of the account's hosted runners were busy with about 100 jobs
+queued: some 12 open PRs each ran CI (19 jobs) and Docs (2). The jobs that hold a runner for
+seconds still wait their turn in that queue (`test (ubuntu-latest)` queued 8 to 12 minutes to run
+for 6 seconds). Part 2 takes three hosted jobs out of every code PR run:
+
+| Change | Hosted jobs saved per PR run | Where it went |
+| --- | --- | --- |
+| `test (ubuntu-latest)` runs on a Mac when `USE_MAC` is `"true"` | 1 | the Mac pool (a few seconds of shell) |
+| `docs build` moves into CI, dispatched by `changes`; `docs.yml` runs on `main` only | 1 (`docs route`), and `docs build` itself whenever a pool is free | the dispatcher's key `docs` |
+| `web isolation` and `web sign-in` are one job | 1, and one checkout and playwright install | the same hosted runner, after `wasm-threads` (neither check is on the critical path: on the runs below they ended 5 to 25 minutes before `perf`) |
+
+Jobs not merged, and why: `spacetime` with the web job (it would wait for `wasm` and
+`wasm-threads`, and `spacetime` is required); `golden` or `visual` into `release tools` (`perf`
+and `visual` need `release tools` to finish, so its job would end later and so would they); the
+two release builds into one (the FATE-145 shape this part of FATE-159 undid, a 41-minute critical
+path).
+
+Measured (hosted and self-hosted count the jobs that ran, CI and Docs together; minutes run from
+the first job's creation to the last job's end, so they include the queue):
+
+| Run | Hosted jobs | Self-hosted jobs | Wall-clock minutes | Minutes queued, all jobs |
+| --- | --- | --- | --- | --- |
+| Before: PR 294 at `8460fc7` (CI 52886993472, Docs 52886993493) | 21 | 0 | 76.6 | 256 |
+| Before: PR 276 at `f895a8a` (CI 52883497147, Docs 52883497299) | 20 | 1 (`lint`) | 81.8 | 319 |
+| Expected after, pools busy | 18 | 1 (the gate) | | |
+| Expected after, pools free (RBPC 4, Macs 3: 7 slots for 8 routable jobs) | 11 | 8 (7 routed, and the gate) | | |
+
 ## Visual check
 
 The sim tests and the goldens hash physics state, not pictures. When every aligned wheel drew a whole vehicle (FATE-37, the stacked pickups on the hosted playtest), all of them stayed green. The `visual` job looks at rendered frames:
@@ -420,9 +468,10 @@ Its second job, `activity soak` (FATE-67, the Phase 3 gate's row 8), runs `scrip
 
 The 30-player server load test (FATE-66) is `.github/workflows/load.yml`: every night at 04:30 UTC and on demand, always on `ubuntu-latest`. It fails when the server needs over 10% more CPU per tick than the last good night's build, which it runs on the same runner. See [Load testing](load-testing.md).
 
-A further workflow, `.github/workflows/docs.yml`, builds the site with
-`mkdocs build --strict` on every PR and push (`docs build`; any warning,
-including a broken link, fails it). On push to `main` it then
+The site is built with `mkdocs build --strict` (any warning, including a broken link, fails
+it) by `docs build`: on a pull request the CI job of that name, on `main` the
+`.github/workflows/docs.yml` job, both with the steps in `.github/actions/docs-build`
+(FATE-159). On push to `main` `docs.yml` then
 deploys the built site with `actions/upload-pages-artifact` and `actions/deploy-pages` (GitHub Pages is set to deploy from Actions; FATE-21 found the old `mkdocs gh-deploy` push to `gh-pages` was never served) to
 <https://raybello.github.io/fate/> (`docs deploy`). The docs toolchain is
 pinned in `docs/requirements.txt`.
