@@ -1,5 +1,8 @@
 //! Garage vehicles for tests, as the store would put them in a join token.
 
+// Not every test file uses all of it.
+#![allow(dead_code)]
+
 use fate_game::vehicle::{DriverInput, Vehicle, Vehicles};
 use fate_game::weapons::Armaments;
 use fate_meta::{

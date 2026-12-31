@@ -209,11 +209,20 @@ pub fn pump(clock: fn() -> f64, budget_ms: f64) {
     })
 }
 
-/// How many glbs are still being prepared.
+/// How many glbs are still being prepared. Takes in finished jobs: nothing
+/// may draw the model any more (a player's own vehicle took the scene
+/// one's place, FATE-60), and it would count as loading for good.
 pub fn preparing() -> usize {
     PREPARED.with(|cell| {
-        cell.borrow()
-            .values()
+        let mut map = cell.borrow_mut();
+        for entry in map.values_mut() {
+            if let Prep::Running(job) = entry
+                && let Some(d) = job.try_take()
+            {
+                *entry = Prep::Done(d.map(std::sync::Arc::new));
+            }
+        }
+        map.values()
             .filter(|p| matches!(p, Prep::Running(_) | Prep::Pending(_) | Prep::Slicing(_)))
             .count()
     })

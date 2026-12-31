@@ -160,6 +160,8 @@ sequenceDiagram
   S-->>C: JoinAccepted
 ```
 
+![A duel seen by both players: one in their sedan with a hood gun, the other in their police sedan](../assets/net/own-vehicles.jpg)
+
 `fate_game::match_vehicle` holds both steps. The server, every client and a replay call the same
 `bring`, so each world holds the same vehicle under the same network id. `Loadout` events come in the
 server's order and before `JoinAccepted`.
@@ -172,6 +174,8 @@ server's order and before `JoinAccepted`.
 | One with no weapon, where `armed_only` is set (Scrapyard Brawl) | The scene's vehicle | "… cannot play: it has no weapon, and this activity takes armed vehicles only" |
 | A wrecked one, an unknown class, a part where it does not fit, or an engine, tyre or other needed part missing | The scene's vehicle | "… cannot play:" and why |
 | Any, joining a match that already runs (`late_join`) | The scene's vehicle | "… stays home: the match is under way" |
+
+![The message a player reads when their vehicle has no weapon in Scrapyard Brawl](../assets/net/own-vehicle-refused.jpg)
 
 A vehicle that stays home cannot be lost: wrecking the stand-in is not reported as a wreck of it. If a
 player leaves before the start and somebody else takes the slot, they do not inherit the vehicle.
