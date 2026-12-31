@@ -216,6 +216,10 @@ A saved state holds bodies, not entities. When an entity got or lost its body af
 respawn, a husk or pickup cleared), the state no longer fits (`RewindState::fits`): the client
 skips that correction and takes the next one, from a newer snapshot.
 
+The client corrects at most once a frame, from the newest `OwnVehicleState` that arrived. One
+correction runs every tick since that state again, so correcting for each one that queued up in a
+slow frame made the next frame slower still, until a 12-player Brawl stopped drawing.
+
 ### Joining after the start
 
 An activity with `late_join: true` (`net_duel`, `net_open`, `net_trio`) takes new players while it
@@ -281,6 +285,9 @@ Tried and dropped, in wall-time runs (none moved the numbers beyond run-to-run n
       a full snapshot plus the edit log as separate messages.
 
 Not yet:
+- **A respawned vehicle is not followed.** The server gives it a new `NetId`, but the client maps
+  ids to vehicles once, at `JoinAccepted`. After a respawn in a networked Brawl the client keeps
+  comparing the server's state with the old wreck, and other players' new vehicles take no poses.
 - `OwnVehicleState` carries the chassis only, and a correction carries the part bodies with it.
 - The other players' inputs are unknown to a client, so in a contact it steps their vehicles on
   the hold input.
