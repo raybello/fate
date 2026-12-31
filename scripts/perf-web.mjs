@@ -54,6 +54,10 @@ const SCENES = [
   ["ford", "world.ford", 30],
   // The open world: shaped hills, valleys and mesas (FATE-128).
   ["sandbox", "world.sandbox", 30],
+  // The open world at night, and Scrapyard Brawl (FATE-128 motion). A
+  // fourth entry is added to the page's query.
+  ["sandbox_night", "world.sandbox", 30, "time=22.5"],
+  ["brawl", "activity.scrapyard_brawl", 30],
 ];
 
 // The starts `--startup` measures: the playtest build's title menu over
@@ -107,13 +111,13 @@ const index = [];
 const activeScenes = joinAddr
   ? [["net30", "server.yard30", fixedSeconds ? Number(fixedSeconds) : 15]]
   : SCENES;
-for (const [name, scene, sceneSeconds] of activeScenes) {
+for (const [name, scene, sceneSeconds, sceneQuery] of activeScenes) {
   const seconds = fixedSeconds ? Number(fixedSeconds) : sceneSeconds;
   if (!joinAddr && pick && !pick.includes(name)) continue;
   const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
   const logs = [];
   page.on("console", (m) => logs.push(m.text()));
-  let q = `?scene=${scene}&play=0&saves=off${backend === "webgl2" ? "&backend=webgl2" : ""}${query ? `&${query}` : ""}`;
+  let q = `?scene=${scene}&play=0&saves=off${backend === "webgl2" ? "&backend=webgl2" : ""}${query ? `&${query}` : ""}${sceneQuery ? `&${sceneQuery}` : ""}`;
   if (joinAddr) {
     q += `&join=${joinAddr}`;
     if (joinHash) q += `&hash=${joinHash}`;
