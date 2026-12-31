@@ -1,0 +1,13 @@
+// A landed supply drop pod (FATE-128 world loot cache): two charges. Its model
+// is split into the core and four petals (hinged at their feet); the boxes
+// are its collision.
+(
+    version: 1,
+    id: "cache.supply",
+    mesh: "assets/props/cache_supply/cache_supply.glb#cache_supply",
+    model: Some(("assets/props/cache_supply/cache_supply.glb", "cache_supply")),
+    salvage: Some((table: "salvage.supply", charges: 2)),
+    pieces: [
+        (name: "core", half: (0.65, 1.15, 0.65), offset: (0.0, 1.15, 0.0), mass: 400.0, break_impulse: None, colour: (0.45, 0.40, 0.36)),
+    ],
+)

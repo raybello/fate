@@ -10,7 +10,8 @@
 //! Map: the ground shaded by height (plains green, other biomes brown,
 //! water blue), the settlement (white square) and its safe ring, the tier
 //! rings (grey), nests (red), patrols (orange, with their loops) and hot
-//! zones (magenta), each sized by its most drones per fill.
+//! zones (magenta), each sized by its most drones per fill; loot caches as
+//! small squares (crates cyan, vans yellow, supply pods white).
 
 use std::fmt::Write as _;
 use std::io::BufWriter;
@@ -129,6 +130,33 @@ fn map(seed: u64, out: &str, size: f32, px: usize) {
         let r = 3 + a.tuning.count.1 as i32 / 2;
         disc(&mut img, a.pos, r, col);
     }
+    let caches = fate_game::world_caches::place(
+        f,
+        seed,
+        s,
+        &areas,
+        &pois(&g),
+        world_areas::worldgen_ground(&g),
+    );
+    for c in &caches {
+        let col = match f.caches.kinds[c.kind].kind {
+            fate_game::world_caches::CacheKind::Crate => [60, 230, 240],
+            fate_game::world_caches::CacheKind::Wreck => [250, 230, 60],
+            fate_game::world_caches::CacheKind::Supply => [255, 255, 255],
+        };
+        let (ci, cj) = to_px(c.pos.x, c.pos.z);
+        for dj in -2..=2 {
+            for di in -2..=2 {
+                let edge = di == -2 || di == 2 || dj == -2 || dj == 2;
+                put(
+                    &mut img,
+                    ci + di,
+                    cj + dj,
+                    if edge { [20, 20, 20] } else { col },
+                );
+            }
+        }
+    }
     let (ci, cj) = to_px(s.x, s.z);
     for dj in -5..=5 {
         for di in -5..=5 {
@@ -144,11 +172,12 @@ fn map(seed: u64, out: &str, size: f32, px: usize) {
         .expect("write the png");
     let by = |k| areas.iter().filter(|a| a.kind == k).count();
     println!(
-        "seed {seed}: {} areas ({} nests, {} patrols, {} hot zones) -> {out}",
+        "seed {seed}: {} areas ({} nests, {} patrols, {} hot zones), {} caches -> {out}",
         areas.len(),
         by(AreaKind::Nest),
         by(AreaKind::Patrol),
-        by(AreaKind::Hot)
+        by(AreaKind::Hot),
+        caches.len()
     );
 }
 
