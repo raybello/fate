@@ -125,9 +125,12 @@ pub mod keys {
     pub const SRC_FRAME: &str = "test.source.frame";
     /// Source: a solo enemy that (wrongly) rolls Rare; the store caps it.
     pub const SRC_SOLO_DRONE: &str = "test.source.solo_drone";
+    /// The starter kit's gun (`data/meta.ron`).
+    pub const STARTER_MG: &str = "weapon.mg_light_rapid";
     /// The fixture pickup's mounts: four wheels (the starter tyres from
-    /// `data/meta.ron`), two armour mounts and two light weapon mounts.
-    pub const SLOTS: [&str; 8] = [
+    /// `data/meta.ron`), two armour mounts and three light weapon mounts,
+    /// the last the starter gun's.
+    pub const SLOTS: [&str; 9] = [
         "ANCHOR_wheel_fl",
         "ANCHOR_wheel_fr",
         "ANCHOR_wheel_rl",
@@ -136,6 +139,7 @@ pub mod keys {
         "ANCHOR_armour_r",
         "ANCHOR_mount_bed",
         "ANCHOR_mount_roof",
+        "ANCHOR_mount_hood",
     ];
     /// Perks.
     pub const PERKS: [&str; 4] = ["perk.test.a", "perk.test.b", "perk.test.c", "perk.test.d"];
@@ -206,6 +210,7 @@ pub fn catalog() -> Catalog {
         part(keys::ARMOUR, ItemKind::Part, Some(armour)),
         part(keys::EXOTIC_ARMOUR, ItemKind::Part, Some(armour)),
         part(keys::EXOTIC_MG, ItemKind::Weapon, Some(weapon)),
+        part(keys::STARTER_MG, ItemKind::Weapon, Some(weapon)),
         // FATE-136: a part with no recipe but a material bill (an engine or a
         // body panel in the real data), and one with neither.
         ArchetypeDef {
@@ -225,7 +230,9 @@ pub fn catalog() -> Catalog {
         frame: ArchetypeId::of(keys::PICKUP_FRAME),
         slots: keys::SLOTS
             .iter()
-            .zip([tire, tire, tire, tire, armour, armour, weapon, weapon])
+            .zip([
+                tire, tire, tire, tire, armour, armour, weapon, weapon, weapon,
+            ])
             .map(|(a, k)| (MountSlot::of(a), k))
             .collect(),
         stock: vec![],
@@ -621,7 +628,8 @@ async fn starter_kit_once(c: &Ctx<'_>) -> Result<(), String> {
     let a = c.s.sign_in(cred.clone()).await.map_err(|e| e.to_string())?;
     let kit = &c.h.rules().file.starter;
     let inv = c.inv(&a).await?;
-    let want_items = kit.items.len() + kit.fitted.len() + 1; // + the frame
+    let fitted = kit.fitted.len() + kit.weapons.len();
+    let want_items = kit.items.len() + fitted + 1; // + the frame
     ensure!(
         inv.items.len() == want_items,
         "starter items: {} != {want_items}",
@@ -638,7 +646,7 @@ async fn starter_kit_once(c: &Ctx<'_>) -> Result<(), String> {
     }
     let garage = c.s.garage(&a).await.map_err(|e| e.to_string())?;
     ensure!(
-        garage.len() == 1 && garage[0].fitted.len() == kit.fitted.len(),
+        garage.len() == 1 && garage[0].fitted.len() == fitted,
         "starter garage {garage:?}"
     );
     let b = c.s.sign_in(cred).await.map_err(|e| e.to_string())?;

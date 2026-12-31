@@ -289,6 +289,40 @@ pub fn model_files(root: &Path) -> Vec<(std::path::PathBuf, &'static str)> {
     out
 }
 
+/// Every glb under `assets/` that [`model_files`] does not list, so the
+/// mesh review would never see it, except the Blender sources under
+/// `assets/source/`, which nothing streams. A model in a new folder fails
+/// `asset-check --all` until its folder is a [`MODEL_DIRS`] entry with a
+/// class, and so with a LOD chain.
+pub fn unreviewed_models(root: &Path) -> Vec<String> {
+    let reviewed: std::collections::BTreeSet<_> =
+        model_files(root).into_iter().map(|(p, _)| p).collect();
+    let mut out = Vec::new();
+    let mut stack = vec![root.join("assets")];
+    while let Some(dir) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for e in rd.filter_map(Result::ok) {
+            let p = e.path();
+            if p.is_dir() {
+                if p != root.join("assets/source") {
+                    stack.push(p);
+                }
+            } else if p.extension().is_some_and(|x| x == "glb") && !reviewed.contains(&p) {
+                out.push(
+                    p.strip_prefix(root)
+                        .unwrap_or(&p)
+                        .to_string_lossy()
+                        .replace('\\', "/"),
+                );
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
 /// The mesh review (FATE-127): every render mesh of every model has been
 /// through `fate-tools mesh-opt` at its current version and has the LOD
 /// chain `data/model_lods.ron` asks for, and the model is
@@ -323,6 +357,9 @@ pub struct MeshReview {
     pub acmr: (f64, f64),
     /// File size, bytes.
     pub bytes: u64,
+    /// File size with every LOD chain taken out, bytes: what the model
+    /// would weigh without them.
+    pub bytes_without_lods: u64,
     /// Render meshes, hull meshes and anchors (the node tree).
     pub tree: (u32, u32, u32),
     /// The full model and each LOD.
@@ -344,6 +381,8 @@ fn review(
         }
     };
     r.bytes = bytes.len() as u64;
+    r.bytes_without_lods =
+        crate::mesh_opt::add_lods(&bytes, &[], lods, 1.05).map_or(r.bytes, |b| b.len() as u64);
     let (doc, _) = match crate::mesh_opt::chunks(&bytes) {
         Ok(x) => x,
         Err(e) => {
@@ -403,6 +442,44 @@ fn review(
         ));
     }
     r
+}
+
+/// Totals over the mesh review, for its report.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct MeshTotals {
+    /// Models.
+    pub models: usize,
+    /// Triangles before and after the flow (render meshes, full level).
+    pub triangles: (u64, u64),
+    /// Triangles at each level from the full one, summed over the models
+    /// that have it; a model without the level counts with its last.
+    pub levels: Vec<u64>,
+    /// File bytes without and with the LOD chains.
+    pub bytes: (u64, u64),
+}
+
+/// Sums `reviews`.
+pub fn mesh_totals(reviews: &[(String, MeshReview)]) -> MeshTotals {
+    let mut t = MeshTotals {
+        models: reviews.len(),
+        ..Default::default()
+    };
+    let depth = reviews.iter().map(|(_, r)| r.lods.len()).max().unwrap_or(0);
+    t.levels = vec![0; depth];
+    for (_, r) in reviews {
+        t.triangles.0 += r.triangles.0;
+        t.triangles.1 += r.triangles.1;
+        t.bytes.0 += r.bytes_without_lods;
+        t.bytes.1 += r.bytes;
+        for (i, l) in t.levels.iter_mut().enumerate() {
+            *l += r
+                .lods
+                .get(i)
+                .or(r.lods.last())
+                .map_or(r.triangles.1, |s| s.triangles);
+        }
+    }
+    t
 }
 
 /// Parses a manifest. `bed_floor_y` may be a bare number (implicit `Some`).
@@ -978,6 +1055,63 @@ mod tests {
 
     fn run(g: &gltf::Gltf, len: u64, m: &AssetManifest, b: &VehicleBudget) -> Report {
         check(&g.document, g.blob.as_deref().unwrap_or(&[]), len, m, b)
+    }
+
+    #[test]
+    fn every_streamed_model_is_reviewed_and_the_totals_sum() {
+        let r = root();
+        assert_eq!(unreviewed_models(&r), Vec::<String>::new());
+        // A glb outside the model folders is caught.
+        let dir = std::env::temp_dir().join(format!("fate-unreviewed-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("assets/world/rock")).expect("dir");
+        std::fs::create_dir_all(dir.join("assets/source")).expect("dir");
+        std::fs::write(dir.join("assets/world/rock/rock.glb"), b"glb").expect("write");
+        std::fs::write(dir.join("assets/source/rock.glb"), b"glb").expect("write");
+        assert_eq!(unreviewed_models(&dir), vec!["assets/world/rock/rock.glb"]);
+        std::fs::remove_dir_all(&dir).expect("clean");
+
+        let review = |full, l1, without, with| MeshReview {
+            triangles: (full * 2, full),
+            bytes: with,
+            bytes_without_lods: without,
+            lods: [full, l1]
+                .into_iter()
+                .map(|triangles| crate::mesh_opt::LodStats {
+                    triangles,
+                    deviation_m: 0.0,
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let mut small = review(10, 10, 100, 100);
+        small.lods.truncate(1);
+        let t = mesh_totals(&[
+            ("a".into(), review(1000, 400, 5000, 5600)),
+            ("b".into(), small),
+        ]);
+        assert_eq!(t.models, 2);
+        assert_eq!(t.triangles, (2020, 1010));
+        assert_eq!(
+            t.levels,
+            vec![1010, 410],
+            "a model without a level counts its last"
+        );
+        assert_eq!(t.bytes, (5100, 5700));
+        // The real chain makes files larger, never smaller.
+        let pickup = &check_meshes(
+            &r,
+            &parse_budgets(
+                &std::fs::read_to_string(r.join("data/asset_budgets.ron")).expect("budgets"),
+                "asset_budgets.ron",
+            )
+            .expect("budgets"),
+        )
+        .into_iter()
+        .find(|(n, _)| n.ends_with("pickup.glb"))
+        .expect("pickup")
+        .1;
+        assert!(pickup.bytes_without_lods < pickup.bytes);
+        assert!(pickup.lods.len() > 1);
     }
 
     #[test]

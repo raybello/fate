@@ -23,7 +23,7 @@ use std::process::ExitCode;
 use anyhow::{Context, Result, bail};
 use fate_tools::{asset_check, docs_gen, perf};
 
-const USAGE: &str = "usage: fate-tools docs-gen [--check] [--root <repo>]\n       fate-tools credits-check [--root <repo>]\n       fate-tools credits-gen [--root <repo>]\n       fate-tools vfx-capture <id>... | --all\n       fate-tools cutscene-preview <id> [--at <s>] [--screenshot <png>]\n       fate-tools mission-capture [--out <dir>]\n       fate-tools icon-import [--src <dir>]\n       fate-tools visual-check <frames-dir> [--refs <dir>] [--diffs <dir>]\n       fate-tools budget-check <json> <perf-budgets.toml> <section.key>[=field]...\n       fate-tools asset-check <file.glb> <manifest.ron> [--budgets <asset_budgets.ron>]\n       fate-tools asset-check --all [--root <repo>] [--budgets <asset_budgets.ron>]\n       fate-tools mesh-opt (--all | <file.glb>...) [--root <repo>] [--budgets <asset_budgets.ron>]\n       fate-tools perf-check <report.json>... <perf-budgets.toml> [--wasm <file>] [--docs-build-s <s>] [--mesh-json <json>] [--mesh-wasm-json <json>] [--dig-json <json>] [--gen-json <json>] [--cargo-json <json>] [--hollow-json <json>] [--abilities-json <json>] [--fleet30-json <json>]... [--projectiles-json <json>] [--garage-json <json>] [--water-json <json>] [--calib-json <json>] [--baseline <json>] [--out <json>]\n       fate-tools pak <out-dir> [--volume-kib <N>] [--sim <dir>] [--root <repo>] [--list]\n       fate-tools calibrate [--out <json>]\n       fate-tools balance loot --table <source> [--runs N] [--pity] [--score S]\n       fate-tools balance craft --archetype <id> [--rarity <tier>]\n       fate-tools admin (audit --account <N> [--since <ms>] | revert --request-id <R> | dupe-scan | register-server --server-id <N> --role activity|world|orchestrator --key <file> | allow-issuer --issuer <url> [--refuse]) --url <server> --db <database> --token <token>\n       fate-tools admin replay-report <report.bin>... --url <server> --db <database>\n       fate-tools orchestrator --server-id <N> --key <file> --activity-server-id <N> [--report-key <file> --spool <dir>] --host <address> --url <server> --db <database> [--cert <pem> --cert-key <pem>] [--server-bin <path>] [--min-players <N>]\n       fate-tools dev-match [--lobby <addr>] [--rival <activity>] [--server-bin <path>] [--dir <dir>]\n       fate-tools replay verify <match.fatereplay>";
+const USAGE: &str = "usage: fate-tools docs-gen [--check] [--root <repo>]\n       fate-tools credits-check [--root <repo>]\n       fate-tools credits-gen [--root <repo>]\n       fate-tools vfx-capture <id>... | --all\n       fate-tools cutscene-preview <id> [--at <s>] [--screenshot <png>]\n       fate-tools mission-capture [--out <dir>]\n       fate-tools icon-import [--src <dir>]\n       fate-tools visual-check <frames-dir> [--refs <dir>] [--diffs <dir>]\n       fate-tools budget-check <json> <perf-budgets.toml> <section.key>[=field]...\n       fate-tools asset-check <file.glb> <manifest.ron> [--budgets <asset_budgets.ron>]\n       fate-tools asset-check --all [--root <repo>] [--budgets <asset_budgets.ron>] [--pak-sizes]\n       fate-tools mesh-opt (--all | <file.glb>...) [--root <repo>] [--budgets <asset_budgets.ron>]\n       fate-tools perf-check <report.json>... <perf-budgets.toml> [--wasm <file>] [--docs-build-s <s>] [--mesh-json <json>] [--mesh-wasm-json <json>] [--dig-json <json>] [--gen-json <json>] [--cargo-json <json>] [--hollow-json <json>] [--abilities-json <json>] [--fleet30-json <json>]... [--projectiles-json <json>] [--garage-json <json>] [--water-json <json>] [--calib-json <json>] [--baseline <json>] [--out <json>]\n       fate-tools pak <out-dir> [--volume-kib <N>] [--sim <dir>] [--root <repo>] [--list]\n       fate-tools calibrate [--out <json>]\n       fate-tools balance loot --table <source> [--runs N] [--pity] [--score S]\n       fate-tools balance craft --archetype <id> [--rarity <tier>]\n       fate-tools admin (audit --account <N> [--since <ms>] | revert --request-id <R> | dupe-scan | register-server --server-id <N> --role activity|world|orchestrator --key <file> | allow-issuer --issuer <url> [--refuse]) --url <server> --db <database> --token <token>\n       fate-tools admin replay-report <report.bin>... --url <server> --db <database>\n       fate-tools orchestrator --server-id <N> --key <file> --activity-server-id <N> [--report-key <file> --spool <dir>] --host <address> --url <server> --db <database> [--cert <pem> --cert-key <pem>] [--server-bin <path>] [--min-players <N>]\n       fate-tools dev-match [--lobby <addr>] [--rival <activity>] [--server-bin <path>] [--dir <dir>]\n       fate-tools replay verify <match.fatereplay>";
 
 fn main() -> ExitCode {
     match run(std::env::args().skip(1).collect()) {
@@ -263,9 +263,11 @@ fn asset_check_cmd(args: Vec<String>) -> Result<ExitCode> {
     let mut root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut budgets = None;
     let mut all = false;
+    let mut pak_sizes = false;
     let mut it = args.into_iter();
     while let Some(a) = it.next() {
         match a.as_str() {
+            "--pak-sizes" => pak_sizes = true,
             "--budgets" => {
                 budgets = Some(PathBuf::from(it.next().context("--budgets needs a path")?))
             }
@@ -319,6 +321,16 @@ fn asset_check_cmd(args: Vec<String>) -> Result<ExitCode> {
                 mesh_failed += 1;
             }
         }
+        // Every streamed model is one the review saw, so has its chain.
+        let unreviewed = asset_check::unreviewed_models(&root);
+        for p in &unreviewed {
+            eprintln!(
+                "  FAIL {p}: a model outside the model folders ({}), so with no class and no LOD chain",
+                asset_check::MODEL_DIRS.map(|(d, _)| d).join(", ")
+            );
+        }
+        mesh_failed += unreviewed.len();
+        print_mesh_totals(&root, &reviews, pak_sizes)?;
         println!(
             "asset-check --all: {} models through the mesh flow, {mesh_failed} failed",
             reviews.len()
@@ -432,6 +444,76 @@ fn mesh_opt_cmd(args: Vec<String>) -> Result<ExitCode> {
 }
 
 /// Each coarser level's triangles and deviation.
+/// The review's totals: triangles at each level and download size with
+/// and without the LOD chains; with `pak` also as packed in fate.pak
+/// (zstd at the release level, which takes a while).
+fn print_mesh_totals(
+    root: &std::path::Path,
+    reviews: &[(String, asset_check::MeshReview)],
+    pak: bool,
+) -> Result<()> {
+    let t = asset_check::mesh_totals(reviews);
+    let mb = |b: u64| b as f64 / 1_048_576.0;
+    let pct = |a: u64, b: u64| (b as f64 / a.max(1) as f64 - 1.0) * 100.0;
+    println!();
+    println!("Totals over {} models:", t.models);
+    println!(
+        "- triangles, full level: {} imported, {} after the flow",
+        t.triangles.0, t.triangles.1
+    );
+    let levels: Vec<String> = t
+        .levels
+        .iter()
+        .enumerate()
+        .map(|(i, n)| {
+            format!(
+                "{} {n} ({:.0} %)",
+                match i {
+                    0 => "full".to_string(),
+                    i if i > 3 => format!("LOD{i} (far versions)"),
+                    i => format!("LOD{i}"),
+                },
+                *n as f64 / t.levels[0].max(1) as f64 * 100.0
+            )
+        })
+        .collect();
+    println!("- triangles by level: {}", levels.join(", "));
+    println!(
+        "- glb bytes: {:.2} MB without LOD chains, {:.2} MB with ({:+.1} %)",
+        mb(t.bytes.0),
+        mb(t.bytes.1),
+        pct(t.bytes.0, t.bytes.1)
+    );
+    if pak {
+        let (mut without, mut with) = (0u64, 0u64);
+        let packed = |path: &str, raw: Vec<u8>| -> Result<u64> {
+            let b = fate_pak::build::build(
+                vec![(path.to_string(), raw)],
+                None,
+                fate_pak::build::LEVEL,
+            )?;
+            Ok(b.index.entries.iter().map(|e| u64::from(e.stored)).sum())
+        };
+        let lods = fate_core::lods::ModelLods::builtin();
+        for (name, _) in reviews {
+            let bytes = std::fs::read(root.join(name))?;
+            let bare = fate_tools::mesh_opt::add_lods(&bytes, &[], lods, 1.05)
+                .map_err(anyhow::Error::msg)?;
+            without += packed(name, bare)?;
+            with += packed(name, bytes)?;
+        }
+        println!(
+            "- download (fate.pak, zstd {}): {:.2} MB without LOD chains, {:.2} MB with ({:+.1} %)",
+            fate_pak::build::LEVEL,
+            mb(without),
+            mb(with),
+            pct(without, with)
+        );
+    }
+    println!();
+    Ok(())
+}
+
 fn lod_cells(lods: &[fate_tools::mesh_opt::LodStats]) -> String {
     lods.iter()
         .skip(1)
