@@ -24,7 +24,8 @@ workspace = true
 fate-core.workspace = true
 fate-world.workspace = true
 fate-game.workspace = true
-fate-net.workspace = true
+fate-net = { workspace = true, features = ["game"] }
+fate-transport.workspace = true
 fate-replay.workspace = true
 fate-meta.workspace = true
 fate-meta-memory.workspace = true
