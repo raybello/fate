@@ -228,6 +228,7 @@ impl<'a, M: Machine> Orchestrator<'a, M> {
                     vehicle: p.vehicle,
                     team: p.team,
                     exp_ms,
+                    brought: p.brought.clone(),
                 };
                 let auth = self.key.sign(&signing::join_token(&token));
                 (p.account, wire::encode(&SignedToken { token, auth }))

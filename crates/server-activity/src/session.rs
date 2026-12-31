@@ -1,6 +1,9 @@
 //! Who sits in which player slot, and slots kept for players who dropped.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
+
+use fate_meta::BroughtVehicle;
 
 use crate::link::ConnId;
 
@@ -10,12 +13,14 @@ pub struct Token(pub u64);
 
 /// What a checked join token lets a connection do. [`crate::door::Door`] makes
 /// one from the bytes a client presents.
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Pass {
     /// Who.
     pub token: Token,
     /// The vehicle they bring, by its id in the meta store.
     pub vehicle: Option<u64>,
+    /// What that vehicle is and carries, as the store had it.
+    pub brought: Option<Arc<BroughtVehicle>>,
     /// The team they were drafted into, if the activity has teams.
     pub team: Option<u8>,
     /// Good for a first join: the join token had not expired. A player who
@@ -29,6 +34,7 @@ impl Pass {
         Self {
             token: Token(id),
             vehicle: None,
+            brought: None,
             team: None,
             fresh: true,
         }
@@ -141,7 +147,7 @@ impl Sessions {
     pub fn join(
         &mut self,
         conn: ConnId,
-        pass: Pass,
+        pass: &Pass,
         tick: u32,
         open: bool,
     ) -> Result<(Joined, Option<ConnId>), Refusal> {
@@ -212,6 +218,7 @@ mod tests {
         Pass {
             token: Token(id),
             vehicle: None,
+            brought: None,
             team: None,
             fresh: true,
         }
@@ -228,12 +235,12 @@ mod tests {
     #[test]
     fn a_dropped_player_gets_their_slot_back_within_the_grace() {
         let mut s = sessions(2);
-        assert_eq!(slot(s.join(ConnId(1), A, 0, true)), 0);
-        assert_eq!(slot(s.join(ConnId(2), B, 0, true)), 1);
+        assert_eq!(slot(s.join(ConnId(1), &A, 0, true)), 0);
+        assert_eq!(slot(s.join(ConnId(2), &B, 0, true)), 1);
         assert_eq!(s.lost(ConnId(1), 50), Some(0));
         assert_eq!((s.connected(), s.occupied()), (1, 2));
         assert!(s.expire(149).is_empty());
-        let (j, replaced) = s.join(ConnId(3), A, 149, false).expect("in time");
+        let (j, replaced) = s.join(ConnId(3), &A, 149, false).expect("in time");
         assert_eq!((j.slot, j.rejoined, replaced), (0, true, None));
         assert!(s.expire(1000).is_empty(), "a connected slot never expires");
     }
@@ -241,26 +248,26 @@ mod tests {
     #[test]
     fn a_slot_is_given_up_when_the_grace_ends() {
         let mut s = sessions(1);
-        s.join(ConnId(1), A, 0, true).expect("joins");
+        s.join(ConnId(1), &A, 0, true).expect("joins");
         s.lost(ConnId(1), 50);
         assert_eq!(s.expire(150), [0]);
-        assert_eq!(s.join(ConnId(2), A, 150, false), Err(Refusal::Started));
+        assert_eq!(s.join(ConnId(2), &A, 150, false), Err(Refusal::Started));
         assert_eq!(s.occupied(), 0);
     }
 
     #[test]
     fn a_kept_slot_is_not_given_to_somebody_else() {
         let mut s = sessions(1);
-        s.join(ConnId(1), A, 0, true).expect("joins");
+        s.join(ConnId(1), &A, 0, true).expect("joins");
         s.lost(ConnId(1), 0);
-        assert_eq!(s.join(ConnId(2), B, 1, true), Err(Refusal::Full));
+        assert_eq!(s.join(ConnId(2), &B, 1, true), Err(Refusal::Full));
     }
 
     #[test]
     fn a_second_connection_takes_over_the_first() {
         let mut s = sessions(2);
-        s.join(ConnId(1), A, 0, true).expect("joins");
-        let (j, replaced) = s.join(ConnId(2), A, 5, false).expect("takes over");
+        s.join(ConnId(1), &A, 0, true).expect("joins");
+        let (j, replaced) = s.join(ConnId(2), &A, 5, false).expect("takes over");
         assert_eq!((j.slot, replaced), (0, Some(ConnId(1))));
         assert_eq!(s.lost(ConnId(1), 6), None, "the old one owns nothing");
         assert_eq!(s.connected(), 1);
@@ -270,15 +277,15 @@ mod tests {
     fn a_token_is_good_for_one_slot_and_expires() {
         let mut s = sessions(2);
         let late = Pass { fresh: false, ..A };
-        assert_eq!(s.join(ConnId(1), late, 0, true), Err(Refusal::Expired));
-        s.join(ConnId(1), A, 0, true).expect("in time");
+        assert_eq!(s.join(ConnId(1), &late, 0, true), Err(Refusal::Expired));
+        s.join(ConnId(1), &A, 0, true).expect("in time");
         s.lost(ConnId(1), 10);
         // Coming back within the grace needs no fresh token.
-        let (j, _) = s.join(ConnId(2), late, 50, true).expect("their slot");
+        let (j, _) = s.join(ConnId(2), &late, 50, true).expect("their slot");
         assert!(j.rejoined);
         s.lost(ConnId(2), 60);
         s.expire(160);
-        assert_eq!(s.join(ConnId(3), A, 161, true), Err(Refusal::Expired));
+        assert_eq!(s.join(ConnId(3), &A, 161, true), Err(Refusal::Expired));
     }
 
     #[test]
@@ -288,16 +295,16 @@ mod tests {
             team: Some(team),
             ..pass(id)
         };
-        assert_eq!(slot(s.join(ConnId(1), on(1, 1), 0, true)), 2);
-        assert_eq!(slot(s.join(ConnId(2), on(2, 0), 0, true)), 0);
-        assert_eq!(slot(s.join(ConnId(3), on(3, 1), 0, true)), 3);
-        assert_eq!(s.join(ConnId(4), on(4, 1), 0, true), Err(Refusal::Full));
+        assert_eq!(slot(s.join(ConnId(1), &on(1, 1), 0, true)), 2);
+        assert_eq!(slot(s.join(ConnId(2), &on(2, 0), 0, true)), 0);
+        assert_eq!(slot(s.join(ConnId(3), &on(3, 1), 0, true)), 3);
+        assert_eq!(s.join(ConnId(4), &on(4, 1), 0, true), Err(Refusal::Full));
     }
 
     #[test]
     fn strangers_cannot_join_a_running_match() {
         let mut s = sessions(2);
-        s.join(ConnId(1), A, 0, true).expect("joins");
-        assert_eq!(s.join(ConnId(2), C, 9, false), Err(Refusal::Started));
+        s.join(ConnId(1), &A, 0, true).expect("joins");
+        assert_eq!(s.join(ConnId(2), &C, 9, false), Err(Refusal::Started));
     }
 }

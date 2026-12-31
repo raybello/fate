@@ -50,8 +50,14 @@
 //! clock (bincode, standard)      Vec of (tick u32, ClockChange)
 //! ```
 //!
+//! Version 7 (FATE-60) appends the vehicles players brought, when any did:
+//!
+//! ```text
+//! loadouts (bincode, standard)   Vec of (tick u32, slot u8, Loadout)
+//! ```
+//!
 //! Version 5 is the replay viewer's (lag-compensation rewinds, after the match
-//! log); this build does not read it, and version 6 keeps its place.
+//! log); this build does not read it, and versions 6 and 7 keep its place.
 //!
 //! Every other recording keeps its version and its bytes.
 
@@ -61,6 +67,7 @@ use bevy_ecs::world::World;
 use bincode::config::{Configuration, standard};
 use fate_core::InputFrame;
 use fate_game::activity::MatchClock;
+use fate_game::garage::Loadout;
 use fate_game::terrain::TerrainEvent;
 use serde::{Deserialize, Serialize};
 
@@ -77,10 +84,12 @@ pub const INTERNAL_DEPS: &[&str] = &[
 
 /// File magic.
 pub const MAGIC: &[u8; 8] = b"FATEREPL";
-/// Newest format version: 6 adds the match clock (FATE-64); 4 adds the match
+/// Newest format version: 7 adds the players' own vehicles (FATE-60); 6 adds the match clock (FATE-64); 4 adds the match
 /// log (FATE-64); 3 adds `InputFrame::aim_range` (FATE-143); 2 adds terrain
 /// events (FATE-29).
-pub const VERSION: u16 = 6;
+pub const VERSION: u16 = 7;
+/// Version with the match clock and no players' vehicles.
+pub const VERSION_CLOCK: u16 = 6;
 /// The replay viewer's version (lag-compensation rewinds), not read here.
 const VERSION_REWINDS: u16 = 5;
 /// Version with the match log and no match clock.
@@ -147,7 +156,7 @@ pub enum ReplayError {
     BadMagic,
     /// The file was written by a different format version.
     #[error(
-        "unsupported replay format version {found} (this build reads versions 1 to 4 and {VERSION})"
+        "unsupported replay format version {found} (this build reads versions 1 to 4 and {VERSION_CLOCK} to {VERSION})"
     )]
     Version {
         /// Version found in the file.
@@ -250,6 +259,9 @@ pub struct Replay {
     /// The server's match clock (version 6): the clock as set before a tick,
     /// for each tick it changed, in tick order.
     pub clock: Vec<(u32, ClockChange)>,
+    /// The vehicles players brought (version 7): built before a tick, for a
+    /// slot, in the server's order.
+    pub loadouts: Vec<(u32, u8, Loadout)>,
 }
 
 /// The [`MatchClock`]'s fields as the server set them. The simulation's
@@ -296,8 +308,10 @@ impl Replay {
             .frames
             .iter()
             .any(|f| f.inputs.iter().any(|i| i.aim_range != 0));
-        let version = if !self.clock.is_empty() {
+        let version = if !self.loadouts.is_empty() {
             VERSION
+        } else if !self.clock.is_empty() {
+            VERSION_CLOCK
         } else if self.match_log.is_some() {
             VERSION_MATCH_LOG
         } else if has_aim_range {
@@ -355,10 +369,13 @@ impl Replay {
             raw.extend_from_slice(&n.to_le_bytes());
             raw.extend(b);
         }
-        if version >= VERSION {
+        if version >= VERSION_CLOCK {
             // Version 5's rewinds: none.
             raw.extend_from_slice(&0u32.to_le_bytes());
             raw.extend(bincode::serde::encode_to_vec(&self.clock, cfg()).map_err(enc)?);
+        }
+        if version >= VERSION {
+            raw.extend(bincode::serde::encode_to_vec(&self.loadouts, cfg()).map_err(enc)?);
         }
         Ok(zstd::encode_all(raw.as_slice(), ZSTD_LEVEL)?)
     }
@@ -455,7 +472,7 @@ impl Replay {
             match_log = Some(log);
         }
         let mut clock = Vec::new();
-        if version >= VERSION {
+        if version >= VERSION_CLOCK {
             let n = raw.get(pos..pos + 4).ok_or_else(short)?;
             if n != [0; 4] {
                 return Err(ReplayError::Corrupt(
@@ -469,6 +486,14 @@ impl Replay {
             pos += n;
             clock = c;
         }
+        let mut loadouts = Vec::new();
+        if version >= VERSION {
+            let (l, n): (Vec<(u32, u8, Loadout)>, usize) =
+                bincode::serde::decode_from_slice(raw.get(pos..).ok_or_else(short)?, cfg())
+                    .map_err(dec)?;
+            pos += n;
+            loadouts = l;
+        }
         if pos != raw.len() {
             return Err(ReplayError::Corrupt(format!(
                 "{} trailing bytes",
@@ -481,6 +506,7 @@ impl Replay {
             events,
             match_log,
             clock,
+            loadouts,
         })
     }
 
@@ -501,6 +527,16 @@ impl Replay {
             clock.players = c.players as usize;
             clock.over = c.over;
         }
+    }
+
+    /// Builds the vehicles players brought on tick `tick`, as the server
+    /// did; call it before that tick.
+    pub fn apply_loadouts(&self, world: &mut World, tick: u32) -> Result<(), ReplayError> {
+        for (_, slot, l) in self.loadouts.iter().filter(|(t, ..)| *t == tick) {
+            fate_game::match_vehicle::bring(world, usize::from(*slot), l)
+                .map_err(|e| ReplayError::Corrupt(format!("the vehicle of slot {slot}: {e}")))?;
+        }
+        Ok(())
     }
 
     /// The terrain events at `tick`.
@@ -543,6 +579,7 @@ impl Recorder {
                 events: Vec::new(),
                 match_log: None,
                 clock: Vec::new(),
+                loadouts: Vec::new(),
             },
             last: None,
             last_tick: None,
@@ -597,6 +634,12 @@ impl Recorder {
             };
             self.replay.clock.push((tick, change));
         }
+    }
+
+    /// Records the vehicle the player in `slot` brought, built before tick
+    /// `tick`.
+    pub fn record_loadout(&mut self, tick: u32, slot: u8, loadout: &Loadout) {
+        self.replay.loadouts.push((tick, slot, loadout.clone()));
     }
 
     /// Logs a checkpoint, if this is a match replay.
@@ -748,6 +791,7 @@ mod tests {
             events: vec![],
             match_log: None,
             clock: vec![],
+            loadouts: vec![],
         };
         let mut raw = Vec::new();
         zstd::Decoder::new(replay.to_bytes().unwrap().as_slice())
@@ -918,6 +962,7 @@ mod tests {
             events: Vec::new(),
             match_log: None,
             clock: Vec::new(),
+            loadouts: Vec::new(),
         };
         let b_v1 = r_v1.to_bytes().unwrap();
         assert_eq!(Replay::from_bytes(&b_v1).unwrap(), r_v1);
@@ -938,6 +983,7 @@ mod tests {
             events: Vec::new(),
             match_log: None,
             clock: Vec::new(),
+            loadouts: Vec::new(),
         };
         let b_v3 = r_v3.to_bytes().unwrap();
         assert_eq!(Replay::from_bytes(&b_v3).unwrap(), r_v3);

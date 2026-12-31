@@ -18,7 +18,7 @@ builds snapshots with it, and the client decodes them for prediction
 | `messages` | The 9-byte header, `Input`, `Ping`, `TimeSync`, `OwnVehicleState`, the `NetMessage` trait. |
 | `snapshot` | `Snapshot` parts and views. |
 | `session` | `ServerConn` (per client: baseline ring, priority accumulator, input queue) and `ClientConn`. |
-| `events` | Reliable events, the build hash and the `Join` check. Protocol version 3 added `WorldState`: the world, in pieces, for a player who joins after the start (FATE-57). |
+| `events` | Reliable events, the build hash and the `Join` check. Protocol version 3 added `WorldState`: the world, in pieces, for a player who joins after the start (FATE-57). Version 4 added `Loadout`, the [vehicle a player brings](matchmaking.md#the-vehicle-a-player-brings), and `Notice`, a line for one player to read (FATE-60). |
 | `sim_link` | A seeded link with latency, jitter, loss and duplicates. |
 | `synth` | The synthetic 30-vehicle match for the benchmark, the size tests and the charts. |
 

@@ -1,6 +1,7 @@
 //! The authoritative tick.
 
-use std::collections::BTreeSet;
+use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -10,7 +11,10 @@ use fate_core::{InputFrame, TICK_HZ};
 use fate_game::activity::{self, ActivityDef, MatchClock};
 use fate_game::brawl::BrawlRun;
 use fate_game::damage::VehicleWrecked;
+use fate_game::garage::Loadout;
+use fate_game::garage::store::Keys;
 use fate_game::lag_comp::{LagHistory, LagRewind};
+use fate_game::match_vehicle;
 use fate_game::quarry::QuarryRun;
 use fate_game::replicate::{NetIds, replica_hashes, replicas};
 use fate_game::sim_host::SimHost;
@@ -24,7 +28,7 @@ use crate::input_queue::{InputQueue, InputStats};
 use crate::lagcomp::LagComp;
 use crate::lifecycle::EndReason;
 use crate::lifecycle::{Census, Lifecycle, Phase, ticks};
-use crate::link::{Link, LinkEvent, Reply, Snapshot};
+use crate::link::{Link, LinkEvent, Reply, SlotLoadout, Snapshot};
 use crate::metrics::{Sample, Shared};
 use crate::rules::{ActivityEvent, ActivityRules, MatchResults, Party, PlayerResult, rules_for};
 use crate::session::{Pass, Refusal, Sessions, Slot, Token};
@@ -89,6 +93,16 @@ pub struct ActivityServer {
     seats: Vec<Option<Pass>>,
     started: Option<u32>,
     ended: Option<(u32, EndReason)>,
+    /// The vehicles players brought, in the order they were built.
+    loadouts: Arc<Vec<SlotLoadout>>,
+    /// The scene's vehicle of each slot whose vehicle was replaced, for the
+    /// next player if that one leaves before the start.
+    scene_vehicles: BTreeMap<usize, Loadout>,
+    /// Slots whose player brought a vehicle and drives another: losing that
+    /// one costs them nothing.
+    stand_ins: BTreeSet<usize>,
+    /// Only armed vehicles may enter.
+    armed_only: bool,
     /// How long each tick took.
     pub times: TickTimes,
 }
@@ -107,7 +121,8 @@ pub struct Standing {
     /// Still connected at the end.
     pub connected: bool,
     /// The vehicle they brought was wrecked during the match. (It is their
-    /// first; every later one is a stand-in.)
+    /// first; every later one is a stand-in, and so is the first when the
+    /// one they brought could not play.)
     pub wrecked: bool,
     /// The vehicle they brought, by its id in the meta store.
     pub vehicle: Option<u64>,
@@ -198,6 +213,10 @@ impl ActivityServer {
             seats: vec![None; players],
             started: None,
             ended: None,
+            loadouts: Arc::default(),
+            scene_vehicles: BTreeMap::new(),
+            stand_ins: BTreeSet::new(),
+            armed_only: def.brawl.as_ref().is_some_and(|b| b.armed_only),
             times: TickTimes::default(),
         })
     }
@@ -378,7 +397,8 @@ impl ActivityServer {
         for e in wrecks(world, &mut self.wrecks, t) {
             if playing {
                 let ActivityEvent::Wrecked { victim, .. } = &e;
-                self.wrecked.extend(victim.slot);
+                self.wrecked
+                    .extend(victim.slot.filter(|s| !self.stand_ins.contains(s)));
                 self.rules.on_event(&e);
             }
         }
@@ -433,6 +453,7 @@ impl ActivityServer {
                 wrecked,
                 world: std::mem::take(&mut self.world_wanted)
                     .then(|| Arc::new(fate_game::rewind::capture_world(world))),
+                loadouts: self.loadouts.clone(),
             }));
         }
         if done.is_multiple_of(HASH_EVERY) {
@@ -472,7 +493,7 @@ impl ActivityServer {
                     let phase = self.phase();
                     let open = phase.open() || (self.late_join && phase.playing());
                     let account = pass.token.0;
-                    match self.sessions.join(conn, pass, t, open) {
+                    match self.sessions.join(conn, &pass, t, open) {
                         Ok((joined, replaced)) => {
                             // Not when they come back: that could go on.
                             if !joined.rejoined {
@@ -480,9 +501,13 @@ impl ActivityServer {
                             }
                             self.seated[joined.slot] = account;
                             self.log_session(t, joined.slot, SessionKind::Join);
-                            if !joined.rejoined {
+                            let notice = if joined.rejoined {
+                                None
+                            } else {
+                                let n = self.seat_vehicle(t, joined.slot, &pass);
                                 self.seats[joined.slot] = Some(pass);
-                            }
+                                n
+                            };
                             // In after the start (late, or back within the
                             // grace window): they need the world as it is.
                             if phase.playing() {
@@ -501,6 +526,9 @@ impl ActivityServer {
                                 "player joined"
                             );
                             link.reply(conn, Reply::Accepted(joined));
+                            if let Some(text) = notice {
+                                link.reply(conn, Reply::Notice(text));
+                            }
                         }
                         Err(why) => {
                             tracing::info!(tick = t, ?why, "join refused");
@@ -529,6 +557,73 @@ impl ActivityServer {
                 }
             }
         }
+    }
+
+    /// Gives a player who takes `slot` on tick `t` the vehicle in their join
+    /// token, or the scene's own when they brought none or it cannot play.
+    /// Returns what to tell them.
+    fn seat_vehicle(&mut self, t: u32, slot: usize, pass: &Pass) -> Option<String> {
+        self.stand_ins.remove(&slot);
+        let refused = match (&pass.brought, pass.vehicle) {
+            (Some(b), _) if self.started.is_none() => {
+                let name = b.vehicle.name.clone();
+                match match_vehicle::loadout_for(Keys::solo(), b, self.armed_only)
+                    .map_err(|e| e.to_string())
+                    .and_then(|l| self.bring(t, slot, l))
+                {
+                    Ok(()) => return None,
+                    Err(why) => format!("{name} cannot play: {why}"),
+                }
+            }
+            (Some(b), _) => format!("{} stays home: the match is under way", b.vehicle.name),
+            (None, Some(_)) => "Your vehicle is not in your garage in working order".into(),
+            (None, None) => {
+                self.scene_vehicle(t, slot);
+                let world = &mut self.host.app.world;
+                let e = match_vehicle::vehicle_of(world, slot)
+                    .map(|v| world.resource::<Vehicles>().0[v].entity);
+                if let (Some(e), Some(mut run)) = (e, world.get_resource_mut::<BrawlRun>()) {
+                    run.own.insert(slot, e);
+                }
+                return None;
+            }
+        };
+        tracing::warn!(tick = t, slot, why = %refused, "the player's vehicle is not used");
+        self.scene_vehicle(t, slot);
+        // Not theirs, so no wreck of it is theirs for good.
+        self.stand_ins.insert(slot);
+        if let Some(mut run) = self.host.app.world.get_resource_mut::<BrawlRun>() {
+            run.own.remove(&slot);
+        }
+        Some(format!("{refused}. You drive a stock vehicle."))
+    }
+
+    /// Puts the scene's vehicle back in `slot` if a player who left had
+    /// brought theirs.
+    fn scene_vehicle(&mut self, t: u32, slot: usize) {
+        if self.started.is_none()
+            && let Some(l) = self.scene_vehicles.get(&slot).cloned()
+            && let Err(why) = self.bring(t, slot, l)
+        {
+            tracing::error!(slot, why, "the scene's vehicle did not come back");
+        }
+    }
+
+    /// Builds `loadout` for `slot` and records it for the clients and the
+    /// replay.
+    fn bring(&mut self, t: u32, slot: usize, loadout: Loadout) -> Result<(), String> {
+        let world = &mut self.host.app.world;
+        if let Entry::Vacant(e) = self.scene_vehicles.entry(slot)
+            && let Some(l) = match_vehicle::vehicle_of(world, slot)
+                .and_then(|v| fate_game::garage::loadout_from_world(world, v))
+        {
+            e.insert(l);
+        }
+        match_vehicle::bring(world, slot, &loadout).map_err(|e| e.to_string())?;
+        tracing::info!(tick = t, slot, vehicle = %loadout.vehicle, "the player's vehicle");
+        self.recorder.record_loadout(t, slot as u8, &loadout);
+        Arc::make_mut(&mut self.loadouts).push(SlotLoadout { slot, loadout });
+        Ok(())
     }
 
     /// Gives up slots past their grace and enters the phase of tick `t`.

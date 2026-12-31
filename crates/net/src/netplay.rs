@@ -148,6 +148,7 @@ pub struct NetPlay {
     near: std::collections::BTreeSet<NetId>,
     world_pieces: Vec<Option<Vec<u8>>>,
     world_loaded: Option<u32>,
+    notices: Vec<String>,
 }
 
 impl NetPlay {
@@ -185,6 +186,7 @@ impl NetPlay {
             near: Default::default(),
             world_pieces: Vec::new(),
             world_loaded: None,
+            notices: Vec::new(),
         }
     }
 
@@ -267,6 +269,45 @@ impl NetPlay {
         self.ring.get(tick).map(|s| s.chassis)
     }
 
+    /// What the server has told this player since the last call.
+    pub fn take_notices(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.notices)
+    }
+
+    /// Puts the vehicle a player brought in their slot, as the server did.
+    fn on_loadout(&mut self, app: &mut App, slot: usize, loadout: &[u8]) {
+        let world = &mut app.world;
+        let old = fate_game::match_vehicle::vehicle_of(world, slot)
+            .map(|v| world.resource::<Vehicles>().0[v].entity);
+        let new = fate_game::match_vehicle::decode(loadout).and_then(|l| {
+            fate_game::match_vehicle::bring(world, slot, &l).map_err(|e| e.to_string())
+        });
+        let new = match new {
+            Ok(e) => e,
+            Err(e) => {
+                self.kicked = Some(format!("cannot build the vehicle of slot {slot}: {e}"));
+                return;
+            }
+        };
+        // Before JoinAccepted nothing refers to the vehicles yet.
+        let Some((&id, _)) = self.ids.iter().find(|(_, e)| Some(**e) == old) else {
+            return;
+        };
+        self.ids.insert(id, new);
+        if self.own != Some(id) {
+            if let Some(old) = old {
+                self.remote_parts.remove(&old);
+            }
+            let parts = rewind::freeze_vehicle(world, new);
+            self.remote_parts.insert(new, parts);
+            if self.near.contains(&id) {
+                rewind::set_vehicle_proxy_enabled(world, new, true);
+            }
+        }
+        // The saved states hold the vehicle that is gone.
+        self.ring = PredictionRing::new(self.pcfg.ring_ticks);
+    }
+
     /// A reliable event from the server.
     pub fn on_event(&mut self, app: &mut App, e: &Event) {
         match e {
@@ -321,6 +362,8 @@ impl NetPlay {
             Event::WorldState {
                 part, parts, bytes, ..
             } => self.on_world_piece(app, usize::from(*part), usize::from(*parts), bytes),
+            Event::Loadout { slot, loadout } => self.on_loadout(app, usize::from(*slot), loadout),
+            Event::Notice { text } => self.notices.push(text.clone()),
             Event::HitConfirm { .. } => self.overlay.hits_confirmed += 1,
             _ => {}
         }

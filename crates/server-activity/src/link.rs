@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use fate_core::InputFrame;
+use fate_game::garage::Loadout;
 use fate_game::replicate::{NetChanges, NetId, Replica};
 
 use crate::lifecycle::Phase;
@@ -46,10 +47,12 @@ pub enum LinkEvent {
 }
 
 /// The server's answer to one connection.
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Reply {
     /// It plays.
     Accepted(Joined),
+    /// It plays, and its player should read this.
+    Notice(String),
     /// It does not; the transport closes the connection.
     Refused(Refusal),
 }
@@ -77,6 +80,19 @@ pub struct Snapshot {
     /// The whole world (`fate_game::rewind::capture_world`) when a player has
     /// joined since the match started.
     pub world: Option<Arc<Vec<u8>>>,
+    /// Every vehicle put in place of a scene's one so far, in order: each
+    /// client does the same in its world.
+    pub loadouts: Arc<Vec<SlotLoadout>>,
+}
+
+/// A player's vehicle, in place of the one their slot had
+/// ([`fate_game::match_vehicle`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct SlotLoadout {
+    /// The player's slot.
+    pub slot: usize,
+    /// The vehicle, its parts and its weapons.
+    pub loadout: Loadout,
 }
 
 /// A round that hit a vehicle part.

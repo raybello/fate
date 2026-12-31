@@ -2,6 +2,8 @@
 //! by rating play a match over the loopback link, and its report goes
 //! through the meta store.
 
+mod common;
+
 use std::sync::Arc;
 
 use fate_game::activity::{self, ActivityDef};
@@ -86,6 +88,12 @@ fn twelve_bots_play_a_match_and_the_store_takes_the_report() {
         .zip(&teams)
         .map(|((s, car), team)| Pass {
             vehicle: Some(*car),
+            // The starter pickup has no gun, and the Brawl takes armed ones.
+            brought: Some(Arc::new(common::garage_vehicle(
+                *car,
+                "vehicle.pickup_4x4_art",
+                &[(common::HOOD, "weapon.mg_light_heavy")],
+            ))),
             team: Some(*team),
             ..Pass::local(s.account)
         })

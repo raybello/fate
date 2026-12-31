@@ -112,6 +112,7 @@ a slot of that team.
 | `match_id` | The only match it opens |
 | `account`, `vehicle` | Who, and what they bring |
 | `team` | Where they sit |
+| `brought` | That vehicle as the store has it: class, name, state and every fitted item ([below](#the-vehicle-a-player-brings)) |
 | `exp_ms` | Last moment of a first join |
 
 The orchestrator signs the token with its ed25519 key. The server gets the public key on its command
@@ -129,6 +130,51 @@ line and checks tokens without asking the store (`fate_server_activity::door`).
 Every refusal of a token reaches the client as `Kick(BadToken)`; the server's log says which it was. A
 full match is `Kick(Full)`. A connection waits up to 0.5 s for the client to have the reason before it
 closes.
+
+## The vehicle a player brings
+
+Players drive the garage vehicle they queued with, with its parts, their wear and its weapons. The
+client only ever names a vehicle id. The store checks at `enqueue` that the player owns it and that it
+drives, locks it, and copies it into the claim. The orchestrator signs that copy into the token, so
+the activity server can trust it without asking the store.
+
+```mermaid
+sequenceDiagram
+  participant C as Client
+  participant M as Meta store
+  participant O as Orchestrator
+  participant S as Activity server
+  C->>M: enqueue(activity, vehicle id)
+  M->>M: owned, in working order, lock it
+  O->>M: claim_match
+  M-->>O: each player's vehicle and its items
+  O-->>C: signed token (through my_ticket)
+  C->>S: Join(token)
+  S->>S: loadout_for: may it play?
+  alt it may
+    S->>S: bring: build it in the player's slot
+    S-->>C: Loadout(slot, vehicle), to every client
+  else it may not
+    S-->>C: Notice(why); the slot keeps the scene's vehicle
+  end
+  S-->>C: JoinAccepted
+```
+
+`fate_game::match_vehicle` holds both steps. The server, every client and a replay call the same
+`bring`, so each world holds the same vehicle under the same network id. `Loadout` events come in the
+server's order and before `JoinAccepted`.
+
+| What the player brings | What they drive | What they read |
+| --- | --- | --- |
+| A garage vehicle that passes the garage's rules | It, worn as it is | Nothing |
+| The loaner | The scrap loaner | Nothing |
+| Nothing (a bot, or a dev join with no token) | The scene's vehicle | Nothing |
+| One with no weapon, where `armed_only` is set (Scrapyard Brawl) | The scene's vehicle | "… cannot play: it has no weapon, and this activity takes armed vehicles only" |
+| A wrecked one, an unknown class, a part where it does not fit, or an engine, tyre or other needed part missing | The scene's vehicle | "… cannot play:" and why |
+| Any, joining a match that already runs (`late_join`) | The scene's vehicle | "… stays home: the match is under way" |
+
+A vehicle that stays home cannot be lost: wrecking the stand-in is not reported as a wreck of it. If a
+player leaves before the start and somebody else takes the slot, they do not inherit the vehicle.
 
 ## The player's way through it
 
@@ -298,8 +344,10 @@ free, so a machine with 8 cores runs up to 7 servers. Never commit a key.
     - **The orchestrator registers the instance,** not the server. The activity server needs no key
       and no connection to the store to start.
     - **The token also names the team.**
-    - **The vehicle in the token is not spawned yet.** Every slot still has the scene's own vehicle,
-      until the activities get loadouts (FATE-62, FATE-63).
+    - **The token carries the whole vehicle,** not only its id, because the activity server has no
+      connection to the store when a player joins.
+    - **A player in after the start drives the scene's vehicle,** not their own (`late_join`
+      activities only).
     - **`match_queue` has no region.** There is one pool of machines.
     - **The clients run `fate-meta-spacetime`** (the dependency rules allow it since FATE-60): the
       player's own lobby is the SpacetimeDB SDK, as the servers' store is. The native client links it;

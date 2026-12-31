@@ -169,6 +169,23 @@ pub enum Event {
         /// The piece's bytes.
         bytes: Vec<u8>,
     },
+    /// S2C: a player drives their own vehicle (FATE-60). Each client puts it
+    /// in place of the vehicle its scene gave the slot
+    /// (`fate_game::match_vehicle`). They come in the server's order and
+    /// before anything else about that vehicle, `JoinAccepted` included.
+    Loadout {
+        /// The player slot.
+        slot: u8,
+        /// The vehicle, its parts and its weapons
+        /// (`fate_game::match_vehicle::encode`).
+        loadout: Vec<u8>,
+    },
+    /// S2C: a line for this player to read, such as why their own vehicle is
+    /// not in the match.
+    Notice {
+        /// The text.
+        text: String,
+    },
 }
 
 fn bincode_cfg() -> impl bincode::config::Config {
