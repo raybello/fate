@@ -23,6 +23,7 @@ pub mod excavator;
 pub mod foliage;
 pub mod garage;
 pub mod haul;
+pub mod impostor;
 pub mod inventory_store;
 pub mod items;
 pub mod lag_comp;
@@ -57,6 +58,7 @@ pub mod vehicle;
 pub mod waves;
 pub mod weapons;
 pub mod world_areas;
+pub mod world_caches;
 pub mod world_meta;
 pub mod yard_props;
 

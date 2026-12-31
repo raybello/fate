@@ -30,6 +30,7 @@ pub mod decals;
 pub mod dent;
 pub mod glb;
 mod gpu;
+pub mod irradiance;
 pub mod lod;
 pub mod particles;
 pub mod text;
@@ -328,6 +329,7 @@ pub struct SeeThrough {
 pub struct Frame {
     camera: Camera,
     headlight: [[f32; 4]; 3],
+    irradiance: Option<irradiance::Volume>,
     /// (mesh, texture slot, instance).
     draws: Vec<(MeshId, u32, InstanceRaw)>,
     /// Tread meshes (FATE-135): (mesh, texture slot, instance, tread).
@@ -357,6 +359,7 @@ impl Frame {
         Self {
             camera,
             headlight: [[0.0; 4]; 3],
+            irradiance: None,
             draws: Vec::new(),
             treads: Vec::new(),
             terrain: Vec::new(),

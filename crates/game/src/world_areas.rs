@@ -165,6 +165,8 @@ pub struct AreasFile {
     pub patrol: PatrolDef,
     /// Hot zones.
     pub hot: HotDef,
+    /// World loot caches ([`crate::world_caches`]).
+    pub caches: crate::world_caches::CachesDef,
 }
 
 impl AreasFile {
@@ -211,6 +213,7 @@ impl AreasFile {
                 "world_areas.ron: a patrol needs 2+ points, leg_s and speed_mps > 0".into(),
             );
         }
+        f.caches.check(f.tiers.len())?;
         Ok(f)
     }
 

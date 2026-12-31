@@ -96,11 +96,57 @@ Uncommon, so an Uncommon part is $1-0.9^2 = 19\%$ of kills.
 Each table's full odds, with the 100k-roll check, are on
 [Loot tables and tiers](loot.md#odds-per-table).
 
+## World loot caches
+
+Beside the areas and the points of interest lie **caches**: salvage crates,
+abandoned vans to strip and, from T3 out, supply drop pods. Each is a
+salvage node like any wreck (hold Interact beside it, 2.5 s a charge) with
+its kind's table for its tier (`salvage.crate.t2` is
+`data/loot/cache_crate_t2.ron`), rolled by the store as any salvage is.
+`fate_game::world_caches::place` places them from the seed and the areas,
+so every cache has the same spot and id on the server and every client.
+
+--8<-- "reference/generated/world-areas-caches.md"
+
+**Respawn rule (the owner's choice, 2026-12-30).** An activity map is
+built fresh each run, so its caches start full every time and never refill
+within the run. A player world records each cache it empties with the time
+it was emptied (`LootedCaches`, saved in the local save's `looted_caches`
+by world seed) and refills it `refill_s` later: **24 hours** of real time
+(`data/world_areas.ron`). The time comes from the server's or the world
+store's clock (`StoreClock`, a `fate_meta::rules::Clock` the host inserts),
+never the client's; without one nothing refills. A cache that came due
+while the world was closed spawns full on load; one that comes due while it
+runs refills within a second, and its lid, doors or petals close.
+
+```mermaid
+stateDiagram-v2
+    Full --> Emptied: last charge scavenged (emptied_at = store time)
+    Emptied --> Full: player world, store time ≥ emptied_at + 24 h (on load or while running)
+    Emptied --> Emptied: activity map (until the run ends; the next run is a new world)
+```
+
+| Salvage crate | Abandoned van | Supply drop |
+| --- | --- | --- |
+| ![The crate's lid opening](../assets/img/fate-128/cache_crate.gif) | ![The van's rear doors opening](../assets/img/fate-128/cache_wreck.gif) | ![The pod's petals opening](../assets/img/fate-128/cache_supply.gif) |
+
+The models come from the owner's Codex → TRELLIS.2 → Blender pipeline
+(`assets/props/cache_*`, prompts in each `*.prompt.md`), split into their
+moving parts by `tools/blender/split_cache.py`. A part's origin is its
+hinge; the clients swing it open once the cache has been scavenged:
+
+| Cache | Moving part | Hinge (model frame, m) | Axis | Swing |
+| --- | --- | --- | --- | --- |
+| crate | `lid` | back top edge (0, 0.465, −0.46) | −x | 0 to 105° |
+| van | `door_l`, `door_r` | outer rear corners (∓1.01, 1.43, −1.97) | +y, −y | 0 to 110° |
+| pod | `petal_fl`, `petal_fr`, `petal_bl`, `petal_br` | each petal's foot | horizontal tangent (falls outward) | 0 to 80° |
+
 ## Maps
 
 Seeds 1 to 3 of the current generator (6.4 km across, centred on the
 settlement). Red: nests; orange: patrols, with their loops; magenta: hot
-zones; a marker's size is its most drones per fill. White: the settlement
+zones; a marker's size is its most drones per fill. Small squares are the
+loot caches: crates cyan, vans yellow, supply pods white. White: the settlement
 and its 300 m safe ring; dashed grey: the tier boundaries at 800, 1,600 and
 2,400 m.
 
@@ -139,3 +185,7 @@ patrol pace. A chase or a leash return runs at full speed.
 | `test.world.areas` | areas from seed on a 2.6 km synthetic square; a pickup drives through at 60 km/h; nests, patrols and the hot zone fill and chase, under the 24-drone cap |
 | `test.world.leash` | a T1 pack chases a pickup at 40 km/h (slower than a Skitter) and turns back at its 200 m leash |
 | `test.world.patrol` | a patrol walks at least three points of its loop past a parked pickup outside its aggro radius |
+| `test.world.caches` | caches placed from seed; the parked pickup empties a T1 crate (its `salvage.crate.t1` roll lands in the inventory), the looted set records it, and a player world built again with that set spawns it emptied |
+| `world_caches` unit tests | every cache table exists for every tier it appears in; placement is a pure function of the seed with unique ids and spacing; the looted record round-trips through the save for player worlds only; with a fake clock a cache stays empty at 24 h − 1 ms and refills at 24 h, never without a store clock and never in an activity map |
+| `a_crate_empties_and_a_player_world_refills_it_24_hours_later` | a fake store clock: the crate is recorded at its emptied time; loaded 23 h later it is still empty, 24 h later full; in the running world it refills once 24 h pass |
+| `an_activity_map_starts_every_run_full_and_never_refills` | an emptied crate stays empty for the run after a week on the store clock, and the next run starts full |

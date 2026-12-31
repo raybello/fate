@@ -79,6 +79,8 @@ struct Globals {
     moon_dir: [f32; 4],
     moon_color: [f32; 4],
     headlight: [[f32; 4]; 3],
+    irradiance_min: [f32; 4],
+    irradiance_params: [f32; 4],
     sun_color: [f32; 4],
     zenith: [f32; 4],
     horizon: [f32; 4],
@@ -355,6 +357,7 @@ pub struct Renderer {
     globals: wgpu::Buffer,
     decals_buf: wgpu::Buffer,
     scene_bind: wgpu::BindGroup,
+    probe_texture: ProbeTexture,
     /// Panel dents (FATE-31): a header (radius, max push) and the frame's
     /// dent slots, written each frame.
     dent_buf: wgpu::Buffer,
@@ -704,6 +707,7 @@ impl Renderer {
                 resource: dent_buf.as_entire_binding(),
             }],
         });
+        let probe_texture = ProbeTexture::new(&device, &linear_clamp);
         let scene_bind = scene_bind(
             &device,
             &layouts,
@@ -711,6 +715,7 @@ impl Renderer {
             &decals_buf,
             &shadow,
             &shadow_sampler,
+            &probe_texture,
         );
         let targets = targets(&device, w, h, hdr, eff.samples);
         let timer = timing.then(|| GpuTimer::new(&device, &queue));
@@ -751,6 +756,7 @@ impl Renderer {
             globals,
             decals_buf,
             scene_bind,
+            probe_texture,
             dent_buf,
             dent_bind,
             light_bufs,
@@ -880,6 +886,7 @@ impl Renderer {
                 &self.decals_buf,
                 &self.shadow,
                 &self.shadow_sampler,
+                &self.probe_texture,
             );
         }
         if old.samples != eff.samples {
@@ -1955,6 +1962,54 @@ fn shadow_maps(device: &wgpu::Device, size: u32, cascades: u32) -> ShadowMaps {
     }
 }
 
+const PROBE_EDGE: u32 = crate::irradiance::SIDE as u32;
+const PROBE_EXTENT: wgpu::Extent3d = wgpu::Extent3d {
+    width: PROBE_EDGE,
+    height: PROBE_EDGE,
+    depth_or_array_layers: PROBE_EDGE,
+};
+
+struct ProbeTexture {
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    sampler: wgpu::Sampler,
+}
+
+impl ProbeTexture {
+    fn new(device: &wgpu::Device, sampler: &wgpu::Sampler) -> Self {
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("irradiance probes"),
+            size: PROBE_EXTENT,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D3,
+            texture_binding_view_dimension: Some(wgpu::TextureViewDimension::D3),
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        Self {
+            texture,
+            view,
+            sampler: sampler.clone(),
+        }
+    }
+
+    fn write(&self, queue: &wgpu::Queue, volume: &crate::irradiance::Volume) {
+        queue.write_texture(
+            self.texture.as_image_copy(),
+            bytemuck::cast_slice(&volume.texels),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(4 * PROBE_EDGE),
+                rows_per_image: Some(PROBE_EDGE),
+            },
+            PROBE_EXTENT,
+        );
+    }
+}
+
 fn scene_bind(
     device: &wgpu::Device,
     l: &Layouts,
@@ -1962,6 +2017,7 @@ fn scene_bind(
     decals: &wgpu::Buffer,
     shadow: &ShadowMaps,
     sampler: &wgpu::Sampler,
+    probe_texture: &ProbeTexture,
 ) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("scene"),
@@ -1982,6 +2038,14 @@ fn scene_bind(
             wgpu::BindGroupEntry {
                 binding: 3,
                 resource: wgpu::BindingResource::Sampler(sampler),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: wgpu::BindingResource::TextureView(&probe_texture.view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 5,
+                resource: wgpu::BindingResource::Sampler(&probe_texture.sampler),
             },
         ],
     })

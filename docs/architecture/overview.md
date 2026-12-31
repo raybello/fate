@@ -13,7 +13,7 @@ stable toolchain. Every package is named `fate-<crate>` and lives in
 | `fate-world` | lib | Chunked terrain, streaming, floating origin |
 | `fate-game` | lib | Game rules: vehicles, parts, damage, perks, loot, missions |
 | `fate-net` | lib | Protocol, snapshots, input replication |
-| `fate-replay` | lib | The [`.fatereplay` format](../specs/replay-format.md), for servers and tools |
+| `fate-replay` | lib | The [`.fatereplay` format](../specs/replay-format.md), for servers, tools and the native replay viewer |
 | `fate-render` | lib | wgpu renderer (WebGPU, WebGL2, Vulkan, Metal, DX12) |
 | `fate-audio` | lib | Audio engine |
 | `fate-ui` | lib | In-game UI and HUD |
@@ -38,8 +38,9 @@ The core chain is `core ← sim ← world ← game`: a crate may depend only on
 crates to its left.
 
 - `net` depends on `core`, `sim` and `game`.
-- `replay` depends on `core`, `world` and `game`. Servers and `tools` use it; the
-  clients do not, which keeps its zstd out of the wasm build.
+- `replay` depends on `core`, `world` and `game`. Servers, `tools` and the
+  native client's replay viewer (FATE-64) use it; the web client does not,
+  which keeps its zstd out of the wasm build.
 - `transport` depends on `core` and `net`: sockets for the protocol, used by
   clients and servers (FATE-55).
 - `render` depends on `core` and on mesh data from `world`.
@@ -76,7 +77,7 @@ graph RL
   lobby-web --> meta-spacetime & meta
   game -.-> meta
   client-web --> render & audio & ui & net & game & pak
-  client-native --> render & audio & ui & net & game & pak
+  client-native --> render & audio & ui & net & replay & game & pak
   server-activity --> net & replay & game
   server-world --> net & replay & game
   tools --> net & replay & game & pak
