@@ -38,6 +38,13 @@
     ],
     // Practical split scheme: 0 is uniform, 1 is logarithmic.
     cascade_lambda: 0.8,
+    // FATE-128 noon perf: the farthest cascade redraws every 4 frames (or
+    // when the view or sun moved), into half the map's side, and casters
+    // under 0.6 m across their bounding sphere's radius (grass, small
+    // bushes and stones) cast into the first cascade only.
+    shadow_far_every: 4,
+    shadow_far_scale: 0.5,
+    shadow_small_m: 0.6,
     webgl2_max_cascades: 2,
     webgl2_max_particles: 4096,
     // Physically-based bloom: threshold-free (`threshold: 0.0`) on HDR with

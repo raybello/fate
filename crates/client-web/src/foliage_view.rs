@@ -217,6 +217,9 @@ impl FoliageView {
 /// 2 to 3 ms).
 const GRASS_CELLS_PER_FRAME: usize = 1;
 
+/// Tufts smaller than this many pixels on screen are skipped.
+const GRASS_MIN_PX: f32 = 3.0;
+
 /// The open world's grass (FATE-128), the client's alone: tufts of crossed
 /// blades near the camera, on grass ground and off the roads, thinned and
 /// faded by the preset, swaying in the wind, gone where a dig reached.
@@ -314,6 +317,8 @@ impl GrassView {
         let at = origin.to_world(eye);
         let at = at.chunk.as_vec3() * fate_core::CHUNK_SIZE + at.local;
         let cell = |v: f32| (v / gp.cell_m).floor() as i64;
+        // Pixels per metre at 1 m for the default 60 degree view.
+        let px_per_m = r.size().1 as f32 / (2.0 * 30f32.to_radians().tan());
         let mut built = 0;
         for cz in cell(at.z - far)..=cell(at.z + far) {
             for cx in cell(at.x - far)..=cell(at.x + far) {
@@ -334,6 +339,11 @@ impl GrassView {
                     // Fade out over the last 30 % by shrinking.
                     let fade = 1.0 - fate_world::noise::smoothstep(far * 0.7, far, d);
                     let h = t.height * fade;
+                    // A tuft shrunk under `GRASS_MIN_PX` on screen is not drawn
+                    // (FATE-128 noon perf).
+                    if h * px_per_m < GRASS_MIN_PX * d.max(1.0) {
+                        continue;
+                    }
                     let local = origin.to_local(fate_core::WorldPos::new(
                         fate_world::voxel::I64Vec3::ZERO,
                         t.pos,

@@ -92,6 +92,20 @@ struct Globals {
     viewport: [f32; 4],
     /// See-through circles (FATE-158): centre px, radius px, strength.
     cut: [[f32; 4]; 2],
+    /// Per cascade, the share of the shadow map's side it draws into
+    /// (FATE-128 noon perf: the farthest one may use less).
+    shadow_scale: [f32; 4],
+}
+
+/// The farthest cascade's map as last drawn (FATE-128 noon perf), reused
+/// for up to `shadow_far_every` frames while it still covers the view.
+#[derive(Copy, Clone, Debug)]
+struct FarShadow {
+    cascade: crate::cascades::Cascade,
+    sun: Vec3,
+    cascades: u32,
+    size: u32,
+    age: u32,
 }
 
 #[repr(C)]
@@ -391,6 +405,8 @@ pub struct Renderer {
     dense_of: std::collections::HashMap<MeshId, (MeshId, u32)>,
     /// The LOD each draw had last frame, for the hysteresis.
     lod_memory: lod::LodMemory,
+    /// The farthest shadow cascade as last drawn (FATE-128 noon perf).
+    far_shadow: Option<FarShadow>,
     /// Whether models switch LODs (off for before-and-after captures).
     model_lods: bool,
     /// Whether placed structures switch to their far version and stop at
@@ -793,6 +809,7 @@ impl Renderer {
             groups: Vec::new(),
             dense_of: Default::default(),
             lod_memory: Default::default(),
+            far_shadow: None,
             model_lods: true,
             far_structures: true,
             glb_uploads: Default::default(),

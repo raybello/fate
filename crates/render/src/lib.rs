@@ -253,6 +253,16 @@ impl RenderStats {
     }
 }
 
+/// An instance's albedo alpha: 1 for a see-through draw (its pipeline
+/// does no alpha test), a cutout's negative threshold, else 0.
+fn instance_alpha(see_through: bool, m: &MaterialDesc) -> f32 {
+    if see_through {
+        1.0
+    } else {
+        m.base_color[3].min(0.0)
+    }
+}
+
 /// Dents per part, as in FATE-31's `DentMap`.
 pub const DENT_SLOTS: usize = 8;
 /// Most dented parts drawn per frame (the dent uniform holds this many).
@@ -427,12 +437,13 @@ impl Frame {
             InstanceRaw {
                 model: transform.to_cols_array_2d(),
                 // Alpha is not drawn (opaque pass): it carries the
-                // see-through mark instead (1 = see-through).
+                // see-through mark (1, FATE-158) or a cutout's threshold
+                // (negative, FATE-128), and 0 for every other draw.
                 albedo: [
                     m.base_color[0],
                     m.base_color[1],
                     m.base_color[2],
-                    f32::from(u8::from(self.cut_scope)),
+                    instance_alpha(self.cut_scope, &m),
                 ],
                 params: [m.roughness, m.metallic, m.checker, 0.0],
                 emissive: [e[0], e[1], e[2], 0.0],
@@ -689,6 +700,16 @@ mod tests {
 /// WebGL2, so a shader error fails CI even though CI has no GPU.
 #[cfg(test)]
 mod shader_tests {
+    #[test]
+    fn cutout_draws_keep_their_threshold_and_see_through_draws_their_mark() {
+        use crate::{MaterialDesc, instance_alpha};
+        let leaf = MaterialDesc::default().cutout(0.4);
+        assert_eq!(instance_alpha(false, &leaf), -0.4);
+        assert_eq!(instance_alpha(false, &MaterialDesc::default()), 0.0);
+        assert_eq!(instance_alpha(true, &leaf), 1.0);
+        assert_eq!(instance_alpha(true, &MaterialDesc::default()), 1.0);
+    }
+
     #[test]
     fn cutout_materials_carry_their_threshold_in_the_alpha() {
         let m = crate::MaterialDesc::solid([0.2, 0.4, 0.1]);

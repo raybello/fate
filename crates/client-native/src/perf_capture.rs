@@ -53,7 +53,20 @@ pub const SCENES: &[(&str, &str, Option<u32>)] = &[
     ("ford", "world.ford", Some(1800)),
     // The open world: shaped hills, valleys and mesas (FATE-128).
     ("sandbox", "world.sandbox", Some(1800)),
+    // The same at midnight, its clock stopped: lamps and night glow
+    // (FATE-127's LOD timings).
+    ("night", "world.sandbox", Some(1800)),
+    // Scrapyard Brawl, 12 bots in the yard (FATE-62).
+    ("brawl", "test.brawl.bots12", Some(1800)),
 ];
+
+/// The lighting clock a scene runs on, if not its scenario's.
+fn scene_time(name: &str) -> Option<fate_render::day_night::TimeOption> {
+    match name {
+        "night" => fate_render::day_night::TimeOption::parse("0"),
+        _ => None,
+    }
+}
 
 /// The longest a mission autoplay runs.
 const MISSION_CAP: u32 = 30_000;
@@ -264,6 +277,7 @@ pub fn run_net(
             triangles: st.triangles,
             shadow_triangles: st.shadow_triangles,
             spans,
+            gpu_passes: gpu_passes(st),
         };
         rows.push_str(&row.json());
         rows.push('\n');
@@ -298,6 +312,9 @@ fn capture(
     r.set_model_lods(model_lods);
     let load = Instant::now();
     let mut d = Demo::new(&mut r, scene, 1).map_err(anyhow::Error::msg)?;
+    if let Some(t) = scene_time(name) {
+        d.set_time(t);
+    }
     let load_ms = load.elapsed().as_secs_f64() * 1e3;
     let mission = frames.is_none();
     let cap = frames.unwrap_or(MISSION_CAP);
@@ -331,6 +348,7 @@ fn capture(
             triangles: st.triangles,
             shadow_triangles: st.shadow_triangles,
             spans,
+            gpu_passes: gpu_passes(st),
         };
         rows.push_str(&row.json());
         rows.push('\n');
@@ -392,6 +410,19 @@ struct Row {
     triangles: u64,
     shadow_triangles: u64,
     spans: BTreeMap<String, f64>,
+    /// GPU time per pass group, ms, summed over passes of the same name
+    /// (the shadow cascades are one pass each). Apple GPUs overlap passes,
+    /// so these can add up to more than `gpu_ms`.
+    gpu_passes: BTreeMap<&'static str, f32>,
+}
+
+/// [`fate_render::RenderStats::gpu_ms`] summed by pass name.
+fn gpu_passes(st: &fate_render::RenderStats) -> BTreeMap<&'static str, f32> {
+    let mut out = BTreeMap::new();
+    for (k, v) in &st.gpu_ms {
+        *out.entry(*k).or_insert(0.0) += *v;
+    }
+    out
 }
 
 impl Row {
@@ -402,8 +433,13 @@ impl Row {
             .filter(|(_, v)| **v >= 0.001)
             .map(|(k, v)| format!("{}:{v:.3}", json_str(k)))
             .collect();
+        let passes: Vec<String> = self
+            .gpu_passes
+            .iter()
+            .map(|(k, v)| format!("{}:{v:.3}", json_str(k)))
+            .collect();
         format!(
-            "{{\"frame\":{},\"tick\":{},\"cpu_ms\":{:.3},\"demo_ms\":{:.3},\"gpu_wait_ms\":{:.3},\"gpu_ms\":{:.3},\"draws\":{},\"triangles\":{},\"shadow_triangles\":{},\"spans\":{{{}}}}}",
+            "{{\"frame\":{},\"tick\":{},\"cpu_ms\":{:.3},\"demo_ms\":{:.3},\"gpu_wait_ms\":{:.3},\"gpu_ms\":{:.3},\"draws\":{},\"triangles\":{},\"shadow_triangles\":{},\"gpu_passes\":{{{}}},\"spans\":{{{}}}}}",
             self.frame,
             self.tick,
             self.cpu_ms,
@@ -413,6 +449,7 @@ impl Row {
             self.draws,
             self.triangles,
             self.shadow_triangles,
+            passes.join(","),
             spans.join(",")
         )
     }
