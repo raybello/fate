@@ -11,12 +11,14 @@ nav:
   - Physics props: props.md
   - Combat: combat.md
   - world: world.md
+  - World rendering: world-rendering.md
   - World persistence: world-persistence.md
   - game: game.md
   - "AI: the Hollow": ai.md
   - Navigation (navmesh): navigation.md
   - net: net.md
   - render: render.md
+  - "Rendering: post-processing and camera optics": postfx.md
   - Water: water.md
   - VFX: vfx.md
   - Threading: threading.md

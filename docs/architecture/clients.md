@@ -40,6 +40,22 @@ flowchart LR
   fr --> web["client-web<br/>requestAnimationFrame, end_frame"]
 ```
 
+`demo.rs` owns the scene: loading it, stepping it and putting the frame together. The rest of `Demo`
+is in files next to it (FATE-157), compiled into both clients the same way:
+
+```mermaid
+flowchart TB
+  d["demo.rs<br/>Demo: load, step, frame, networked session"]
+  d --> cam["demo_camera.rs<br/>chase, orbit rig, see-through, turntable, hosts"]
+  d --> aim["demo_aim.rs<br/>aim ray, nameplates, damage numbers"]
+  d --> veh["demo_vehicles.rs<br/>art vehicles, treads, turrets"]
+  d --> draw["demo_draw.rs<br/>structures, caches, drones, cranes, weapon effects"]
+  d --> hud["demo_hud.rs<br/>HUD, map and activity HUD state"]
+  d --> st["demo_stations.rs<br/>garage, roster, workbench"]
+  d --> au["demo_audio.rs<br/>sound"]
+  d --> bud["demo_budget.rs<br/>clock, web streaming budgets"]
+```
+
 Each scenario's `build` calls `physics::track` for the bodies it creates.
 That spawns an entity with the body handle, its collider shapes and both
 transforms. A system right after the physics step copies the body pose into

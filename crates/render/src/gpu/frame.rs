@@ -790,14 +790,24 @@ impl Renderer {
             hdr_a
         };
 
-        // Bloom.
+        // Physically-based bloom chain.
         let tex_size = |w: u32, h: u32| [1.0 / w as f32, 1.0 / h as f32];
-        let bloom_levels = self.targets.bloom.len();
-        if eff.bloom {
+        let post_cfg = self.post;
+        let bloom_levels = if post_cfg.enabled {
+            post_cfg.bloom.active_mips(self.targets.bloom.len())
+        } else {
+            0
+        };
+        if bloom_levels > 0 {
             let t = tex_size(self.targets.width, self.targets.height);
             let p = [
-                [table.bloom_threshold, table.bloom_knee, t[0], t[1]],
-                [0.0; 4],
+                [post_cfg.bloom.threshold, post_cfg.bloom.knee, t[0], t[1]],
+                [
+                    post_cfg.bloom.radius,
+                    post_cfg.bloom.firefly_clamp,
+                    0.0,
+                    0.0,
+                ],
                 [0.0; 4],
                 [0.0; 4],
             ];
@@ -844,7 +854,7 @@ impl Renderer {
                     &src,
                     [
                         [0.0, 0.0, t[0], t[1]],
-                        [1.0, 0.0, 0.0, 0.0],
+                        [post_cfg.bloom.radius, 0.0, 0.0, 0.0],
                         [0.0; 4],
                         [0.0; 4],
                     ],
@@ -862,11 +872,16 @@ impl Renderer {
             }
         }
 
-        // Tone map into LDR A.
+        // Tone map into LDR A (exposure + energy-conserving bloom mix + ACES + sRGB).
         let mut slot = 2 * bloom_levels + 1;
         let hdr = scene_view.clone();
         let b0 = self.targets.bloom[0].0.clone();
         let ldr = self.targets.ldr.clone();
+        let inv_mips = if bloom_levels > 0 {
+            1.0 / bloom_levels as f32
+        } else {
+            0.0
+        };
         let bind = self.fullscreen_bind(
             slot,
             &hdr,
@@ -874,9 +889,9 @@ impl Renderer {
             [
                 [
                     l.exposure,
-                    table.bloom_intensity,
-                    f32::from(u8::from(eff.bloom)),
-                    0.0,
+                    post_cfg.bloom.scatter,
+                    inv_mips,
+                    post_cfg.bloom.dirt_intensity,
                 ],
                 l.grade.extend(0.0).to_array(),
                 [0.0; 4],
@@ -886,7 +901,7 @@ impl Renderer {
         let pipe = self.pipes.tonemap.clone();
         self.fullscreen(
             &mut enc,
-            "post",
+            "tonemap",
             &pipe,
             &bind,
             &ldr[0],
@@ -998,6 +1013,7 @@ impl Renderer {
             water_draws,
             gpu_ms: std::mem::take(&mut self.stats.gpu_ms),
             gpu_frame_ms: self.stats.gpu_frame_ms,
+            gpu_post_ms: self.stats.gpu_post_ms,
         };
         enc.finish()
     }

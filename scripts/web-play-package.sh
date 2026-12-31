@@ -6,6 +6,11 @@
 # an index.html that starts the playtest scene (`?playtest=1`, from
 # data/playtest.ron) when the URL has no options. The docs workflow runs it
 # into site/play before deploying GitHub Pages; CI runs it on every PR.
+#
+# With FATE_OIDC_ISSUER and FATE_OIDC_WEB_CLIENT set (the docs workflow takes
+# them from repository variables), the page names that identity provider for
+# linking and recovering accounts (data-oidc-issuer, data-oidc-client;
+# docs/guides/sign-in-provider.md). Without them it has none, as before.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -60,4 +65,17 @@ sed -e "s|<html lang=\"en\">|<html lang=\"en\" data-default-query=\"?playtest=1\
 for want in 'data-default-query="?playtest=1"' "data-pak=\"h/$pak\"" "./h/$js" "./h/$lobby"; do
   grep -qF "$want" "$out/index.html" || { echo "index.html: could not set $want" >&2; exit 1; }
 done
+issuer=${FATE_OIDC_ISSUER:-}
+client=${FATE_OIDC_WEB_CLIENT:-}
+if [ -n "$issuer" ] || [ -n "$client" ]; then
+  [ -n "$issuer" ] && [ -n "$client" ] ||
+    { echo "FATE_OIDC_ISSUER and FATE_OIDC_WEB_CLIENT go together" >&2; exit 1; }
+  case "$issuer$client" in
+    *[\"\<\>\|\ ]*) echo "FATE_OIDC_ISSUER or FATE_OIDC_WEB_CLIENT has a character a URL or id cannot" >&2; exit 1 ;;
+  esac
+  sed -i.bak "s|<html lang=\"en\" |<html lang=\"en\" data-oidc-issuer=\"$issuer\" data-oidc-client=\"$client\" |" "$out/index.html"
+  rm -f "$out/index.html.bak"
+  grep -qF "data-oidc-client=\"$client\"" "$out/index.html" || { echo "index.html: could not set the provider" >&2; exit 1; }
+  echo "identity provider: $issuer (client $client)"
+fi
 echo "playtest build in $out ($(du -sh "$out" | cut -f1))"
