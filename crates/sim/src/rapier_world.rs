@@ -652,6 +652,42 @@ impl RapierWorld {
         self.rb_mut(b).set_enabled(enabled);
     }
 
+    /// Makes a body kinematic (moved only by [`RapierWorld::set_kinematic_pose`]
+    /// and [`PhysicsWorld::set_body_state`], pushing what it touches as if it
+    /// had infinite mass) or dynamic again. A networked client's stand-in for
+    /// another vehicle is kinematic while it drives into the own one
+    /// (FATE-57).
+    pub fn set_body_kinematic(&mut self, b: BodyHandle, kinematic: bool) {
+        let rb = self.rb_mut(b);
+        if rb.is_kinematic() == kinematic {
+            return;
+        }
+        let kind = if kinematic {
+            r::RigidBodyType::KinematicPositionBased
+        } else {
+            r::RigidBodyType::Dynamic
+        };
+        rb.set_body_type(kind, true);
+    }
+
+    /// Whether a body is kinematic.
+    pub fn is_kinematic(&self, b: BodyHandle) -> bool {
+        self.rb(b).is_kinematic()
+    }
+
+    /// Puts a body at `now`; a kinematic one is also moved on to `next` by the
+    /// next step, so contacts during the step see its real velocity.
+    pub fn set_kinematic_pose(&mut self, b: BodyHandle, now: &BodyState, next: &BodyState) {
+        let rb = self.rb_mut(b);
+        rb.set_position(pose(now.pos, now.rot), true);
+        if rb.is_kinematic() {
+            rb.set_next_kinematic_position(pose(next.pos, next.rot));
+        } else {
+            rb.set_linvel(now.lin_vel, true);
+            rb.set_angvel(now.ang_vel, true);
+        }
+    }
+
     /// The linear solver impulse of a breakable joint (see `check_breaks`).
     fn joint_linear_impulse(&self, i: u32) -> f32 {
         let Some(slot) = self.t.joints.get(i as usize).and_then(|s| s.as_ref()) else {
