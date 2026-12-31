@@ -2,7 +2,7 @@
 split the moving parts at their hinges, and add cover-sized collision.
 
     Blender -b --factory-startup --python tools/blender/split_yard.py -- \
-        static|fence|chainlink|container|crane|gantry ID IN.glb OUT.glb \
+        static|box|visual|fence|chainlink|container|crane|gantry ID IN.glb OUT.glb \
         [--fit L D H] [--preview OUT.png] [--frames DIR] [--turn DEG]
 
 IN is the optimised Codex + TRELLIS.2 mesh (one mesh, from the asset-3d
@@ -17,6 +17,9 @@ side onto x.
 - `--fit L D H` scales the mesh to exactly that footprint (length along x,
   depth along y, height), its base at 0 and centred, so it matches the
   Brawl map's placeholders; a 0 keeps that side in proportion.
+- **box** (roadside props): like static, but `COL_ID` is a box over the
+  whole model.
+- **visual** (small rocks): one node `ID`, no collision at all.
 - **fence**: like static, with `ANCHOR_end_a` and `ANCHOR_end_b` at the two
   ends (flush, so panels join) and a box `COL_ID` over the whole panel.
 - **chainlink**: a fence whose mesh is rebuilt: TRELLIS makes the wire
@@ -345,7 +348,9 @@ def build(kind, ident, src, out, preview, frames, turn, fit, auto_turn):
             for hn, a, b in legs:
                 new_object(hn, box_mesh(hn, a, b), parent=o).hide_render = True
             continue
-        if kind in ("fence", "container") and parent is None:
+        if kind == "visual":
+            continue
+        if kind in ("fence", "container", "box") and parent is None:
             hull = new_object("COL_" + name, box_mesh("COL_" + name, mn, mx), parent=o)
         else:
             pts = [Vector(v.co) for v in pm.vertices]

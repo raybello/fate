@@ -80,7 +80,9 @@ pub struct PartGroupId(pub u32);
 /// A metallic/roughness material.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct MaterialDesc {
-    /// Linear RGB albedo and alpha; multiplies the texture.
+    /// Linear RGB albedo and alpha; multiplies the texture. A negative
+    /// alpha makes the material an alpha-tested cutout: texels whose alpha
+    /// is under minus this are not drawn (FATE-128, [`Self::cutout`]).
     pub base_color: [f32; 4],
     /// GGX roughness, 0.05 to 1.
     pub roughness: f32,
@@ -101,6 +103,20 @@ impl Default for MaterialDesc {
 }
 
 impl MaterialDesc {
+    /// `self` as an alpha-tested cutout (FATE-128): texels of its texture
+    /// whose alpha is under `cutoff` are not drawn, the rest are opaque.
+    /// For leaves, impostor cards and fences; glTF `alphaMode: MASK` loads
+    /// as this.
+    pub fn cutout(mut self, cutoff: f32) -> Self {
+        self.base_color[3] = -cutoff.clamp(0.01, 1.0);
+        self
+    }
+
+    /// The cutout threshold, if the material is one.
+    pub fn alpha_cutoff(&self) -> Option<f32> {
+        (self.base_color[3] < 0.0).then_some(-self.base_color[3])
+    }
+
     /// An opaque dielectric with roughness 0.6.
     pub fn solid(rgb: [f32; 3]) -> Self {
         Self {
@@ -377,6 +393,29 @@ impl Frame {
         self.treads.push((mesh, tex, i, tread));
     }
 
+    /// Draws `mesh` at `transform` swaying in the wind (FATE-128 foliage):
+    /// a vertex `y` m above the model's base moves sideways by about
+    /// `sway_m · (y / 10)²`, with a phase from where the model stands, so a
+    /// wood does not sway in step (0 keeps it still). `tint` multiplies the
+    /// material's albedo, so no two plants of a species look the same.
+    /// Instanced like [`Self::draw`].
+    pub fn draw_foliage(
+        &mut self,
+        mesh: MeshId,
+        material: MaterialId,
+        transform: Mat4,
+        sway_m: f32,
+        tint: [f32; 3],
+    ) {
+        let (tex, mut i) = self.instance(material, transform);
+        // A negative tag is a sway amplitude; a positive one a dent slot.
+        i.params[3] = if sway_m > 0.0 { -sway_m.max(1e-3) } else { 0.0 };
+        for (a, t) in i.albedo.iter_mut().zip(tint) {
+            *a *= t;
+        }
+        self.draws.push((mesh, tex, i));
+    }
+
     /// Draws `mesh` once per transform. Draws of the same mesh and texture
     /// become one instanced draw call.
     pub fn draw_instanced(&mut self, mesh: MeshId, material: MaterialId, transforms: &[Mat4]) {
@@ -581,6 +620,21 @@ mod tests {
 /// WebGL2, so a shader error fails CI even though CI has no GPU.
 #[cfg(test)]
 mod shader_tests {
+    #[test]
+    fn cutout_materials_carry_their_threshold_in_the_alpha() {
+        let m = crate::MaterialDesc::solid([0.2, 0.4, 0.1]);
+        assert_eq!(m.alpha_cutoff(), None);
+        let c = m.cutout(0.4);
+        assert_eq!(c.alpha_cutoff(), Some(0.4));
+        assert_eq!(&c.base_color[..3], &m.base_color[..3]);
+        assert_eq!(
+            crate::MaterialDesc::solid([1.0; 3])
+                .cutout(5.0)
+                .alpha_cutoff(),
+            Some(1.0)
+        );
+    }
+
     use naga::back::glsl;
 
     fn check(label: &str, src: &str) {

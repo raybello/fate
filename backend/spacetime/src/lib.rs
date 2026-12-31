@@ -17,8 +17,8 @@ use fate_meta::rules::{LootRoller, MetaRules, ServerVerifier};
 use fate_meta::wire::{self, Call, Reply};
 use fate_meta::*;
 use spacetimedb::{
-    AnonymousViewContext, Identity, ProcedureContext, ReducerContext, SpacetimeType, Table,
-    TxContext, ViewContext, procedure, reducer, table, view,
+    AnonymousViewContext, ConnectionId, Identity, ProcedureContext, ReducerContext, ScheduleAt,
+    SpacetimeType, Table, TxContext, ViewContext, procedure, reducer, table, view,
 };
 
 // ---------------------------------------------------------------- tables
@@ -328,6 +328,24 @@ pub struct MatchQueue {
     pub vehicle: u64,
     pub enqueued_ms: u64,
     pub mmr: i32,
+}
+
+/// A queued ticket's connection and absolute expiry. Claimed seats do not expire here.
+#[table(accessor = queue_expiry, scheduled(expire_queue_ticket))]
+pub struct QueueExpiry {
+    #[primary_key]
+    pub ticket: u64,
+    pub scheduled_at: ScheduleAt,
+    pub account: u64,
+    pub connection: Option<ConnectionId>,
+}
+
+const QUEUE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+
+impl QueueExpiry {
+    fn owns(&self, ticket: u64, disconnecting: Option<ConnectionId>) -> bool {
+        self.ticket == ticket && disconnecting.is_none_or(|id| self.connection == Some(id))
+    }
 }
 
 /// A player's place in a match that is starting or running (FATE-60).
@@ -677,6 +695,7 @@ fn audit_code(k: AuditKind) -> u8 {
 struct TxDb<'a> {
     tx: &'a TxContext,
     now_ms: u64,
+    queue_connection: Option<ConnectionId>,
 }
 
 impl TxDb<'_> {
@@ -1465,8 +1484,17 @@ impl Db for TxDb<'_> {
 
     fn set_ticket(&mut self, owner: AccountId, t: Option<QueueEntry>) {
         let db = &self.tx.db;
-        db.match_queue().account().delete(owner);
+        if let Some(old) = db.match_queue().account().find(owner) {
+            db.queue_expiry().ticket().delete(old.ticket);
+            db.match_queue().account().delete(owner);
+        }
         if let Some(t) = t {
+            db.queue_expiry().insert(QueueExpiry {
+                ticket: t.ticket,
+                scheduled_at: (self.tx.timestamp + QUEUE_TIMEOUT).into(),
+                account: owner,
+                connection: self.queue_connection,
+            });
             db.match_queue().insert(MatchQueue {
                 account: owner,
                 ticket: t.ticket,
@@ -1679,6 +1707,67 @@ pub fn init(ctx: &ReducerContext) {
     });
 }
 
+fn remove_queued_ticket(
+    ctx: &ReducerContext,
+    expiry: &QueueExpiry,
+    disconnecting: Option<ConnectionId>,
+) {
+    let Some(ticket) = ctx.db.match_queue().account().find(expiry.account) else {
+        return;
+    };
+    if !expiry.owns(ticket.ticket, disconnecting) {
+        return;
+    }
+    ctx.db.match_queue().account().delete(expiry.account);
+    ctx.db.queue_expiry().ticket().delete(ticket.ticket);
+    if let Some(mut account) = ctx.db.account().id().find(expiry.account)
+        && account.selected_vehicle == Some(ticket.vehicle)
+    {
+        account.selected_vehicle = None;
+        ctx.db.account().id().update(account);
+    }
+}
+
+#[reducer(client_disconnected)]
+pub fn leave_queue_on_disconnect(ctx: &ReducerContext) {
+    let Some(connection) = ctx.connection_id() else {
+        return;
+    };
+    if let Some(account) = ctx.db.account().identity().find(ctx.sender())
+        && let Some(ticket) = ctx.db.match_queue().account().find(account.id)
+        && let Some(expiry) = ctx.db.queue_expiry().ticket().find(ticket.ticket)
+    {
+        remove_queued_ticket(ctx, &expiry, Some(connection));
+    }
+}
+
+#[reducer]
+pub fn expire_queue_ticket(ctx: &ReducerContext, expiry: QueueExpiry) {
+    if ctx.sender() == ctx.database_identity() {
+        remove_queued_ticket(ctx, &expiry, None);
+    }
+}
+
+#[cfg(test)]
+mod queue_expiry_tests {
+    use super::*;
+
+    #[test]
+    fn an_old_ticket_or_unrelated_socket_cannot_clear_the_queue() {
+        let owner = ConnectionId::from_u128(1);
+        let entry = QueueExpiry {
+            ticket: 7,
+            scheduled_at: spacetimedb::Timestamp::UNIX_EPOCH.into(),
+            account: 1,
+            connection: Some(owner),
+        };
+        assert!(entry.owns(7, Some(owner)));
+        assert!(entry.owns(7, None));
+        assert!(!entry.owns(8, None));
+        assert!(!entry.owns(7, Some(ConnectionId::from_u128(2))));
+    }
+}
+
 /// Allows or refuses an identity provider's tokens for linking and signing
 /// in (FATE-99, ADR 0016). Only the publisher may call it.
 #[reducer]
@@ -1734,6 +1823,7 @@ fn run(
     tx: &TxContext,
     sender: Identity,
     oidc: Oidc,
+    connection: Option<ConnectionId>,
     now_us: i64,
     call: Call,
 ) -> Result<Reply, MetaError> {
@@ -1744,7 +1834,16 @@ fn run(
         .find(0)
         .ok_or_else(|| MetaError::Backend("not initialised".into()))?;
     let now_ms = (now_us.max(0) as u64) / 1000 + cfg.clock_offset_ms;
-    let mut db = TxDb { tx, now_ms };
+    let queue_connection = if matches!(call, Call::Enqueue { .. }) {
+        connection
+    } else {
+        None
+    };
+    let mut db = TxDb {
+        tx,
+        now_ms,
+        queue_connection,
+    };
     let (catalog, roller) = content();
     let keys = Keys(
         tx.db
@@ -1820,6 +1919,18 @@ fn run(
             let mut c = db.config();
             c.clock_offset_ms += secs * 1000;
             tx.db.config().id().update(c);
+            // Queue expiries are scheduled on the real clock, so the dev
+            // clock pulls them forward by the same amount (none earlier
+            // than now): a test sees a five-minute timeout without waiting.
+            let ahead = std::time::Duration::from_secs(secs);
+            let expiries: Vec<QueueExpiry> = tx.db.queue_expiry().iter().collect();
+            for mut e in expiries {
+                if let ScheduleAt::Time(at) = e.scheduled_at {
+                    let due = at.checked_sub_duration(ahead).unwrap_or(tx.timestamp);
+                    e.scheduled_at = due.max(tx.timestamp).into();
+                    tx.db.queue_expiry().ticket().update(e);
+                }
+            }
             Ok(Reply::Unit)
         }
         Call::DevCheckInvariants => {
@@ -1927,6 +2038,7 @@ fn run(
 #[procedure]
 pub fn meta_call(ctx: &mut ProcedureContext, call: Vec<u8>) -> Vec<u8> {
     let sender = ctx.sender();
+    let connection = ctx.connection_id();
     let out: Result<Reply, MetaError> = match wire::decode::<Call>(&call) {
         Err(e) => Err(e),
         Ok(call) => ctx.try_with_tx(|tx| {
@@ -1940,6 +2052,7 @@ pub fn meta_call(ctx: &mut ProcedureContext, call: Vec<u8>) -> Vec<u8> {
                 tx,
                 sender,
                 oidc,
+                connection,
                 tx.timestamp.to_micros_since_unix_epoch(),
                 call.clone(),
             )

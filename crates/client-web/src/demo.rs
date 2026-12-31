@@ -29,6 +29,8 @@ pub mod assets;
 pub mod cue_view;
 #[path = "demo_audio.rs"]
 mod demo_audio;
+#[path = "foliage_view.rs"]
+pub mod foliage_view;
 #[path = "game_ui.rs"]
 pub mod game_ui;
 #[path = "garage_roster.rs"]
@@ -37,6 +39,8 @@ pub mod garage_roster;
 pub mod garage_view;
 #[path = "map_view.rs"]
 pub mod map_view;
+#[path = "online.rs"]
+pub mod online;
 #[path = "persist.rs"]
 pub mod persist;
 #[path = "showcase.rs"]
@@ -799,6 +803,10 @@ pub struct Demo {
     pub terrain: Option<terrain_view::TerrainView>,
     /// The game's terrain, in scenarios that run it (`test.dig.drive`).
     pub game_terrain: Option<terrain_view::GameTerrainView>,
+    /// The open world's foliage (FATE-128), in scenes that have it.
+    pub foliage: foliage_view::FoliageView,
+    /// Last frame's camera eye, local (foliage gathers around it).
+    last_eye: fate_core::Vec3,
     /// Material for bodies spawned after the scene started (soil clumps).
     late_material: Option<MaterialId>,
     /// The `render.showcase` scene.
@@ -883,6 +891,12 @@ pub struct NetSession {
 }
 
 impl NetSession {
+    /// The server closed the link: the match is over, or the player was
+    /// let go.
+    pub fn is_closed(&self) -> bool {
+        self.closed.is_some()
+    }
+
     /// A session for a scene with `players` slots over `link`.
     pub fn new(players: usize, link: Box<dyn fate_transport::Transport>) -> Self {
         Self {
@@ -1511,6 +1525,8 @@ impl SceneLoad {
             aim_hud: Default::default(),
             terrain: None,
             game_terrain,
+            foliage: Default::default(),
+            last_eye: fate_core::Vec3::ZERO,
             late_material,
             showcase: None,
             vfx_view: None,
@@ -1580,6 +1596,8 @@ impl Demo {
             aim_hud: Default::default(),
             terrain: None,
             game_terrain: None,
+            foliage: Default::default(),
+            last_eye: fate_core::Vec3::ZERO,
             late_material: None,
             showcase: None,
             vfx_view: None,
@@ -1664,6 +1682,8 @@ impl Demo {
                 aim_hud: Default::default(),
                 terrain: None,
                 game_terrain: None,
+                foliage: Default::default(),
+                last_eye: fate_core::Vec3::ZERO,
                 late_material: None,
                 showcase: None,
                 vfx_view: Some(view),
@@ -1780,6 +1800,8 @@ impl Demo {
             aim_hud: Default::default(),
             terrain: Some(view),
             game_terrain: None,
+            foliage: Default::default(),
+            last_eye: fate_core::Vec3::ZERO,
             late_material: None,
             showcase: None,
             vfx_view: None,
@@ -1959,6 +1981,8 @@ impl Demo {
         if let Some(slot) = slot {
             self.app.world.insert_resource(slot);
         }
+        // The match's cues are the other vehicles (FATE-60).
+        self.cues.own_vehicle = net.play.own_entity();
         if let Some(e) = net.play.own_entity()
             && let Some(v) = self
                 .app
@@ -3646,6 +3670,14 @@ impl Demo {
             let at = (self.mode == CameraMode::Orbit).then_some(self.orbit.target);
             g.frame(r, &mut self.app, at);
         }
+        if self
+            .app
+            .world
+            .contains_resource::<fate_game::foliage::Foliage>()
+        {
+            let eye = self.last_eye;
+            self.foliage.frame(r, &self.app, eye);
+        }
         drop(p);
         let p = phase("meshes");
         // Bodies spawned since the scene started (soil clumps) get meshes.
@@ -3838,6 +3870,7 @@ impl Demo {
         }
         self.feed_audio(&cam);
         self.aim = (cam.target - cam.eye).normalize_or_zero();
+        self.last_eye = cam.eye;
         {
             let (w, h) = r.size();
             let aspect = w as f32 / h.max(1) as f32;
@@ -4090,6 +4123,7 @@ impl Demo {
         if let Some(g) = &self.game_terrain {
             g.draw(&mut f, &self.app);
         }
+        self.foliage.draw(&mut f);
         let fps = if self.frame_ms > 0.0 {
             1e3 / self.frame_ms
         } else {

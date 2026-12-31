@@ -62,6 +62,9 @@ pub struct Snapshot {
     pub tick: u32,
     /// Where the match is.
     pub phase: Phase,
+    /// The first tick players control their vehicles and the first they no
+    /// longer do, as far as either is known.
+    pub playing: Option<(u32, Option<u32>)>,
     /// Ids that appeared or went since the last snapshot.
     pub changes: NetChanges,
     /// Every replicated object, in id order.
@@ -89,13 +92,16 @@ pub struct NetHit {
     pub damage: f32,
 }
 
-/// Bytes moved since the start.
+/// What went over the link since the start.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub struct Traffic {
     /// Received.
     pub bytes_in: u64,
     /// Sent.
     pub bytes_out: u64,
+    /// Snapshots a player did not get because their last one was still being
+    /// written.
+    pub snapshots_skipped: u64,
 }
 
 /// Connections to the players, polled by the simulation thread. No call may

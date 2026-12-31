@@ -56,6 +56,9 @@ flowchart LR
   wtransport builds it, with no pinning and no switch to skip the check.
   `SSL_CERT_FILE` or `SSL_CERT_DIR` replace the roots, which is how a dev CA
   such as Caddy's `tls internal` root is trusted.
+- A server that drops a client first waits, for at most 0.5 s, until the client
+  has every event sent before it. Otherwise the `Kick` that says why could be
+  lost with the connection.
 - QUIC starts at 1,280 bytes of UDP payload, not quinn's 1,200, so a full
   1,200-byte fate-net datagram (plus about 35 bytes of QUIC and WebTransport
   framing) goes from the first packet. Path MTU discovery raises it from

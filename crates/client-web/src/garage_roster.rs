@@ -35,7 +35,9 @@ fn class_name(def: &VehicleDef) -> String {
         .replace("SemiTractor", "Semi tractor")
 }
 
-fn card(id: CardId, name: &str, state: CardState, l: &Loadout) -> VehicleCard {
+/// One roster card: the vehicle's class, stats, mounts and condition from
+/// its loadout (also the online picker's, FATE-60).
+pub fn card(id: CardId, name: &str, state: CardState, l: &Loadout) -> VehicleCard {
     let lib = garage::library();
     let base = fate_game::content::vehicle(&l.vehicle).ok();
     let condition = if l.fitted.is_empty() {
