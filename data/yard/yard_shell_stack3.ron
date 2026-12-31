@@ -1,0 +1,14 @@
+// Scrapyard Brawl prop (FATE-62): Three crushed car shells, stacked. The model is
+// assets/props/yard_shell_stack3/yard_shell_stack3.glb (Codex/GenCraft + TRELLIS.2, fitted to the Brawl
+// map's footprint, origin at ground centre); these boxes are its collision,
+// inside the footprint, the cover a vehicle hides behind.
+(
+    version: 1,
+    id: "yard.shell_stack3",
+    mesh: "assets/props/yard_shell_stack3/yard_shell_stack3.glb#yard_shell_stack3",
+    model: Some(("assets/props/yard_shell_stack3/yard_shell_stack3.glb", "yard_shell_stack3")),
+    salvage: None,
+    pieces: [
+        (name: "stack", half: (2.5, 1.6, 1.1), offset: (0, 1.6, 0), mass: 5000.0, break_impulse: None, colour: (0.45, 0.35, 0.25)),
+    ],
+)
