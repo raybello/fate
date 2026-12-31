@@ -977,4 +977,90 @@ mod shader_tests {
             "GPU culling output diverged from CPU culling (max channel diff = {max_diff})"
         );
     }
+
+    #[test]
+    fn gpu_hiz_fast_90deg_turn_culls_nothing_visible() {
+        let cfg = crate::RenderConfig::new(256, 256);
+        let Ok(mut r) = pollster::block_on(crate::Renderer::headless(cfg)) else {
+            return;
+        };
+        if !r.gpu_culling() {
+            return;
+        }
+        let wall_mesh = r.upload_mesh(&crate::MeshData::cuboid(crate::Vec3::new(16.0, 12.0, 0.5)));
+        let cube = r.upload_mesh(&crate::MeshData::cuboid(crate::Vec3::splat(1.2)));
+        let wall_mat = r.upload_material(&crate::MaterialDesc::solid([0.3, 0.35, 0.4]));
+        let bright_mat = r.upload_material(&crate::MaterialDesc::solid([0.95, 0.2, 0.15]));
+        let green_mat = r.upload_material(&crate::MaterialDesc::solid([0.15, 0.9, 0.25]));
+
+        // Frame 1 looks along -Z straight at a close full-screen occluder wall
+        // (fills Hi-Z with near depth). Frame 2 snaps 90 degrees to look along +X
+        // at a grid of clearly visible cubes that were outside Frame 1's view.
+        let mut instances = vec![crate::StaticInstance {
+            mesh: wall_mesh,
+            material: wall_mat,
+            transform: crate::Mat4::from_translation(crate::Vec3::new(0.0, 0.0, -3.0)),
+            sway_m: 0.0,
+            tint: [1.0; 3],
+        }];
+        for iy in -2..=2 {
+            for iz in -3..=3 {
+                instances.push(crate::StaticInstance {
+                    mesh: cube,
+                    material: if (iy + iz) % 2 == 0 {
+                        bright_mat
+                    } else {
+                        green_mat
+                    },
+                    transform: crate::Mat4::from_translation(crate::Vec3::new(
+                        12.0,
+                        iy as f32 * 3.0,
+                        iz as f32 * 3.0,
+                    )),
+                    sway_m: 0.0,
+                    tint: [1.0; 3],
+                });
+            }
+        }
+        let group = r.upload_instance_group(&instances);
+
+        let cam_frame1 = crate::Camera::look_at(
+            crate::Vec3::new(0.0, 0.0, 0.0),
+            crate::Vec3::new(0.0, 0.0, -10.0),
+        );
+        let cam_frame2 = crate::Camera::look_at(
+            crate::Vec3::new(0.0, 0.0, 0.0),
+            crate::Vec3::new(10.0, 0.0, 0.0),
+        );
+
+        // Reference: Frame 2 rendered with CPU culling.
+        r.set_gpu_culling(false);
+        let mut f_ref = r.begin_frame(&cam_frame2);
+        f_ref.draw_instance_group(group);
+        let img_cpu = r.capture(f_ref);
+
+        // Test: Frame 1 populates Hi-Z looking at the close wall (-Z),
+        // then Frame 2 snaps 90 degrees (+X) in one frame with Hi-Z enabled.
+        r.set_gpu_culling(true);
+        r.set_hiz_culling(true);
+        let mut f1 = r.begin_frame(&cam_frame1);
+        f1.draw_instance_group(group);
+        let _ = r.capture(f1);
+
+        let mut f2 = r.begin_frame(&cam_frame2);
+        f2.draw_instance_group(group);
+        let img_hiz = r.capture(f2);
+
+        let max_diff = img_cpu
+            .rgba
+            .iter()
+            .zip(&img_hiz.rgba)
+            .map(|(&a, &b)| a.abs_diff(b))
+            .max()
+            .unwrap_or(0);
+        assert!(
+            max_diff <= 2,
+            "90-degree 1-frame camera turn dropped visible geometry under Hi-Z (max channel diff = {max_diff})"
+        );
+    }
 }
