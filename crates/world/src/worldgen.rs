@@ -359,10 +359,28 @@ impl WorldgenParams {
     }
 
     /// The compiled-in parameters.
+    ///
+    /// On wasm32 built by code `build.rs` generates from the file, so the
+    /// browser build carries no deserializer for it (FATE-128, wasm size).
     pub fn builtin() -> &'static WorldgenParams {
         static P: OnceLock<WorldgenParams> = OnceLock::new();
-        P.get_or_init(|| WorldgenParams::parse(WORLDGEN_RON).expect("data/worldgen.ron is valid"))
+        P.get_or_init(|| {
+            #[cfg(target_arch = "wasm32")]
+            {
+                generated_params()
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                WorldgenParams::parse(WORLDGEN_RON).expect("data/worldgen.ron is valid")
+            }
+        })
     }
+}
+
+/// `data/worldgen.ron` as code, from `build.rs`.
+#[allow(clippy::all)]
+pub fn generated_params() -> WorldgenParams {
+    include!(concat!(env!("OUT_DIR"), "/worldgen_data.rs"))
 }
 
 // ---------------------------------------------------------------------------
@@ -1430,6 +1448,11 @@ impl ChunkSource for Generator {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_generated_params_match_the_file() {
+        assert_eq!(&super::generated_params(), WorldgenParams::builtin());
+    }
+
     use super::*;
     use crate::materials::{MaterialTable, TireSurface};
     use crate::voxel::CHUNK;
