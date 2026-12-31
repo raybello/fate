@@ -484,18 +484,19 @@ pub fn run_modes(out: &Path) -> Result<()> {
                         // Turn the orbit towards the drone and pick the pitch
                         // that puts the reticle on it (the player's drag).
                         d.orbit.yaw = (-rel.x).atan2(-rel.z);
-                        let f = crate::demo::aim_orbit_framing();
+                        let (lo, hi) = crate::demo::orbit_rig().orbit_pitch_range();
+                        let (body, _) = d.own_body(pos, 1.0);
                         let miss = |pitch: f32| {
                             let mut chase = d.chase;
                             let orbit = fate_render::OrbitCamera { pitch, ..d.orbit };
                             let c =
-                                crate::demo::play_camera(mode, &mut chase, &orbit, pos, rot, 0.0);
+                                crate::demo::play_camera(mode, &mut chase, &orbit, &body, rot, 0.0);
                             let dir = (c.target - c.eye).normalize_or_zero();
                             let v = tp - c.eye;
                             (v - dir * v.dot(dir)).length()
                         };
-                        d.orbit.pitch = (0..=60)
-                            .map(|i| f.min_pitch + (f.max_pitch - f.min_pitch) * i as f32 / 60.0)
+                        d.orbit.pitch = (0..=120)
+                            .map(|i| lo + (hi - lo) * i as f32 / 120.0)
                             .min_by(|a, b| miss(*a).total_cmp(&miss(*b)))
                             .unwrap_or(d.orbit.pitch);
                     }

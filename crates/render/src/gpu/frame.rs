@@ -216,7 +216,7 @@ impl Renderer {
                 .write_buffer(&self.dent_buf, 0, bytemuck::cast_slice(&d));
         }
         // Ensure dense dent meshes exist for any dented part drawn near.
-        for (gid, root, parts, tags, _) in &f.groups {
+        for (gid, root, parts, tags, ..) in &f.groups {
             let Some(g) = self.groups.get(gid.0 as usize) else {
                 continue;
             };
@@ -243,7 +243,7 @@ impl Renderer {
         // Expand part groups into draws (per part when near, merged when far).
         let mut draws: Vec<Draw<InstanceRaw>> = Vec::with_capacity(f.draws.len());
         let mut merged_groups = 0;
-        for (gid, root, parts, tags, fade) in &f.groups {
+        for (gid, root, parts, tags, fade, cut) in &f.groups {
             let Some(g) = self.groups.get(gid.0 as usize) else {
                 continue;
             };
@@ -263,7 +263,7 @@ impl Renderer {
                         0,
                         InstanceRaw {
                             model: root.to_cols_array_2d(),
-                            albedo: [1.0; 4],
+                            albedo: [1.0, 1.0, 1.0, f32::from(u8::from(*cut))],
                             params: [g.roughness, g.metallic, 0.0, 0.0],
                             emissive: [0.0, 0.0, 0.0, *fade],
                         },
@@ -275,6 +275,7 @@ impl Renderer {
                     let tag = tags.get(k).copied().unwrap_or(0.0);
                     raw.params[3] = tag;
                     raw.emissive[3] = *fade;
+                    raw.albedo[3] = f32::from(u8::from(*cut));
                     // A dented part draws its denser copy.
                     let mesh = match g.dense.get(k).copied().flatten() {
                         Some(d) if tag > 0.0 => d,
@@ -371,6 +372,10 @@ impl Renderer {
         }
         treads.sort_by_key(|d| (d.1, d.0, d.3));
         shadow_draws.sort_by_key(|d| (d.2, d.1, d.0, d.3));
+        // See-through draws (FATE-158, the own vehicle) take their own
+        // pipeline in the main pass; they cast shadows like the rest.
+        let (cut_draws, draws): (Vec<_>, Vec<_>) =
+            draws.into_iter().partition(|d| d.4.albedo[3] > 0.5);
         let mut terrain: Vec<Draw<TerrainInstanceRaw>> = f
             .terrain
             .iter()
@@ -383,6 +388,13 @@ impl Renderer {
         let mut inst: Vec<InstanceRaw> = Vec::new();
         let mut tinst: Vec<TerrainInstanceRaw> = Vec::new();
         let (main_b, culled) = batch(&draws, inst_model, &self.meshes, &main_frustum, &mut inst);
+        let (main_cut, cut_culled) = batch(
+            &cut_draws,
+            inst_model,
+            &self.meshes,
+            &main_frustum,
+            &mut inst,
+        );
         let mut trinst: Vec<TreadInstanceRaw> = Vec::new();
         let (main_tr, tr_culled) = batch(
             &treads,
@@ -528,6 +540,7 @@ impl Renderer {
                 n_decals as f32,
                 f32::from(u8::from(self.manual_srgb)),
             ],
+            cut: f.cuts,
         };
         self.queue
             .write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
@@ -654,6 +667,36 @@ impl Renderer {
                         &self.pipes.lit_double
                     } else {
                         &self.pipes.lit
+                    });
+                    pass.set_bind_group(2, &self.dent_bind, &[]);
+                    current = None;
+                }
+                if current.map(|c| c.1) != Some(bt.tex) {
+                    let tb = self
+                        .textures
+                        .get(bt.tex as usize)
+                        .unwrap_or(&self.textures[0]);
+                    pass.set_bind_group(1, tb, &[]);
+                }
+                current = Some((bt.double, bt.tex));
+                pass.set_vertex_buffer(0, gm.vertices.slice(..));
+                pass.set_index_buffer(gm.indices.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(gm.range(bt.lod), 0, bt.first..bt.first + bt.count);
+                draw_calls += 1;
+                triangles += (gm.range(bt.lod).len() as u64 / 3) * u64::from(bt.count);
+            }
+            // See-through draws (FATE-158) after every opaque one, in the
+            // dithering pipeline.
+            let mut current: Option<(bool, u32)> = None;
+            for bt in &main_cut {
+                let Some(Some(gm)) = self.meshes.get(bt.mesh.0 as usize) else {
+                    continue;
+                };
+                if current.map(|c| c.0) != Some(bt.double) {
+                    pass.set_pipeline(if bt.double {
+                        &self.pipes.lit_cut_double
+                    } else {
+                        &self.pipes.lit_cut
                     });
                     pass.set_bind_group(2, &self.dent_bind, &[]);
                     current = None;
@@ -944,9 +987,10 @@ impl Renderer {
             triangles,
             shadow_triangles,
             instances: (main_b.iter().map(|b| b.count).sum::<u32>()
+                + main_cut.iter().map(|b| b.count).sum::<u32>()
                 + main_tr.iter().map(|b| b.count).sum::<u32>()
                 + main_t.iter().map(|b| b.count).sum::<u32>()),
-            culled: culled + tr_culled + tculled,
+            culled: culled + cut_culled + tr_culled + tculled,
             merged_groups,
             particles: live as u32,
             decals: n_decals as u32,

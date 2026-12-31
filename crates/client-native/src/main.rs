@@ -61,6 +61,7 @@ mod m2_capture;
 mod map_capture;
 mod mission_capture;
 mod nav_capture;
+mod orbit_capture;
 mod perf_capture;
 mod pipes_capture;
 mod pumps_capture;
@@ -325,6 +326,10 @@ struct Args {
     /// headless into this folder, then exit.
     #[arg(long, value_name = "DIR")]
     camera_aim_capture: Option<PathBuf>,
+    /// Capture the orbit aim rig's pitch sweeps, close-range lock GIF and
+    /// stills (FATE-158 orbit pitch) headless into this folder, then exit.
+    #[arg(long, value_name = "DIR")]
+    orbit_pitch_capture: Option<PathBuf>,
     /// Capture FATE-158's objective cue stills, GIFs and cost headless into
     /// this folder, then exit.
     #[arg(long, value_name = "DIR")]
@@ -1676,6 +1681,9 @@ fn main() -> Result<()> {
     }
     if let Some(dir) = &args.camera_aim_capture {
         return aim_capture::run_modes(dir);
+    }
+    if let Some(dir) = &args.orbit_pitch_capture {
+        return orbit_capture::run(dir);
     }
     if let Some(dir) = &args.cue_capture {
         return cue_capture::run(dir);
