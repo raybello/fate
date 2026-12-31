@@ -85,7 +85,10 @@ three `vec4`s of uniforms. No CPU work beyond moving the gust offset.
 Measured as five interleaved pairs, main against the wind, on the same
 machine under the same load (an M1 Pro, Medium preset, 1800 frames each);
 the difference is the median of the paired differences, since absolute
-times on a shared machine are not comparable across days.
+times on a shared machine are not comparable across days. The night rows
+held `world.sandbox` at 22:30 and Brawl was `activity.scrapyard_brawl`
+(an empty yard); the profilers' own `night` (midnight) and `brawl` (12
+bots) scenes landed on main afterwards.
 
 **Desktop** (`fate-client-native --perf-capture`, 1920 × 1080, Metal):
 

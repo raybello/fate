@@ -397,6 +397,8 @@ pub struct Renderer {
     dense_of: std::collections::HashMap<MeshId, (MeshId, u32)>,
     /// The LOD each draw had last frame, for the hysteresis.
     lod_memory: lod::LodMemory,
+    /// Renderer time at the last frame, s: how far LOD fades move.
+    lod_time: f32,
     /// Whether models switch LODs (off for before-and-after captures).
     model_lods: bool,
     /// Whether placed structures switch to their far version and stop at
@@ -805,6 +807,7 @@ impl Renderer {
             groups: Vec::new(),
             dense_of: Default::default(),
             lod_memory: Default::default(),
+            lod_time: 0.0,
             model_lods: true,
             far_structures: true,
             glb_uploads: Default::default(),

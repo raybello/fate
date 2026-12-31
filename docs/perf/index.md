@@ -82,6 +82,9 @@ The reference scenes:
 | craters | `test.dig.drive` with a 400 kJ crater 12 m ahead every 2 s (native) | 30 s |
 | storm | `test.abilities.storm_host`: Conduit's Storm Host striking four Skitters | 10 s |
 | ford | `world.ford`: the river and its ford, water across much of the view (FATE-137) | 30 s |
+| sandbox | `world.sandbox`: the open world from its start, at noon (FATE-128) | 30 s |
+| night | `world.sandbox` at midnight, its clock stopped: lamps and night glow, no sun shadows (FATE-127) | 30 s |
+| brawl | `test.brawl.bots12`: Scrapyard Brawl, 12 bots in the yard (FATE-127) | 30 s |
 
 ## Phase 2 gate results
 
