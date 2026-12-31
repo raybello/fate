@@ -39,7 +39,7 @@ try {
   pw = require(join(process.env.PLAYWRIGHT_DIR ?? "/tmp/webperf", "node_modules", "playwright-core"));
 }
 
-// (name, scene, seconds): the mission autoplays run about as long as they
+// (name, scene, seconds[, query]): the mission autoplays run about as long as they
 // take at 60 fps; the rest 30 s, or --seconds.
 const SCENES = [
   ["m1", "test.m1.autoplay", 200],
@@ -54,10 +54,10 @@ const SCENES = [
   ["ford", "world.ford", 30],
   // The open world: shaped hills, valleys and mesas (FATE-128).
   ["sandbox", "world.sandbox", 30],
-  // The open world at night, and Scrapyard Brawl (FATE-128 motion). A
-  // fourth entry is added to the page's query.
-  ["sandbox_night", "world.sandbox", 30, "time=22.5"],
-  ["brawl", "activity.scrapyard_brawl", 30],
+  // The same at midnight, its clock stopped (FATE-127's LOD timings).
+  ["night", "world.sandbox", 30, "time=0"],
+  // Scrapyard Brawl, 12 bots in the yard (FATE-62).
+  ["brawl", "test.brawl.bots12", 30],
 ];
 
 // The starts `--startup` measures: the playtest build's title menu over

@@ -29,6 +29,16 @@ pub struct ModelLods {
     /// Share of a switch distance to come back inside before a mesh
     /// returns to the finer level.
     pub hysteresis: f32,
+    /// Seconds a switch between levels takes, the two levels dithered into
+    /// each other; 0 switches at once.
+    pub fade_s: f32,
+    /// Pixels 1 m covers at 1 m on the view the `distance_m` are for (1080
+    /// pixels high, 60 degrees: 935). Switch distances scale with a view's
+    /// pixels per metre over this, so a mesh switches at the same size on
+    /// screen at any resolution and field of view.
+    pub reference_px_per_m: f32,
+    /// Least and most that scaling.
+    pub screen_scale: (f32, f32),
     /// Meshes under this many triangles get no chain.
     pub min_triangles: u32,
     /// Most triangles a kept level has, as a share of the level before it.
@@ -64,6 +74,16 @@ impl ModelLods {
         }
         if t.max_error_px <= 0.0 || !(0.0..1.0).contains(&t.hysteresis) {
             return Err("max_error_px must be positive and hysteresis in 0..1".into());
+        }
+        if !(t.fade_s >= 0.0 && t.fade_s <= 2.0) {
+            return Err("fade_s must be in 0..=2".into());
+        }
+        let (lo, hi) = t.screen_scale;
+        if t.reference_px_per_m <= 0.0 || !(lo > 0.0 && lo <= 1.0 && hi >= 1.0) {
+            return Err(
+                "reference_px_per_m must be positive and screen_scale span 1 (lo in 0..=1, hi 1 or more)"
+                    .into(),
+            );
         }
         if !(0.0..=1.0).contains(&t.keep_below) {
             return Err("keep_below must be in 0..=1".into());

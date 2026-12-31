@@ -67,7 +67,7 @@ Each writes its numbers to the run's summary or log. Copy them into *Result now*
 
 ## Known gaps to put in the brief
 
-- **Some players don't drive their own vehicle.** In Brawl, a vehicle without a weapon is swapped for a stock one, and that includes every new account's starter pickup. Whoever joins after the start also drives the scene's vehicle (rows 6 and 7).
+- **Some players don't drive their own vehicle.** In Brawl, a vehicle without a weapon is swapped for a stock one, and that includes every new account's starter pickup. A late joiner now drives their own (rows 6 and 7); only the test activities take late joiners.
 - **Brawl shows no score** on the client: no scoreboard, kill feed or end screen.
 - **Brawl and Quarry Rush are soaked and load-tested at 12 bots,** their scenes' slots; only the yard runs 30.
 - **The mixed match's browser players are the network probe,** not the full game client. The full client was measured alone, with 29 bots.
