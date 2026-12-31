@@ -934,6 +934,98 @@ pub fn render_worldgen(p: &fate_world::worldgen::WorldgenParams) -> Vec<Generate
         "entrances: wavelength, threshold",
         format!("{} m, {}", cv.entrance_scale_m, cv.entrance_threshold),
     );
+    let ow = &p.open_world;
+    let (u, v, m) = (&ow.uplands, &ow.valleys, &ow.mesas);
+    row(
+        "8 Open world (FATE-128)",
+        "uplands: eroded fBm wavelength, octaves, erosion",
+        format!("{} m, {}, {}", u.scale_m, u.octaves, u.erosion),
+    );
+    row(
+        "8 Open world (FATE-128)",
+        "uplands: height in hills; share on plains",
+        format!("{} m; {}", u.amplitude_m, u.plains_share),
+    );
+    row(
+        "8 Open world (FATE-128)",
+        "valleys: half-width (river-field units), depth, share of relief",
+        format!("{}, {} m, {}", v.width, v.depth_m, v.relief_share),
+    );
+    row(
+        "8 Open world (FATE-128)",
+        "mesa regions: wavelength, from, full",
+        format!(
+            "{} m, {} to {}",
+            m.region_scale_m, m.region_from, m.region_full
+        ),
+    );
+    row(
+        "8 Open world (FATE-128)",
+        "plateaus: outline wavelength, threshold, cliff, height",
+        format!(
+            "{} m, {}, {}, {} m",
+            m.shape_scale_m, m.shape_threshold, m.cliff, m.height_m
+        ),
+    );
+    row(
+        "8 Open world (FATE-128)",
+        "terraces: step, riser share",
+        format!("{} m, {}", m.terrace_m, m.riser),
+    );
+    let rd = &ow.roads;
+    row(
+        "8 Roads (FATE-128)",
+        "sites: count, distance from spawn, gap, clear of the route",
+        format!(
+            "{}, {} to {} m, {} m, {} m",
+            rd.pois, rd.poi_min_m, rd.poi_max_m, rd.poi_gap_m, rd.poi_route_clear_m
+        ),
+    );
+    row(
+        "8 Roads (FATE-128)",
+        "A*: grid, margin, slope cost, steep grade and cost, water cost",
+        format!(
+            "{} m, {} m, {}, {} × {}, × {}",
+            rd.grid_m,
+            rd.search_margin_m,
+            rd.slope_cost,
+            rd.steep_grade,
+            rd.steep_cost,
+            rd.water_cost
+        ),
+    );
+    row(
+        "8 Roads (FATE-128)",
+        "shape: smoothing passes, point spacing, profile window, max grade",
+        format!(
+            "{}, {} m, {} m, {} %",
+            rd.smooth_passes,
+            rd.step_m,
+            rd.profile_window_m,
+            rd.max_grade * 100.0
+        ),
+    );
+    row(
+        "8 Roads (FATE-128)",
+        "cross-section: asphalt, shoulders, blend; caves kept clear",
+        format!(
+            "{} m, {} m, {} m; {} m",
+            rd.width_m, rd.shoulder_m, rd.blend_m, rd.cave_clear_m
+        ),
+    );
+    row(
+        "8 Roads (FATE-128)",
+        "tunnels: from a cut of, length, width, wall, crown",
+        format!(
+            "{} m, {} to {} m, {} m, {} m, {} m",
+            rd.tunnel_depth_m,
+            rd.tunnel_min_m,
+            rd.tunnel_max_m,
+            rd.tunnel_width_m,
+            rd.tunnel_wall_m,
+            rd.tunnel_height_m
+        ),
+    );
 
     let mut pf = String::from(BANNER);
     pf.push_str("<!-- Source: data/prefabs/*.ron -->\n\n| Prefab | Pieces | Breakable | Mass (t) | Salvage | Art |\n| --- | --- | --- | --- | --- | --- |\n");

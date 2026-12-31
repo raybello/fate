@@ -32,6 +32,14 @@ the physics step and the vehicle damage systems. In order, it:
 8. updates the active count and the nests (wake, sleep, refill). A nest's
    drones spawn through a deferred command at the end of the tick.
 
+A nest may carry an `AreaTuning` (FATE-128, `fate_game::world_areas`, see
+[World enemy areas](../design/world-areas.md)): its own drone count,
+respawn time and hit-point multiplier, an aggro radius that replaces
+`sight_m` for its drones, a leash (a drone farther than it from home stops
+chasing), and a patrol loop that moves its resting drones' homes every leg
+(step 8), walked at the patrol pace. A nest without one behaves exactly as
+before.
+
 ```mermaid
 flowchart LR
     P[physics step] --> V[vehicle damage] --> H[hollow_tick]

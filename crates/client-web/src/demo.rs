@@ -787,6 +787,7 @@ pub struct Demo {
     /// tread nodes were drawn (for the tread capture's cost comparison).
     pub(crate) draw_treads: bool,
     scenario: String,
+    pub(crate) lighting_clock: Option<fate_render::day_night::Clock>,
     /// The save, the solo store and the world store (FATE-136).
     persist: persist::ClientPersist,
     frame_ms: f64,
@@ -1175,9 +1176,12 @@ impl SceneLoad {
     /// Scene `id`; [`Demo::with_mode`] says what the others mean.
     #[cfg(target_arch = "wasm32")]
     pub fn new(id: &str, seed: u64, play: bool) -> Result<Self, String> {
+        // A registered scenario with one of these prefixes (`world.sandbox`,
+        // FATE-128) loads as a scenario.
         let other = ["terrain.", "world.", "vfx."]
             .iter()
-            .any(|p| id.starts_with(p));
+            .any(|p| id.starts_with(p))
+            && fate_game::scenarios::make(id).is_none();
         if other || id == "render.showcase" {
             return Ok(Self::at(id, seed, play, LoadStage::Other));
         }
@@ -1502,6 +1506,7 @@ impl SceneLoad {
             focus: chase_scene.then_some(focus).flatten(),
             draw_treads: true,
             scenario: id.to_string(),
+            lighting_clock: (id == "world.sandbox").then(Default::default),
             persist: persist::ClientPersist::new(id),
             frame_ms: 16.7,
             aim: fate_core::Vec3::NEG_Z,
@@ -1545,6 +1550,14 @@ impl SceneLoad {
 }
 
 impl Demo {
+    /// Applies an explicit launch override. Online sessions use time sync.
+    pub fn set_time(&mut self, option: fate_render::day_night::TimeOption) {
+        self.lighting_clock = match option {
+            fate_render::day_night::TimeOption::Preset(_) => None,
+            fate_render::day_night::TimeOption::Clock(clock) => Some(clock),
+        };
+    }
+
     /// Builds scenario `id` with `seed` and uploads its meshes to `r`.
     pub fn new(r: &mut Renderer, id: &str, seed: u64) -> Result<Self, String> {
         Self::with_mode(r, id, seed, false)
@@ -1562,6 +1575,7 @@ impl Demo {
             focus: None,
             draw_treads: true,
             scenario: id.to_string(),
+            lighting_clock: (id == "world.sandbox").then(Default::default),
             persist: persist::ClientPersist::new(id),
             frame_ms: 16.7,
             aim: fate_core::Vec3::NEG_Z,
@@ -1607,7 +1621,11 @@ impl Demo {
     /// Like [`Demo::new`]; with `play`, the player's input drives the
     /// scenario instead of its script, and is recorded (FATE-38).
     pub fn with_mode(r: &mut Renderer, id: &str, seed: u64, play: bool) -> Result<Self, String> {
-        if id.starts_with("terrain.") || id.starts_with("world.") {
+        // The client's own terrain views; a registered scenario of the same
+        // prefix (`world.sandbox`, FATE-128) plays as a scenario.
+        if (id.starts_with("terrain.") || id.starts_with("world."))
+            && fate_game::scenarios::make(id).is_none()
+        {
             return Self::terrain(r, id, seed);
         }
         if id == "render.showcase" {
@@ -1641,6 +1659,7 @@ impl Demo {
                 focus: None,
                 draw_treads: true,
                 scenario: id.to_string(),
+                lighting_clock: (id == "world.sandbox").then(Default::default),
                 persist: persist::ClientPersist::new(id),
                 frame_ms: 16.7,
                 aim: fate_core::Vec3::NEG_Z,
@@ -1756,6 +1775,7 @@ impl Demo {
             focus: None,
             draw_treads: true,
             scenario: id.to_string(),
+            lighting_clock: (id == "world.sandbox").then(Default::default),
             persist: persist::ClientPersist::new(id),
             frame_ms: 16.7,
             aim: fate_core::Vec3::NEG_Z,
@@ -2855,6 +2875,51 @@ impl Demo {
                     }
                 }
             }
+            // A Scrapyard prop's moving parts (FATE-62): child nodes drawn
+            // at their angle about their hinge (a part hung from another
+            // turns with it).
+            if let Some(yp) = self.app.world.get::<fate_game::yard_props::YardParts>(e)
+                && let Some(own) = model.model.nodes.get(&m.node)
+            {
+                let base = local * own.world.inverse();
+                // A part's turn in the model frame, with every part it
+                // hangs from (cab, then boom, then magnet).
+                let pose = |name: &str| -> Option<Mat4> {
+                    let mut m = Mat4::IDENTITY;
+                    let mut at = Some(name.to_string());
+                    let mut hops = 0;
+                    while let Some(n) = at {
+                        let part = yp.0.iter().find(|p| p.node == n)?;
+                        let node = model.model.nodes.get(&n)?;
+                        m = node.world * Mat4::from_quat(part.turn()) * node.world.inverse() * m;
+                        at = part.parent.clone();
+                        hops += 1;
+                        if hops > 8 {
+                            break;
+                        }
+                    }
+                    Some(m)
+                };
+                for part in &yp.0 {
+                    let (Some(node), Some(d)) = (
+                        model.model.nodes.get(&part.node),
+                        model.draws.get(&part.node),
+                    ) else {
+                        continue;
+                    };
+                    let mut m4 = Mat4::from_quat(part.turn());
+                    m4 = node.world * m4;
+                    if let Some(parent) = part.parent.as_deref().and_then(pose) {
+                        m4 = parent * m4;
+                    }
+                    let rel = base * m4;
+                    for (mesh, mat) in d {
+                        parts.push((*mesh, *mat, rel));
+                        track.push(None);
+                        wheel.push(None);
+                    }
+                }
+            }
             let mut ent = self.app.world.entity_mut(e);
             ent.insert((Visual(parts), StructureDrawn));
             if track.iter().any(Option::is_some) {
@@ -3547,6 +3612,16 @@ impl Demo {
             }
         }
         drop(p);
+        let hour = if let Some(net) = &self.net {
+            Some(fate_render::day_night::Clock::server_hour(
+                net.play.overlay().server_tick,
+            ))
+        } else {
+            self.lighting_clock.as_mut().map(|clock| clock.advance(dt))
+        };
+        if let Some(hour) = hour {
+            r.lighting = fate_render::day_night::sample(hour);
+        }
         let p = phase("save_meta");
         self.persist.autosave(&mut self.app, dt);
         // The store answers this frame's requests; the replies arrive at the
@@ -3794,6 +3869,11 @@ impl Demo {
         drop(p);
         let _p = phase("draw_list");
         let mut f = r.begin_frame(&cam);
+        if r.lighting.headlight > 0.0
+            && let Some(pose) = root.and_then(|e| shown(&self.app.world, e))
+        {
+            fate_render::day_night::headlight(&mut f, pose.pos, pose.rot, r.lighting.headlight);
+        }
         // Post-process effects events asked for (FATE-49): the impact frame
         // over the screen at the event's point (an explosion, a heavy hit).
         {

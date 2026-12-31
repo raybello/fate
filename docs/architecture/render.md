@@ -252,11 +252,13 @@ native path's: `terrain_layer_rows` and `mip_rows` are the loops
 `terrain_layer` and `mip_chain` use, and unit tests compare them byte for
 byte. Natively the layers are still built at once.
 
-**How far the ground is drawn.** Missions draw the LOD 0 chunks, out to about
-256 m. `far_terrain` in `data/graphics.ron` (FATE-128, off because it goes over
-the draw and triangle targets) draws the coarser rings as well, out to 1,024 m. They are loaded and
-meshed either way. [ADR 0015](../adr/0015-terra-concepts.md) has the pictures
-and the cost.
+**How far the ground is drawn.** Missions draw every loaded ring, out to
+1,024 m: `far_terrain` in `data/graphics.ron` (FATE-128), on since the fourth
+terrain level (LOD 3, 4 m cells, from 704 m) brought the ground view under
+the draw and triangle targets. With it off, only the LOD 0 chunks draw, out
+to about 256 m. The rings are loaded and meshed either way. The web client
+takes `?far=off` (or `far=on`) to compare. [ADR 0015](../adr/0015-terra-concepts.md)
+has the pictures and the cost.
 
 ## Sky and fog
 
@@ -557,6 +559,8 @@ does. `Renderer::set_model_lods(false)` turns them off to compare
 (`--no-model-lods` with `--perf-capture`, `?lods=off` on the web).
 [LOD chains](../specs/mesh-optimisation.md#lod-chains) has the method, the
 numbers and the charts.
+
+**Alpha-tested cutouts (FATE-128).** A material whose base alpha is negative is a cutout: the lit fragment shader samples its texture's alpha and discards texels under the threshold (minus that alpha), and the rest draw opaque. There is no blending or sorting, so cutouts cost the same as opaque materials and work on WebGL2. `MaterialDesc::cutout(cutoff)` makes one, and glTF `alphaMode: MASK` loads as one, with its `alphaCutoff` (0.5 by default). They are for leaves, impostor cards and chain-link fences. The shadow pass does not test alpha yet, so a cutout casts the shadow of its whole mesh; for an impostor card past the shadow distance that does not show.
 
 ## Decals
 

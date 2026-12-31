@@ -247,6 +247,14 @@ fn ground_below(world: &RapierWorld, at: Vec3, probe: f32) -> bool {
 /// Decides every vehicle's tier for this tick and switches those that
 /// change, before the vehicle systems run.
 pub fn decide_tiers(world: &mut World) {
+    // A networked client simulates only its own vehicle; remote vehicles are
+    // held at tier 3 by `NetPlay` (ADR 0013).
+    if world
+        .get_resource::<crate::damage::ServerAuthority>()
+        .is_some()
+    {
+        return;
+    }
     let players = players(world);
     if players.is_empty() {
         return;
@@ -652,7 +660,9 @@ pub fn chassis_forces(
         if let Some(t) = &terrain
             && t.colliders.owns(h.body)
         {
-            let (_, m) = t.world.sample(origin.to_world(h.point - h.normal * 0.05));
+            let (_, m) = t
+                .world
+                .sample_exact(origin.to_world(h.point - h.normal * 0.05));
             if let Some(props) = fate_world::MaterialTable::builtin().get(m) {
                 return vehicle::surface_from_world(props.surface);
             }

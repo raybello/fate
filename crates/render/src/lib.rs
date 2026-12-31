@@ -25,6 +25,7 @@ mod backend;
 pub mod camera;
 pub mod cascades;
 pub mod culling;
+pub mod day_night;
 pub mod decals;
 pub mod dent;
 pub mod glb;
@@ -79,7 +80,9 @@ pub struct PartGroupId(pub u32);
 /// A metallic/roughness material.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct MaterialDesc {
-    /// Linear RGB albedo and alpha; multiplies the texture.
+    /// Linear RGB albedo and alpha; multiplies the texture. A negative
+    /// alpha makes the material an alpha-tested cutout: texels whose alpha
+    /// is under minus this are not drawn (FATE-128, [`Self::cutout`]).
     pub base_color: [f32; 4],
     /// GGX roughness, 0.05 to 1.
     pub roughness: f32,
@@ -100,6 +103,20 @@ impl Default for MaterialDesc {
 }
 
 impl MaterialDesc {
+    /// `self` as an alpha-tested cutout (FATE-128): texels of its texture
+    /// whose alpha is under `cutoff` are not drawn, the rest are opaque.
+    /// For leaves, impostor cards and fences; glTF `alphaMode: MASK` loads
+    /// as this.
+    pub fn cutout(mut self, cutoff: f32) -> Self {
+        self.base_color[3] = -cutoff.clamp(0.01, 1.0);
+        self
+    }
+
+    /// The cutout threshold, if the material is one.
+    pub fn alpha_cutoff(&self) -> Option<f32> {
+        (self.base_color[3] < 0.0).then_some(-self.base_color[3])
+    }
+
     /// An opaque dielectric with roughness 0.6.
     pub fn solid(rgb: [f32; 3]) -> Self {
         Self {
@@ -133,6 +150,14 @@ pub struct Lighting {
     pub height_fog: (f32, f32, f32),
     /// Scene exposure before tone mapping.
     pub exposure: f32,
+    /// Direction towards the moon, in world space.
+    pub moon_dir: Vec3,
+    /// Moon radiance in linear RGB.
+    pub moon_color: Vec3,
+    /// Linear RGB multiplier before tone mapping.
+    pub grade: Vec3,
+    /// Local vehicle headlight intensity, from zero to one.
+    pub headlight: f32,
 }
 
 impl Default for Lighting {
@@ -158,6 +183,10 @@ impl Lighting {
                 p.height_fog_falloff,
             ),
             exposure: p.exposure,
+            moon_dir: Vec3::Y,
+            moon_color: Vec3::ZERO,
+            grade: Vec3::ONE,
+            headlight: 0.0,
         }
     }
 
@@ -283,6 +312,7 @@ type GroupDraw = (PartGroupId, Mat4, Vec<Mat4>, Vec<f32>, f32);
 /// [`Renderer::end_frame`].
 pub struct Frame {
     camera: Camera,
+    headlight: [[f32; 4]; 3],
     /// (mesh, texture slot, instance).
     draws: Vec<(MeshId, u32, InstanceRaw)>,
     /// Tread meshes (FATE-135): (mesh, texture slot, instance, tread).
@@ -307,6 +337,7 @@ impl Frame {
     fn new(camera: Camera, materials: Vec<MaterialDesc>) -> Self {
         Self {
             camera,
+            headlight: [[0.0; 4]; 3],
             draws: Vec::new(),
             treads: Vec::new(),
             terrain: Vec::new(),
@@ -566,6 +597,21 @@ mod tests {
 /// WebGL2, so a shader error fails CI even though CI has no GPU.
 #[cfg(test)]
 mod shader_tests {
+    #[test]
+    fn cutout_materials_carry_their_threshold_in_the_alpha() {
+        let m = crate::MaterialDesc::solid([0.2, 0.4, 0.1]);
+        assert_eq!(m.alpha_cutoff(), None);
+        let c = m.cutout(0.4);
+        assert_eq!(c.alpha_cutoff(), Some(0.4));
+        assert_eq!(&c.base_color[..3], &m.base_color[..3]);
+        assert_eq!(
+            crate::MaterialDesc::solid([1.0; 3])
+                .cutout(5.0)
+                .alpha_cutoff(),
+            Some(1.0)
+        );
+    }
+
     use naga::back::glsl;
 
     fn check(label: &str, src: &str) {
