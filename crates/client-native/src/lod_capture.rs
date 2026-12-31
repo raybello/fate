@@ -9,6 +9,10 @@
 //!   the left.
 //! - `<scene>-on.png` and `<scene>-off.png`: the same tick of the fleet and
 //!   of Mission 1 with and without LODs.
+//! - `fade-<model>.png`: one switch's cross-fade, the model's middle at
+//!   twice the size at a quarter of `fade_s` apart, from the full mesh
+//!   fully in to the coarser level fully in, and `fade.csv` the triangles
+//!   drawn in each.
 
 use std::io::Write as _;
 use std::path::Path;
@@ -36,6 +40,11 @@ fn renderer() -> Result<Renderer> {
 /// Runs the capture; `root` is the repo. See the module docs.
 pub fn run(out: &Path, root: &Path) -> Result<()> {
     std::fs::create_dir_all(out).with_context(|| format!("create {}", out.display()))?;
+    fade(
+        out,
+        "assets/vehicles/semi_tractor/semi_tractor.glb",
+        "semi_tractor",
+    )?;
     switches(out, root)?;
     for (name, scene, ticks) in FRAMES {
         let mut r = renderer()?;
@@ -138,6 +147,75 @@ fn switches(out: &Path, root: &Path) -> Result<()> {
     }
     println!("wrote {}", out.join("switch.csv").display());
     Ok(())
+}
+
+/// One switch's cross-fade: the model drawn near (the full mesh), then from
+/// past its first switch while renderer time moves a quarter of `fade_s`
+/// a frame.
+fn fade(out: &Path, glb: &str, id: &str) -> Result<()> {
+    let mut r = renderer()?;
+    let m = UploadedModel::load(&mut r, glb).context("model")?;
+    let mut draws: Vec<(MeshId, MaterialId, Mat4)> = Vec::new();
+    let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+    for (name, node) in &m.model.nodes {
+        for ((mesh, mat), (data, _)) in m.draws[name].iter().zip(&node.primitives) {
+            draws.push((*mesh, *mat, node.world));
+            for p in &data.positions {
+                let p = node.world.transform_point3(Vec3::from(*p));
+                (lo, hi) = (lo.min(p), hi.max(p));
+            }
+        }
+    }
+    let (centre, radius) = ((lo + hi) * 0.5, (hi - lo).length() * 0.5);
+    let dir = Vec3::new(0.55, 0.3, 0.78).normalize();
+    let fade_s = ModelLods::builtin().fade_s;
+    let mut csv = std::fs::File::create(out.join("fade.csv"))?;
+    writeln!(csv, "frame,fade,triangles")?;
+    let shot = |r: &mut Renderer, distance: f32| -> (Image, u64) {
+        let cam = Camera::look_at(centre + dir * (distance + radius), centre);
+        let mut f = r.begin_frame(&cam);
+        for (mesh, mat, at) in &draws {
+            f.draw(*mesh, *mat, *at);
+        }
+        let img = r.capture(f);
+        (img, r.stats().triangles)
+    };
+    shot(&mut r, 8.0);
+    let mut frames = Vec::new();
+    for k in 0..5 {
+        if k > 0 {
+            r.update(fade_s / 4.0);
+        }
+        let (img, tris) = shot(&mut r, 40.0);
+        writeln!(csv, "{k},{:.2},{tris}", k as f32 / 4.0)?;
+        println!("fade {id} {:.2}: {tris} triangles", k as f32 / 4.0);
+        frames.push(img);
+    }
+    crate::save_png(&out.join(format!("fade-{id}.png")), &strip(&frames, 200, 2))?;
+    Ok(())
+}
+
+/// The middle `size` pixels of each of `frames`, scaled up `zoom` times
+/// with no filtering (so the dither shows), side by side.
+fn strip(frames: &[Image], size: u32, zoom: u32) -> Image {
+    let side = size * zoom;
+    let width = side * frames.len() as u32;
+    let mut rgba = vec![0u8; (width * side * 4) as usize];
+    for (n, img) in frames.iter().enumerate() {
+        let (x0, y0) = ((img.width - size) / 2, (img.height - size) / 2);
+        for y in 0..side {
+            for x in 0..side {
+                let src = (((y0 + y / zoom) * img.width + x0 + x / zoom) * 4) as usize;
+                let dst = ((y * width + n as u32 * side + x) * 4) as usize;
+                rgba[dst..dst + 4].copy_from_slice(&img.rgba[src..src + 4]);
+            }
+        }
+    }
+    Image {
+        width,
+        height: side,
+        rgba,
+    }
 }
 
 /// The middle of `a` (left) and `b` (right), side by side.
