@@ -573,7 +573,7 @@ fn wreck(server: &mut ActivityServer, slot: usize) {
 /// Two clients in a Brawl are wrecked and respawn, one of them twice, and
 /// the husks are cleared away. Each client then drives its fresh vehicle
 /// where the server has it, and has the other player's fresh one, and every
-/// empty slot's, where the server has those.
+/// empty slot's, where the server has those. Both see the live score.
 #[test]
 fn clients_follow_respawned_vehicles() {
     let mut def = fate_game::activity::find("activity.scrapyard_brawl").expect("the activity");
@@ -600,6 +600,14 @@ fn clients_follow_respawned_vehicles() {
             if into == at {
                 wreck(&mut sim.server, slot);
                 wrecked += 1;
+                if slot == 1 {
+                    // Slot 0 earns this one.
+                    let world = &mut sim.server.host_mut().app.world;
+                    let mut run = world.resource_mut::<fate_game::brawl::BrawlRun>();
+                    run.metrics.entry(0).or_default().kills += 1;
+                    let points = run.per_wreck;
+                    run.points[0] += points;
+                }
             }
         }
         for c in clients.iter_mut() {
@@ -628,6 +636,18 @@ fn clients_follow_respawned_vehicles() {
     let server = driven(sim.server.host());
     for slot in [0, 1] {
         assert_ne!(server[&slot].0, first[&slot].0, "slot {slot} respawned");
+    }
+    // The live score reached both players, as the server has it.
+    let want = sim.server.activity_state();
+    for c in &clients {
+        let got = c.np.activity().state().expect("an activity record");
+        assert_eq!(got.teams, want.teams);
+        assert!(got.teams[0].score > 0, "{:?}", got.teams);
+        let line = got.player(0).expect("slot 0");
+        let server = want.player(0).expect("slot 0");
+        assert_eq!(line.contribution, server.contribution);
+        assert!(line.contribution > 0 && line.kills == 1, "{line:?}");
+        assert_eq!(line.deaths, 2);
     }
     let count = |h: &SimHost| h.app.world.resource::<Vehicles>().0.len();
     assert_eq!(count(sim.server.host()), 12, "the husks are gone");

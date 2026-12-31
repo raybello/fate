@@ -6,6 +6,8 @@
 //!   six times real time, without the times the first player is a spark;
 //! - `brawl-yard-drive.png` and `brawl-yard-drive.gif`: from behind the first
 //!   player's truck, from the spawn to the zone (twice real time);
+//! - `brawl-yard-container-shade.png` and `brawl-yard-container-sun.png`: a
+//!   shipping container from its shaded and its sunlit side;
 //! - `brawl-yard-zone.png`: the hold zone from the west lane.
 
 use std::path::Path;
@@ -38,6 +40,26 @@ pub fn run(out: &Path) -> Result<()> {
     d.show_overlay = false;
     let start = fate_game::scenarios::BRAWL_START;
     d.app.step_ticks(start - 30);
+    for _ in 0..30 {
+        let _ = frame(&mut r, &mut ui, &mut d);
+    }
+
+    // A container up close, to judge its paint in the yard's light.
+    let (x, z) = (-42.0, 46.0);
+    let ground = {
+        let run = d.app.world.resource::<fate_game::brawl::BrawlRun>();
+        run.def.map.height(x, z)
+    };
+    let (mode, free) = (d.mode, d.orbit_free);
+    for (side, yaw) in [("shade", 0.6), ("sun", 3.7)] {
+        look(&mut d, Vec3::new(x, ground + 1.3, z), yaw, 0.2, 13.0);
+        for _ in 0..20 {
+            let _ = frame(&mut r, &mut ui, &mut d);
+        }
+        let img = frame(&mut r, &mut ui, &mut d);
+        crate::save_png(&out.join(format!("brawl-yard-container-{side}.png")), &img)?;
+    }
+    (d.mode, d.orbit_free) = (mode, free);
     for _ in 0..30 {
         let _ = frame(&mut r, &mut ui, &mut d);
     }
