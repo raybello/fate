@@ -29,6 +29,8 @@ pub mod assets;
 pub mod cue_view;
 #[path = "demo_audio.rs"]
 mod demo_audio;
+#[path = "foliage_view.rs"]
+pub mod foliage_view;
 #[path = "game_ui.rs"]
 pub mod game_ui;
 #[path = "garage_roster.rs"]
@@ -801,6 +803,10 @@ pub struct Demo {
     pub terrain: Option<terrain_view::TerrainView>,
     /// The game's terrain, in scenarios that run it (`test.dig.drive`).
     pub game_terrain: Option<terrain_view::GameTerrainView>,
+    /// The open world's foliage (FATE-128), in scenes that have it.
+    pub foliage: foliage_view::FoliageView,
+    /// Last frame's camera eye, local (foliage gathers around it).
+    last_eye: fate_core::Vec3,
     /// Material for bodies spawned after the scene started (soil clumps).
     late_material: Option<MaterialId>,
     /// The `render.showcase` scene.
@@ -1519,6 +1525,8 @@ impl SceneLoad {
             aim_hud: Default::default(),
             terrain: None,
             game_terrain,
+            foliage: Default::default(),
+            last_eye: fate_core::Vec3::ZERO,
             late_material,
             showcase: None,
             vfx_view: None,
@@ -1588,6 +1596,8 @@ impl Demo {
             aim_hud: Default::default(),
             terrain: None,
             game_terrain: None,
+            foliage: Default::default(),
+            last_eye: fate_core::Vec3::ZERO,
             late_material: None,
             showcase: None,
             vfx_view: None,
@@ -1672,6 +1682,8 @@ impl Demo {
                 aim_hud: Default::default(),
                 terrain: None,
                 game_terrain: None,
+                foliage: Default::default(),
+                last_eye: fate_core::Vec3::ZERO,
                 late_material: None,
                 showcase: None,
                 vfx_view: Some(view),
@@ -1788,6 +1800,8 @@ impl Demo {
             aim_hud: Default::default(),
             terrain: Some(view),
             game_terrain: None,
+            foliage: Default::default(),
+            last_eye: fate_core::Vec3::ZERO,
             late_material: None,
             showcase: None,
             vfx_view: None,
@@ -3656,6 +3670,14 @@ impl Demo {
             let at = (self.mode == CameraMode::Orbit).then_some(self.orbit.target);
             g.frame(r, &mut self.app, at);
         }
+        if self
+            .app
+            .world
+            .contains_resource::<fate_game::foliage::Foliage>()
+        {
+            let eye = self.last_eye;
+            self.foliage.frame(r, &self.app, eye);
+        }
         drop(p);
         let p = phase("meshes");
         // Bodies spawned since the scene started (soil clumps) get meshes.
@@ -3848,6 +3870,7 @@ impl Demo {
         }
         self.feed_audio(&cam);
         self.aim = (cam.target - cam.eye).normalize_or_zero();
+        self.last_eye = cam.eye;
         {
             let (w, h) = r.size();
             let aspect = w as f32 / h.max(1) as f32;
@@ -4100,6 +4123,7 @@ impl Demo {
         if let Some(g) = &self.game_terrain {
             g.draw(&mut f, &self.app);
         }
+        self.foliage.draw(&mut f);
         let fps = if self.frame_ms > 0.0 {
             1e3 / self.frame_ms
         } else {
