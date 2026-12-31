@@ -76,6 +76,29 @@ pub struct GraphicsPreset {
     pub lod_distance_scale: f32,
     /// Multiplier on ported VFX instanced particle counts (0.1 to 1.0).
     pub vfx_density: f32,
+    /// How far trees and rocks of the open world are drawn, m (FATE-128).
+    /// Never less than the foliage collider reach, so nothing solid is
+    /// invisible.
+    #[serde(default = "default_foliage_distance")]
+    pub foliage_distance_m: f32,
+    /// How far bushes are drawn, m.
+    #[serde(default = "default_bush_distance")]
+    pub bush_distance_m: f32,
+    /// Share of bushes drawn, 0 to 1 (they have no colliders).
+    #[serde(default = "default_bush_density")]
+    pub bush_density: f32,
+}
+
+fn default_foliage_distance() -> f32 {
+    260.0
+}
+
+fn default_bush_distance() -> f32 {
+    90.0
+}
+
+fn default_bush_density() -> f32 {
+    0.7
 }
 
 /// Most decals any preset may ask for (the shader's uniform array size).

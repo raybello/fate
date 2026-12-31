@@ -24,6 +24,25 @@ fn allowed() -> BTreeMap<&'static str, &'static [&'static str]> {
         "fate-transport",
         "fate-pak",
     ];
+    // The native client also opens replays (FATE-64's viewer); it is never
+    // built for the web, so zstd stays out of the wasm.
+    const NATIVE: &[&str] = &[
+        "fate-core",
+        "fate-sim",
+        "fate-world",
+        "fate-game",
+        "fate-net",
+        "fate-render",
+        "fate-audio",
+        "fate-ui",
+        "fate-meta",
+        "fate-meta-memory",
+        // The online lobby on SpacetimeDB (FATE-60).
+        "fate-meta-spacetime",
+        "fate-transport",
+        "fate-replay",
+        "fate-pak",
+    ];
     const SERVER: &[&str] = &[
         "fate-core",
         "fate-sim",
@@ -69,8 +88,9 @@ fn allowed() -> BTreeMap<&'static str, &'static [&'static str]> {
                 "fate-meta",
             ][..],
         ),
-        // The replay format, for servers and tools. The clients leave it out,
-        // which keeps zstd's C code out of the wasm build.
+        // The replay format, for servers, tools and the native client's
+        // replay viewer. The web client leaves it out, which keeps zstd's C
+        // code out of the wasm build.
         ("fate-replay", &["fate-core", "fate-world", "fate-game"][..]),
         ("fate-render", &["fate-core", "fate-world"][..]),
         ("fate-audio", &["fate-core"][..]),
@@ -92,7 +112,7 @@ fn allowed() -> BTreeMap<&'static str, &'static [&'static str]> {
         ("fate-client-web", CLIENT),
         // The browser's lobby, a wasm module of its own (FATE-60).
         ("fate-lobby-web", &["fate-meta", "fate-meta-spacetime"][..]),
-        ("fate-client-native", CLIENT),
+        ("fate-client-native", NATIVE),
         ("fate-server-activity", SERVER),
         ("fate-server-world", SERVER),
         // The tools also run the asset import flow (FATE-127).

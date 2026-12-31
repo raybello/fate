@@ -1,0 +1,45 @@
+// Foliage and props of the open world (FATE-128): trees, rocks and bushes
+// scattered by rules from the seed (crates/world/src/foliage.rs). Only open
+// worlds get them; mission worlds have none. Trees and rocks collide, so they
+// are the same on every machine and every graphics tier; tiers change only
+// how far they are drawn and how many bushes show (data/graphics.ron).
+//
+// - per_ha: candidates per hectare at full forest strength; a candidate stays
+//   only if the ground suits the species (biome, max_slope, dry land, clear
+//   of roads by road_clear_m and of the mission route by route_clear_m).
+// - forest: how much the forest field thins a species out, 0 (evenly spread)
+//   to 1 (only in woods). The field is fBm of forest_scale_m, none below
+//   forest_from and full at forest_full.
+// - scale: uniform scale range of the model (its own height is set when it is
+//   optimised: birch 11 m, pine 14 m, dead tree 8 m, juniper 5 m, willow 10 m,
+//   boulder 2.5 m, slab 1.4 m (6.9 by 4 m), scrub 1.2 m).
+// - collider: at scale 1. Trunk(radius_m, height_m) is an upright capsule;
+//   Ball(radius_m, centre_m) a ball; Box(half_m, centre_m) a box turned with the
+//   model. Bushes have none.
+// - sway_m: wind sway at the top of a 10 m tree (vertex shader only).
+// - group: (group, band, count): species of one group share the land between
+//   them in broad areas (birch woods here, oak woods there), so each area
+//   keeps one look while the biome stays one family. No group: everywhere.
+(
+    version: 1,
+    cell_m: 32.0,
+    forest_scale_m: 420.0,
+    forest_from: -0.15,
+    forest_full: 0.25,
+    route_clear_m: 12.0,
+    root_m: 0.4,
+    // Variant areas (FATE-128): each group's field has this wavelength, and
+    // two variants' areas blend over this much of it.
+    group_scale_m: 1600.0,
+    group_edge: 0.08,
+    species: [
+        (id: "tree_birch",   model: ("assets/props/tree_birch/tree_birch.glb", "tree_birch"),       kind: Tree, biomes: [Plains],                 per_ha: 14.0, forest: 0.85, scale: (0.75, 1.2),  max_slope: 0.5,  road_clear_m: 9.0,  collider: Some(Trunk(radius_m: 0.22, height_m: 6.0)), sway_m: 0.35),
+        (id: "tree_pine",    model: ("assets/props/tree_pine/tree_pine.glb", "tree_pine"),          kind: Tree, biomes: [Plains, RockyHills],     per_ha: 12.0, forest: 0.7,  scale: (0.7, 1.25),  max_slope: 0.7,  road_clear_m: 9.0,  collider: Some(Trunk(radius_m: 0.3, height_m: 8.0)),  sway_m: 0.25),
+        (id: "tree_willow",  model: ("assets/props/tree_willow/tree_willow.glb", "tree_willow"),    kind: Tree, biomes: [Plains],                 per_ha: 1.5,  forest: 0.3,  scale: (0.8, 1.15),  max_slope: 0.3,  road_clear_m: 10.0, collider: Some(Trunk(radius_m: 0.4, height_m: 4.0)),  sway_m: 0.5),
+        (id: "tree_juniper", model: ("assets/props/tree_juniper/tree_juniper.glb", "tree_juniper"), kind: Tree, biomes: [Mesa, RockyHills],       per_ha: 6.0,  forest: 0.4,  scale: (0.7, 1.3),   max_slope: 0.6,  road_clear_m: 8.0,  collider: Some(Trunk(radius_m: 0.3, height_m: 2.5)),  sway_m: 0.12),
+        (id: "tree_dead",    model: ("assets/props/tree_dead/tree_dead.glb", "tree_dead"),          kind: Tree, biomes: [Mesa, RockyHills, Plains], per_ha: 1.2, forest: 0.0, scale: (0.8, 1.2),   max_slope: 0.6,  road_clear_m: 8.0,  collider: Some(Trunk(radius_m: 0.25, height_m: 5.0)), sway_m: 0.05),
+        (id: "rock_boulder", model: ("assets/props/rock_boulder/rock_boulder.glb", "rock_boulder"), kind: Rock, biomes: [RockyHills, Plains],     per_ha: 3.0,  forest: 0.0,  scale: (0.6, 1.6),   max_slope: 0.9,  road_clear_m: 8.0,  collider: Some(Ball(radius_m: 1.1, centre_m: 0.9)),   sway_m: 0.0),
+        (id: "rock_slab",    model: ("assets/props/rock_slab/rock_slab.glb", "rock_slab"),          kind: Rock, biomes: [Mesa],                   per_ha: 4.0,  forest: 0.0,  scale: (0.6, 1.5),   max_slope: 1.0,  road_clear_m: 8.0,  collider: Some(Box(half_m: (3.3, 0.65, 1.9), centre_m: 0.65)), sway_m: 0.0),
+        (id: "bush_scrub",   model: ("assets/props/bush_scrub/bush_scrub.glb", "bush_scrub"),       kind: Bush, biomes: [Mesa, RockyHills, Plains], per_ha: 24.0, forest: 0.3, scale: (0.6, 1.4),  max_slope: 0.8,  road_clear_m: 6.0,  collider: None,                                        sway_m: 0.2),
+    ],
+)

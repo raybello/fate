@@ -226,8 +226,18 @@ pub fn run_with(
             fate_game::terrain::feed_replay(&mut host.app, &swaps, &r.events_at(t));
             r.apply_clock(&mut host.app.world, t);
         }
+        // A match replay's lag-compensation rewinds (FATE-64 part 2), set
+        // before the tick as the server set them, with the history the
+        // server kept after each tick.
+        let rewound = opts.replay.as_ref().is_some_and(|r| !r.rewinds.is_empty());
+        if let Some(r) = opts.replay.as_ref().filter(|_| rewound) {
+            fate_game::lag_comp::apply_rewinds(&mut host.app.world, &r.rewinds_at(t));
+        }
         let t0 = Instant::now();
         host.step(inputs);
+        if rewound {
+            fate_game::lag_comp::LagHistory::record(&mut host.app.world, t + 1);
+        }
         if let Some(rec) = recorder.as_mut()
             && let Some(terrain) = host.app.world.get_resource::<fate_game::terrain::Terrain>()
         {
