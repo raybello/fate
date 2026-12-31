@@ -22,6 +22,13 @@ simulation:
 - their lighting moments are the client's ambient life
   (`crates/client-web/src/ambient_view.rs`), so no replay changes with them.
 
+Each landmark has one key part whose species id is the landmark's own name
+(`airliner_crashed`, the cabin section; `building_demolished`, the block).
+World loot places its containers by prop species id (`caches.props` in
+`data/world_areas.ron`), so its spots attach to these parts without code.
+Later landmarks keep the agreed names: `gas_station_burnt`,
+`overpass_collapsed`, `train_derailed` and `wreck_pileup`.
+
 ## Where they spawn
 
 `fate_world::landmarks::place` runs last in `roadside::build`, so no
@@ -79,9 +86,9 @@ side. Nine rows of seats and eleven piles of luggage are strewn around it.
 
 | Day | Night |
 | --- | --- |
-| ![The crashed airliner by day, smoke rising from the nose and the wing](../assets/img/fate-128/landmarks/landmark-crashed_airliner-day.jpg) | ![The crashed airliner by night](../assets/img/fate-128/landmarks/landmark-crashed_airliner-night.jpg) |
+| ![The crashed airliner by day, smoke rising from the nose and the wing](../assets/img/fate-128/landmarks/landmark-airliner_crashed-day.jpg) | ![The crashed airliner by night](../assets/img/fate-128/landmarks/landmark-airliner_crashed-night.jpg) |
 
-![An orbit of the airliner at dusk](../assets/img/fate-128/landmarks/landmark-crashed_airliner.gif)
+![An orbit of the airliner at dusk](../assets/img/fate-128/landmarks/landmark-airliner_crashed.gif)
 
 *`fate-client-native --landmark-capture <dir>`: `world.sandbox` (seed 26), Medium, 11:30, 22:30 and an orbit at 19:36.*
 
@@ -90,7 +97,7 @@ side. Nine rows of seats and eleven piles of luggage are strewn around it.
 | scorch trench | `lm_scorch_trench` | (−34, 0.5) | 0° | 0.15 m | none |
 | scorch trench | `lm_scorch_trench` | (−6, 1.5) | 4° | 0.15 m | none |
 | tail | `lm_plane_tail` | (−18, −3) | 18° | 0.5 m | 6.0 × 1.9 × 1.9 m (fuselage, not the fin) |
-| cabin section | `lm_plane_mid` | (0, 4) | −24° | 0.6 m | 4.5 × 2.0 × 1.95 m |
+| cabin section | `airliner_crashed` | (0, 4) | −24° | 0.6 m | 4.5 × 2.0 × 1.95 m |
 | nose | `lm_plane_nose` | (17, −1) | 9° | 0.7 m | 5.5 × 2.1 × 1.98 m |
 | wing | `lm_plane_wing` | (−3, −17) | 74° | 0.2 m | 7.5 × 1.3 × 2.1 m |
 | seats × 9 | `lm_plane_seats` | within 24 m of (2, 0) | random | | 0.8 × 0.55 × 0.35 m |
@@ -110,13 +117,13 @@ fell into a rubble heap, with a car crushed by the debris.
 
 | Day | Night |
 | --- | --- |
-| ![The apartment block by day](../assets/img/fate-128/landmarks/landmark-ruined_block-day.jpg) | ![The apartment block by night](../assets/img/fate-128/landmarks/landmark-ruined_block-night.jpg) |
+| ![The apartment block by day](../assets/img/fate-128/landmarks/landmark-building_demolished-day.jpg) | ![The apartment block by night](../assets/img/fate-128/landmarks/landmark-building_demolished-night.jpg) |
 
-![An orbit of the apartment block at dusk](../assets/img/fate-128/landmarks/landmark-ruined_block.gif)
+![An orbit of the apartment block at dusk](../assets/img/fate-128/landmarks/landmark-building_demolished.gif)
 
 | Part | Species | At (u, v) | Turn | Sunk | Collider (half extents) |
 | --- | --- | --- | --- | --- | --- |
-| block | `lm_ruin_block` | (0, 0) | 0° | 0.3 m | 6.0 × 7.0 × 5.6 m (the solid core) |
+| block | `building_demolished` | (0, 0) | 0° | 0.3 m | 6.0 × 7.0 × 5.6 m (the solid core) |
 | rubble heap | `lm_rubble_heap` | (10.5, 3) | 12° | 0.4 m | 4.0 × 1.0 × 2.8 m (the solid core) |
 | crushed car | `wreck_roadside` | (−5, 11.5) | 160° | | 2.25 × 0.7 × 0.9 m |
 
@@ -133,13 +140,13 @@ Every part went through the asset pipeline: a Codex concept, TRELLIS.2, Blender 
 | Preview | Species | What | Size | Triangles (LOD 0) |
 | --- | --- | --- | --- | --- |
 | ![nose and cockpit](../assets/img/fate-128/landmarks/lm_plane_nose.png) | `lm_plane_nose` | nose and cockpit | 11 × 4.0 × 4.2 m | 6,000 |
-| ![cabin section](../assets/img/fate-128/landmarks/lm_plane_mid.png) | `lm_plane_mid` | cabin section | 9 × 3.9 × 4.0 m | 5,000 |
+| ![cabin section](../assets/img/fate-128/landmarks/lm_plane_mid.png) | `airliner_crashed` | cabin section (model `lm_plane_mid`) | 9 × 3.9 × 4.0 m | 5,000 |
 | ![tail and fin](../assets/img/fate-128/landmarks/lm_plane_tail.png) | `lm_plane_tail` | tail and fin | 12 × 7.8 × 7.0 m | 6,000 |
 | ![wing and engine](../assets/img/fate-128/landmarks/lm_plane_wing.png) | `lm_plane_wing` | wing and engine | 15 × 4.3 × 2.6 m | 4,999 |
 | ![seat row](../assets/img/fate-128/landmarks/lm_plane_seats.png) | `lm_plane_seats` | seat row | 1.6 × 0.7 × 1.1 m | 2,500 |
 | ![luggage pile](../assets/img/fate-128/landmarks/lm_luggage.png) | `lm_luggage` | luggage pile | 1.5 × 1.6 × 0.9 m | 2,499 |
 | ![scorch trench (no collider)](../assets/img/fate-128/landmarks/lm_scorch_trench.png) | `lm_scorch_trench` | scorch trench (no collider) | 30 × 7 × 0.6 m | 1,999 |
-| ![apartment block](../assets/img/fate-128/landmarks/lm_ruin_block.png) | `lm_ruin_block` | apartment block | 14 × 13.3 × 14 m | 10,000 |
+| ![apartment block](../assets/img/fate-128/landmarks/lm_ruin_block.png) | `building_demolished` | apartment block (model `lm_ruin_block`) | 14 × 13.3 × 14 m | 10,000 |
 | ![rubble heap](../assets/img/fate-128/landmarks/lm_rubble_heap.png) | `lm_rubble_heap` | rubble heap | 10 × 7.1 × 2.6 m | 4,000 |
 
 ## Lighting moments

@@ -43,7 +43,7 @@
     tries: 400,
     kinds: [
         (
-            id: "crashed_airliner",
+            id: "airliner_crashed",
             name: "Crashed airliner",
             count: 1,
             radius_m: 34.0,
@@ -53,7 +53,7 @@
                 (species: "lm_scorch_trench", at: [-34.0, 0.5], yaw_deg: 0.0, sink_m: 0.15),
                 (species: "lm_scorch_trench", at: [-6.0, 1.5], yaw_deg: 4.0, sink_m: 0.15),
                 (species: "lm_plane_tail", at: [-18.0, -3.0], yaw_deg: 18.0, sink_m: 0.5),
-                (species: "lm_plane_mid", at: [0.0, 4.0], yaw_deg: -24.0, sink_m: 0.6),
+                (species: "airliner_crashed", at: [0.0, 4.0], yaw_deg: -24.0, sink_m: 0.6),
                 (species: "lm_plane_nose", at: [17.0, -1.0], yaw_deg: 9.0, sink_m: 0.7),
                 (species: "lm_plane_wing", at: [-3.0, -17.0], yaw_deg: 74.0, sink_m: 0.2),
             ],
@@ -72,14 +72,14 @@
             ],
         ),
         (
-            id: "ruined_block",
+            id: "building_demolished",
             name: "Half-collapsed apartment block",
             count: 2,
             radius_m: 20.0,
             max_relief_m: 3.0,
             clear_m: 24.0,
             parts: [
-                (species: "lm_ruin_block", at: [0.0, 0.0], yaw_deg: 0.0, sink_m: 0.3),
+                (species: "building_demolished", at: [0.0, 0.0], yaw_deg: 0.0, sink_m: 0.3),
                 (species: "lm_rubble_heap", at: [10.5, 3.0], yaw_deg: 12.0, sink_m: 0.4),
                 (species: "wreck_roadside", at: [-5.0, 11.5], yaw_deg: 160.0, sink_m: 0.0),
             ],

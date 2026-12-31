@@ -457,6 +457,7 @@ pub fn run_landmarks(out: &Path) -> Result<()> {
     let g = d.app.world.resource::<Foliage>().generator.clone();
     let l = layout(&g);
     let lp = LandmarkParams::builtin();
+    let mut perf = Vec::new();
     for (ki, k) in lp.kinds.iter().enumerate() {
         let Some(site) = l.landmarks.iter().find(|s| s.kind == ki) else {
             continue;
@@ -483,6 +484,36 @@ pub fn run_landmarks(out: &Path) -> Result<()> {
             for _ in 0..180 {
                 let _ = d.frame(&mut r, fate_core::DT_F64, "");
             }
+            if when == "day" {
+                // Frame cost at the view: CPU (simulation, view, encode and
+                // submit) and GPU (timestamps, drained alone), 300 frames.
+                let (mut cpu, mut gpu) = (Vec::new(), Vec::new());
+                let (mut draws, mut tris) = (0, 0);
+                for _ in 0..300 {
+                    let t0 = std::time::Instant::now();
+                    let f = d.frame(&mut r, fate_core::DT_F64, "");
+                    r.render_offscreen(f);
+                    cpu.push(t0.elapsed().as_secs_f64() * 1e3);
+                    r.wait_idle();
+                    let st = r.stats();
+                    gpu.push(f64::from(st.gpu_total_ms().unwrap_or(0.0)));
+                    (draws, tris) = (st.draw_calls, st.triangles);
+                }
+                let pct = |v: &mut Vec<f64>, q: f64| {
+                    v.sort_by(f64::total_cmp);
+                    v[((v.len() - 1) as f64 * q) as usize]
+                };
+                let line = format!(
+                    "{}: cpu p50 {:.2} ms p99 {:.2} ms, gpu p50 {:.2} ms p99 {:.2} ms, {draws} draws, {tris} triangles",
+                    k.id,
+                    pct(&mut cpu, 0.5),
+                    pct(&mut cpu, 0.99),
+                    pct(&mut gpu, 0.5),
+                    pct(&mut gpu, 0.99)
+                );
+                println!("PERF {line}");
+                perf.push(line);
+            }
             if when == "dusk" {
                 let yaw0 = d.orbit.yaw;
                 record(
@@ -501,5 +532,6 @@ pub fn run_landmarks(out: &Path) -> Result<()> {
             println!("wrote {}", path.display());
         }
     }
+    std::fs::write(out.join("landmarks-perf.txt"), perf.join("\n") + "\n")?;
     Ok(())
 }

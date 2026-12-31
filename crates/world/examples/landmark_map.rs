@@ -22,8 +22,8 @@ use fate_world::worldgen::{Biome, Generator};
 
 fn colour(id: &str) -> [u8; 3] {
     match id {
-        "crashed_airliner" => [255, 140, 20],
-        "ruined_block" => [230, 40, 210],
+        "airliner_crashed" => [255, 140, 20],
+        "building_demolished" => [230, 40, 210],
         _ => [250, 230, 40],
     }
 }
