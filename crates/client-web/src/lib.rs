@@ -8,7 +8,7 @@
 //! - `?backend=webgl2` forces the WebGL2 fallback on a WebGPU browser;
 //! - `?scene=smoke.drop` picks another scenario, `?seed=N` its seed;
 //! - `?preset=low|medium|high` picks the graphics preset (FATE-30);
-//! - `?time=noon|dusk` picks the lighting from `data/lighting.ron`;
+//! - `?time=cycle|0..24|noon|dusk` runs, freezes, or picks the lighting;
 //! - `?flash=1` runs the post-slot flash in `render.showcase`;
 //! - `?play=1` drives the scenario's vehicle from the keyboard, mouse or a
 //!   gamepad (FATE-38); a click on the canvas locks the pointer;
@@ -76,6 +76,9 @@ pub struct UrlOptions {
     /// Draw every model in full at any distance (`lods=off`, FATE-127), to
     /// compare with the LODs.
     pub lods_off: bool,
+    /// Draw the ground past LOD 0 or not (`far=on` / `far=off`, FATE-128),
+    /// whatever `far_terrain` in `data/graphics.ron` says, to compare.
+    pub far: Option<bool>,
     /// A scripted account in a store in memory, instead of the player's
     /// saves (`account=workbench`, FATE-136: the workbench captures).
     pub account: Option<String>,
@@ -157,7 +160,7 @@ impl UrlOptions {
             scene: "smoke.pickup1".into(),
             seed: 1,
             preset: "medium".into(),
-            time: "noon".into(),
+            time: String::new(),
             flash: false,
             play: false,
             hud: "game".into(),
@@ -165,6 +168,7 @@ impl UrlOptions {
             playtest: false,
             saves_off: false,
             lods_off: false,
+            far: None,
             account: None,
             join: None,
             join_ws: None,
@@ -197,6 +201,7 @@ impl UrlOptions {
                 "playtest" => o.playtest = v != "0",
                 "saves" => o.saves_off = v.eq_ignore_ascii_case("off"),
                 "lods" => o.lods_off = v.eq_ignore_ascii_case("off"),
+                "far" => o.far = Some(!v.eq_ignore_ascii_case("off")),
                 "account" if !v.is_empty() => o.account = Some(v.to_ascii_lowercase()),
                 "join" if !v.is_empty() => {
                     o.join = Some(v.to_string());
@@ -242,6 +247,8 @@ mod rehearse;
 /// Browser entry points.
 #[cfg(all(target_arch = "wasm32", feature = "render"))]
 mod web;
+#[cfg(all(target_arch = "wasm32", feature = "render"))]
+mod web_lobby;
 
 /// Returns the client version to JavaScript.
 #[cfg(target_arch = "wasm32")]

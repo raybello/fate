@@ -140,6 +140,7 @@ It makes its calls through a `fate_meta::lobby::LobbyBackend`:
 | `fate_meta_spacetime::lobby::SpacetimeLobby` | The clients on the real store (`--meta-url`/`--meta-db` native, `?meta=&db=` web), and the SpacetimeDB test | `my_ticket`, `my_items`, `my_garage` (and the views `item_view` needs), pushed by the server | `meta_call`, sent without waiting: a refusal arrives in `Changes::refused` |
 | `StoreBackend` | A store in the same process: the memory-store test and the dev host's rival | Calls, every 500 ms | Answered at once |
 | `online::WireLobby` | The native client on the dev host (`--lobby`) | Calls over TCP, every 500 ms | Answered at once |
+| `web_lobby::ModuleLobby` | The web client: the `SpacetimeLobby` in the [lobby module](#the-browsers-lobby-module) | As `SpacetimeLobby` | As `SpacetimeLobby` |
 
 `SpacetimeLobby` never blocks, so the same code runs in the browser (the SDK's `browser` feature),
 where nothing may wait on the network. With it the flow reads the ticket every frame from what was
@@ -150,6 +151,42 @@ overdue (a lost reply was seen once in a few runs).
 **Signing in (FATE-99).** The first launch connects with no token and gets a new anonymous identity;
 `SignIn` makes its account with the display name. The token is kept for next time: in the native
 client's save folder (`meta-token`) and in the web page's `localStorage` (`fate.meta.token`).
+
+### The browser's lobby module
+
+The SpacetimeDB SDK is a third of a megabyte of gzip that a solo player never runs. So the web client
+does not link it: `crates/lobby-web` builds the `SpacetimeLobby` into a wasm module of its own,
+`fate_lobby_web`, which the page fetches only when it has a meta store (`?meta=`) and is not already in
+a match. It loads beside the client's start and never holds it up. If it cannot load, the title shows no
+**Play online** and the console says why.
+
+```mermaid
+sequenceDiagram
+  participant S as SpacetimeDB
+  participant L as fate_lobby_web (wasm)
+  participant P as The page
+  participant C as fate_client_web (wasm)
+  C->>P: window.fateLobby() when ?meta= is set
+  P->>L: import and start the module
+  C->>L: connect(url, db, name)
+  L->>S: WebSocket, SignIn, the seven views
+  loop every frame
+    C->>L: update()
+    L-->>C: nothing, or the encoded Changes
+  end
+  C->>L: call(encoded wire::Call): garage, enqueue, ticket...
+  L-->>C: encoded Result<Reply, MetaError>, from what was pushed
+```
+
+The two modules share no memory. What crosses is `fate_meta::wire` bytes, the format the calls
+already have on the network: `CallLobby` is the client's end (the TCP dev lobby uses it too) and
+`fate_meta::lobby::answer` the module's. In a frame with no news `update` returns nothing and nothing is
+encoded. A trap in the lobby module ends online play with a message, and the game goes on.
+
+![Online play in the browser: the garage, the queue, the match and its results](../assets/img/fate-60/lobby-module.jpg)
+
+*Net duel in headless Chrome on a local store: the vehicle picker, the queue, the match and the results
+with its drop, every row of them read through the lobby module.*
 
 ```mermaid
 stateDiagram-v2
@@ -264,14 +301,16 @@ free, so a machine with 8 cores runs up to 7 servers. Never commit a key.
     - **The vehicle in the token is not spawned yet.** Every slot still has the scene's own vehicle,
       until the activities get loadouts (FATE-62, FATE-63).
     - **`match_queue` has no region.** There is one pool of machines.
-    - **The clients link `fate-meta-spacetime`** (the dependency rules allow it since FATE-60): the
-      player's own lobby is the SpacetimeDB SDK, as the servers' store is.
+    - **The clients run `fate-meta-spacetime`** (the dependency rules allow it since FATE-60): the
+      player's own lobby is the SpacetimeDB SDK, as the servers' store is. The native client links it;
+      the web client loads it as a second wasm module.
     - **The sign-in token is kept in a file** in the native client's save folder, not the OS keychain
       (ADR 0016's plan), and in `localStorage` on the web, not IndexedDB.
     - **`match_result` is a call, not a subscription**: the module has no view of a player's results.
       The results screen asks every 500 ms until the report is in.
-    - **The web client's wasm budget is 7.4 MB gzip**, up from Phase 0's 6.8 MB, for the SpacetimeDB
-      SDK the browser lobby needs (7.12 MB gzip, 5.07 MB brotli). 07b's ceiling is 8 MB brotli for
+    - **The web client's wasm budget is 7.2 MB gzip**, up from Phase 0's 6.8 MB, for the SpacetimeDB
+      SDK the browser lobby needs. The SDK has since moved to the lobby module, which leaves 0.39 MB of
+      it free ([the wasm diet](clients.md#fate-60-the-lobby-module)). 07b's ceiling is 8 MB brotli for
       the core wasm, and the deployed brotli size stays well under it.
     - **On the web a match is a page reload** with the join token in the URL (it is single-use and
       expires in 60 s), as the scene switches already are.

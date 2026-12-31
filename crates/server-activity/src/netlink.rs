@@ -10,18 +10,20 @@
 //! - **Inputs**: each `Input` datagram becomes an [`InputPacket`] with the
 //!   client's view tick and the link's RTT (lag compensation, FATE-59).
 //!   Pings are answered with `TimeSync` at once.
-//! - **Snapshots**: every [`Snapshot`] is quantised once and written per
-//!   player by its `ServerConn` (priority, detail by distance, deltas
+//! - **Snapshots**: the simulation thread only hands a [`Snapshot`] to the
+//!   job pool. There it is quantised once, then each player's `ServerConn`
+//!   writes theirs in a job of its own (priority, detail by distance, deltas
 //!   against what it acked). Every fourth tick each player also gets its own
 //!   vehicle's chassis, exact (`OwnVehicleState`), and the match phase goes
 //!   reliably when it changes (`MatchPhase`).
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use fate_core::WorldPos;
+use fate_core::jobs::JobPool;
 use fate_game::replicate::{Detail, Replica};
 use fate_net::NetConfig;
 use fate_net::entity::{EntityKind, EntityState, NetEntity, NetId, WheelState};
@@ -29,14 +31,23 @@ use fate_net::events::{Event, KickReason, check_join};
 use fate_net::messages::{BodyState, OwnVehicleState, TimeSync};
 use fate_net::session::{Observer, ServerConn, ServerIncoming};
 use fate_transport::Incoming;
-use fate_transport::native::{Server, ServerEvent, ServerOptions};
+use fate_transport::native::{Outbox, Server, ServerEvent, ServerOptions};
 
 use crate::door::Door;
 use crate::link::{ConnId, InputPacket, Link, LinkEvent, Reply, Snapshot, Traffic};
 use crate::session::{Pass, Refusal};
 
+/// Datagrams kept for a connection whose snapshot is still being written.
+/// More are lost, as on the network.
+const MAX_WAITING: usize = 64;
+
 struct Conn {
-    net: ServerConn,
+    /// Shared with its snapshot job while that runs. The simulation thread
+    /// uses it only when it is the sole owner, so it never waits for a job.
+    net: Arc<Mutex<ServerConn>>,
+    outbox: Outbox,
+    /// What arrived while a job had `net`.
+    waiting: Vec<Vec<u8>>,
     /// It has sent its `Join`.
     asked: bool,
     slot: Option<usize>,
@@ -47,21 +58,81 @@ struct Conn {
     needs_world: bool,
 }
 
+impl Conn {
+    /// Its protocol state, unless a snapshot job has it.
+    fn net(&mut self) -> Option<&mut ServerConn> {
+        let net = Arc::get_mut(&mut self.net)?;
+        Some(net.get_mut().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
+/// One player's part of a snapshot.
+struct SnapshotJob {
+    net: Arc<Mutex<ServerConn>>,
+    outbox: Outbox,
+    slot: usize,
+}
+
+impl SnapshotJob {
+    /// Writes and sends the snapshot, and their own vehicle's state when it
+    /// is due. `world` is `snap` as protocol records, in the same order.
+    fn run(self, snap: &Snapshot, world: &[NetEntity], cfg: &NetConfig) {
+        let mut net = self.net.lock().unwrap_or_else(PoisonError::into_inner);
+        let own = snap
+            .replicas
+            .iter()
+            .position(|r| driver(r) == Some(self.slot));
+        let obs = own.map_or_else(Observer::default, |i| Observer {
+            pos_mm: world[i].pos_mm,
+            own: Some(world[i].id),
+            target: None,
+        });
+        let mut out = Vec::new();
+        net.write_snapshot(snap.tick, world, &obs, cfg, &mut out);
+        if let Some(i) = own
+            && snap.tick.is_multiple_of(cfg.own_state_every_ticks)
+        {
+            out.push(net.write_own_state(&own_state(snap.tick, &snap.replicas[i]), cfg));
+        }
+        for d in out {
+            self.outbox.send_datagram(d);
+        }
+    }
+}
+
+/// The exact chassis of the vehicle `r`.
+fn own_state(tick: u32, r: &Replica) -> OwnVehicleState {
+    let m = &r.motion;
+    let c = m.pos.chunk;
+    OwnVehicleState {
+        tick,
+        id: NetId(r.id.0),
+        chunk: [c.x as i16, c.y as i16, c.z as i16],
+        bodies: vec![BodyState {
+            local: m.pos.local.to_array(),
+            rot: m.rot.to_array(),
+            lin_vel: m.lin_vel.to_array(),
+            ang_vel: m.ang_vel.to_array(),
+        }],
+        aux: Vec::new(),
+    }
+}
+
 /// The largest piece of a world capture in one reliable event.
 const WORLD_PIECE: usize = 48 * 1024;
 
 /// The server's end of the network.
 pub struct NetLink {
     server: Server,
-    cfg: NetConfig,
+    cfg: Arc<NetConfig>,
     door: Option<Door>,
     conns: BTreeMap<u64, Conn>,
     tick: u32,
     started: std::time::Instant,
+    skipped: u64,
     /// A test clock, µs: when set, the server's time in `TimeSync` comes
     /// from it rather than the wall, so a test can run in simulated time.
     pub clock: Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,
-    out: Vec<Vec<u8>>,
     /// The activity's config id, for `JoinAccepted`.
     pub activity: String,
     /// The world seed, for `JoinAccepted`.
@@ -85,13 +156,13 @@ impl NetLink {
         })?;
         Ok(Self {
             server,
-            cfg: NetConfig::builtin(),
+            cfg: Arc::new(NetConfig::builtin()),
             door: None,
             conns: BTreeMap::new(),
             tick: 0,
             started: std::time::Instant::now(),
+            skipped: 0,
             clock: None,
-            out: Vec::new(),
             activity: String::new(),
             seed: 0,
             parts: BTreeMap::new(),
@@ -146,6 +217,47 @@ impl NetLink {
     /// The transport, for its addresses and certificate hash.
     pub fn transport(&self) -> &Server {
         &self.server
+    }
+
+    /// Takes in datagram `d` of client `id`.
+    fn datagram(&mut self, id: u64, d: Vec<u8>, out: &mut Vec<LinkEvent>) {
+        let Some(c) = self.conns.get_mut(&id) else {
+            return;
+        };
+        let playing = c.slot.is_some();
+        let Some(net) = c.net() else {
+            if c.waiting.len() < MAX_WAITING {
+                c.waiting.push(d);
+            }
+            return;
+        };
+        match net.receive(&d, &self.cfg) {
+            Ok(ServerIncoming::Input(m)) if playing => {
+                let rtt_ms = self.server.stats(id).map(|s| s.rtt_ms);
+                out.push(LinkEvent::Input(
+                    ConnId(id),
+                    InputPacket {
+                        first_tick: m.first_tick,
+                        frames: m.frames,
+                        view_tick: m.view_tick,
+                        rtt_ms,
+                    },
+                ));
+            }
+            Ok(ServerIncoming::Ping(p)) => {
+                let ts = TimeSync {
+                    server_tick: self.tick,
+                    server_time_us: self.clock.as_ref().map_or_else(
+                        || self.started.elapsed().as_micros() as u64,
+                        |c| c.load(std::sync::atomic::Ordering::Relaxed),
+                    ),
+                    echo_client_time_us: p.client_time_us,
+                };
+                let b = net.write_time_sync(&ts, &self.cfg);
+                c.outbox.send_datagram(b);
+            }
+            Ok(_) | Err(_) => {}
+        }
     }
 
     fn accept(&mut self, id: u64, joined: crate::session::Joined, own: NetId) {
@@ -215,13 +327,27 @@ fn driver(r: &Replica) -> Option<usize> {
 
 impl Link for NetLink {
     fn receive(&mut self, out: &mut Vec<LinkEvent>) {
+        let late: Vec<(u64, Vec<u8>)> = self
+            .conns
+            .iter_mut()
+            .flat_map(|(id, c)| c.waiting.drain(..).map(|d| (*id, d)))
+            .collect();
+        for (id, d) in late {
+            self.datagram(id, d, out);
+        }
         for e in self.server.poll() {
             match e {
                 ServerEvent::Connected { id, .. } => {
+                    // Gone again already: nothing more to do for it.
+                    let Some(outbox) = self.server.outbox(id) else {
+                        continue;
+                    };
                     self.conns.insert(
                         id,
                         Conn {
-                            net: ServerConn::new(&self.cfg),
+                            net: Arc::new(Mutex::new(ServerConn::new(&self.cfg))),
+                            outbox,
+                            waiting: Vec::new(),
                             asked: false,
                             slot: None,
                             pending: None,
@@ -245,40 +371,7 @@ impl Link for NetLink {
                     }
                 }
                 ServerEvent::Incoming(_, Incoming::Event(_)) => {}
-                ServerEvent::Incoming(id, Incoming::Datagram(d)) => {
-                    let rtt = self.server.stats(id).map(|s| s.rtt_ms);
-                    let Some(c) = self.conns.get_mut(&id) else {
-                        continue;
-                    };
-                    match c.net.receive(&d, &self.cfg) {
-                        Ok(ServerIncoming::Input(m)) => {
-                            if c.slot.is_some() {
-                                out.push(LinkEvent::Input(
-                                    ConnId(id),
-                                    InputPacket {
-                                        first_tick: m.first_tick,
-                                        frames: m.frames,
-                                        view_tick: m.view_tick,
-                                        rtt_ms: rtt,
-                                    },
-                                ));
-                            }
-                        }
-                        Ok(ServerIncoming::Ping(p)) => {
-                            let ts = TimeSync {
-                                server_tick: self.tick,
-                                server_time_us: self.clock.as_ref().map_or_else(
-                                    || self.started.elapsed().as_micros() as u64,
-                                    |c| c.load(std::sync::atomic::Ordering::Relaxed),
-                                ),
-                                echo_client_time_us: p.client_time_us,
-                            };
-                            let b = c.net.write_time_sync(&ts, &self.cfg);
-                            self.server.send_datagram(id, &b);
-                        }
-                        Err(_) => {}
-                    }
-                }
+                ServerEvent::Incoming(id, Incoming::Datagram(d)) => self.datagram(id, d, out),
                 ServerEvent::Incoming(id, Incoming::Closed(_)) => {
                     if self.conns.remove(&id).is_some() {
                         out.push(LinkEvent::Lost(ConnId(id)));
@@ -415,73 +508,55 @@ impl Link for NetLink {
                 );
             }
         }
-        let world: Vec<NetEntity> = snap
-            .replicas
-            .iter()
-            .map(|r| NetEntity::quantise(&entity_state(r), &self.cfg))
-            .collect();
-        let ids: Vec<u64> = self.conns.keys().copied().collect();
-        for id in ids {
-            let Some(c) = self.conns.get_mut(&id) else {
-                continue;
-            };
+        let mut jobs = Vec::with_capacity(self.conns.len());
+        for (id, c) in &mut self.conns {
             let Some(slot) = c.slot else { continue };
-            let own = snap.replicas.iter().position(|r| driver(r) == Some(slot));
             if let Some((from, until)) = snap.playing
                 && c.phase_sent != snap.playing
             {
                 c.phase_sent = snap.playing;
                 self.server.send_reliable(
-                    id,
+                    *id,
                     &Event::MatchPhase {
                         playing_from: from,
                         playing_until: until,
                     },
                 );
             }
-            let obs = match own {
-                Some(i) => Observer {
-                    pos_mm: world[i].pos_mm,
-                    own: Some(world[i].id),
-                    target: None,
-                },
-                None => Observer::default(),
-            };
-            self.out.clear();
-            c.net
-                .write_snapshot(snap.tick, &world, &obs, &self.cfg, &mut self.out);
-            for d in &self.out {
-                self.server.send_datagram(id, d);
+            // Two ticks later its last one is still being written: this
+            // machine is overloaded, and the next snapshot covers this one.
+            if c.net().is_none() {
+                self.skipped += 1;
+                continue;
             }
-            if let Some(i) = own
-                && snap.tick.is_multiple_of(self.cfg.own_state_every_ticks)
-            {
-                let r = &snap.replicas[i];
-                let m = &r.motion;
-                let own = OwnVehicleState {
-                    tick: snap.tick,
-                    id: NetId(r.id.0),
-                    chunk: [
-                        m.pos.chunk.x as i16,
-                        m.pos.chunk.y as i16,
-                        m.pos.chunk.z as i16,
-                    ],
-                    bodies: vec![BodyState {
-                        local: m.pos.local.to_array(),
-                        rot: m.rot.to_array(),
-                        lin_vel: m.lin_vel.to_array(),
-                        ang_vel: m.ang_vel.to_array(),
-                    }],
-                    aux: Vec::new(),
-                };
-                let b = c.net.write_own_state(&own, &self.cfg);
-                self.server.send_datagram(id, &b);
-            }
+            jobs.push(SnapshotJob {
+                net: c.net.clone(),
+                outbox: c.outbox.clone(),
+                slot,
+            });
         }
+        if jobs.is_empty() {
+            return;
+        }
+        let (snap, cfg) = (snap.clone(), self.cfg.clone());
+        JobPool::global().spawn(move || {
+            let world: Arc<[NetEntity]> = snap
+                .replicas
+                .iter()
+                .map(|r| NetEntity::quantise(&entity_state(r), &cfg))
+                .collect();
+            for job in jobs {
+                let (snap, world, cfg) = (snap.clone(), world.clone(), cfg.clone());
+                JobPool::global().spawn(move || job.run(&snap, &world, &cfg));
+            }
+        });
     }
 
     fn traffic(&self) -> Traffic {
-        let mut t = Traffic::default();
+        let mut t = Traffic {
+            snapshots_skipped: self.skipped,
+            ..Traffic::default()
+        };
         for id in self.conns.keys() {
             if let Some(s) = self.server.stats(*id) {
                 t.bytes_in += s.bytes_in;
@@ -489,5 +564,77 @@ impl Link for NetLink {
             }
         }
         t
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use fate_core::InputFrame;
+    use fate_net::messages::{Input, PROTOCOL_VERSION};
+    use fate_net::session::ClientConn;
+    use fate_transport::native::{ClientOptions, NativeClient, PLAY_PATH};
+
+    use super::*;
+
+    /// While a job still writes a player's snapshot, the next one is skipped
+    /// and their datagrams wait, and neither is waited for.
+    #[test]
+    fn a_busy_connection_never_holds_up_the_simulation() {
+        let local = "127.0.0.1:0".parse().expect("an address");
+        let mut link = NetLink::listen(local, None, None).expect("listens");
+        let cfg = link.cfg.clone();
+        let port = link.transport().wt_addr().port();
+        let _client = NativeClient::connect(ClientOptions {
+            wt_url: Some(format!("https://127.0.0.1:{port}{PLAY_PATH}")),
+            cert_hashes: vec![link.transport().cert_hash()],
+            ws_url: None,
+            wt_timeout: Duration::from_secs(20),
+            join: Event::Join {
+                protocol_version: PROTOCOL_VERSION,
+                build_hash: fate_net::events::build_hash(&cfg),
+                token: vec![1],
+            },
+        })
+        .expect("connects");
+        let mut out = Vec::new();
+        while link.conns.is_empty() {
+            link.receive(&mut out);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let id = *link.conns.keys().next().expect("a connection");
+        link.conns.get_mut(&id).expect("it").slot = Some(0);
+        out.clear();
+
+        let job = link.conns[&id].net.clone();
+        let writing = job.lock().expect("free");
+        link.send(&Arc::new(Snapshot {
+            tick: 2,
+            phase: crate::lifecycle::Phase::Lobby { until: 0 },
+            playing: None,
+            changes: Default::default(),
+            replicas: Vec::new(),
+            hits: Vec::new(),
+            wrecked: Vec::new(),
+            world: None,
+        }));
+        assert_eq!(link.traffic().snapshots_skipped, 1);
+
+        let input = Input {
+            first_tick: 5,
+            frames: vec![InputFrame::default()],
+            view_tick: None,
+        };
+        let d = ClientConn::new(&cfg).write_input(&input, &cfg);
+        link.datagram(id, d, &mut out);
+        assert!(out.is_empty(), "it waits for the job");
+
+        drop(writing);
+        drop(job);
+        link.receive(&mut out);
+        assert!(
+            out.iter()
+                .any(|e| matches!(e, LinkEvent::Input(_, p) if p.first_tick == 5)),
+            "and arrives on the next tick"
+        );
     }
 }

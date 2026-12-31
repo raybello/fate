@@ -6,7 +6,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use fate_render::{BackendPreference, Lighting, PresetId, RenderConfig, Renderer, SurfaceTarget};
+use fate_render::{BackendPreference, PresetId, RenderConfig, Renderer, SurfaceTarget};
 use fate_ui::settings::{Action, PadAxis, PadButton, Wheel};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
@@ -18,17 +18,10 @@ use crate::demo::{CameraMode, Demo};
 /// localStorage key of the player's settings (RON).
 const SETTINGS_KEY: &str = "fate.settings";
 
-/// localStorage key of the meta store's sign-in token (FATE-60, FATE-99).
-const TOKEN_KEY: &str = "fate.meta.token";
-
 thread_local! {
     /// The player's lobby, once its connection is open (FATE-60).
-    static LOBBY: RefCell<Option<fate_meta_spacetime::lobby::SpacetimeLobby>> =
-        const { RefCell::new(None) };
+    static LOBBY: RefCell<Option<crate::web_lobby::ModuleLobby>> = const { RefCell::new(None) };
 }
-
-/// A new sign-in token from the server, to keep in localStorage.
-static NEW_TOKEN: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
 /// The URL keys of a match from the queue: dropped on the way in and out.
 const MATCH_KEYS: [&str; 9] = [
@@ -175,8 +168,9 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
         .await
         .map_err(err)?;
     renderer.set_model_lods(!opts.lods_off);
-    if let Some(l) = Lighting::preset(&opts.time) {
-        renderer.lighting = l;
+    let time = fate_render::day_night::TimeOption::parse(&opts.time);
+    if let Some(fate_render::day_night::TimeOption::Preset(lighting)) = &time {
+        renderer.lighting = *lighting;
     }
     let t_renderer = now();
     canvas.set_attribute("data-backend", renderer.backend().name())?;
@@ -231,6 +225,8 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
         save: SaveState::Ready,
         save_wait_from: 0.0,
         switching: false,
+        lobby_match: opts.lobby_match.zip(opts.lobby_activity.clone()),
+        results: opts.results.zip(opts.lobby_activity.clone()),
         loading: true,
         rehearsal: None,
         settling: 0,
@@ -262,6 +258,18 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
         });
     }
     listen(&window, &document, &canvas, &state)?;
+    // Online play (FATE-60): the lobby on the meta store, a wasm module that
+    // loads beside the start. Not while playing a match: the page comes back
+    // here for the results.
+    if let (Some((url, db)), None) = (opts.meta.clone(), opts.lobby_match) {
+        let name = opts.join_token.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            match crate::web_lobby::ModuleLobby::connect(&url, &db, &name).await {
+                Ok(l) => LOBBY.with(|c| *c.borrow_mut() = Some(l)),
+                Err(e) => tracing::warn!("meta store {url}: {e:?}"),
+            }
+        });
+    }
     // The sim's models the scene declares stream in first (FATE-132).
     let models = crate::sim_models::for_scene(&opts.scene);
     crate::sim_models::request(&models);
@@ -333,10 +341,16 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
         }
         crate::demo::next_frame().await;
     };
+    if let Some(time) = time {
+        demo.set_time(time);
+    }
     let save_slot = {
         let s = &mut *state.borrow_mut();
         if let Some(s) = demo.showcase.as_mut() {
             s.flash_on = opts.flash;
+        }
+        if let (Some(far), Some(t)) = (opts.far, demo.game_terrain.as_mut()) {
+            t.far = far;
         }
         demo.attach_audio(s.audio.mixer.clone());
         // Scenes with an inventory (test.scavenge, Mission 1) load and save it
@@ -547,7 +561,7 @@ fn frame(win: &web_sys::Window, canvas: &web_sys::HtmlCanvasElement, s: &mut Loo
         s.renderer.resize(w, h);
     }
     s.ui.pixels_per_point = dpr as f32;
-    follow_lobby(win, s);
+    follow_lobby(s);
     poll_gamepad(win, &mut s.pad, &mut s.ui);
     let live = s.ui.begin(dt as f32, s.demo.forward_speed());
     if let (Some(f), true) = (live, s.demo.playing()) {
@@ -997,8 +1011,8 @@ fn listen(
 }
 
 /// Installs the lobby once its connection is open, back on the results of
-/// the match this page came from, and keeps a new sign-in token (FATE-60).
-fn follow_lobby(win: &web_sys::Window, s: &mut Loop) {
+/// the match this page came from (FATE-60).
+fn follow_lobby(s: &mut Loop) {
     if s.ui.online.is_none()
         && let Some(lobby) = LOBBY.with(|c| c.borrow_mut().take())
     {
@@ -1008,10 +1022,6 @@ fn follow_lobby(win: &web_sys::Window, s: &mut Loop) {
             o.resume(activity, *id, now);
         }
         s.ui.online = Some(o);
-    }
-    let token = NEW_TOKEN.lock().ok().and_then(|mut t| t.take());
-    if let (Some(t), Some(store)) = (token, win.local_storage().ok().flatten()) {
-        let _ = store.set_item(TOKEN_KEY, &t);
     }
 }
 

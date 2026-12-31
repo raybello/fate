@@ -54,6 +54,7 @@ The page is updated once a second. It has no login, so keep it on a private addr
 | `fate_ticks_over_budget_total` | Ticks longer than 1/60 s |
 | `fate_players`, `fate_players_held` | Connected, and dropped with their slot kept |
 | `fate_bytes_in_total`, `fate_bytes_out_total` | Traffic; 0 while players are bots in the process |
+| `fate_snapshots_skipped_total` | Snapshots a player did not get because their last one was still being written. Growing means the machine is overloaded |
 | `fate_sim_cpu_ratio` | Simulation thread time as a share of one core |
 | `process_cpu_seconds_total` | CPU time of the whole process, on Linux |
 | `fate_inputs_late_total` | Input frames that came after their tick. Packets repeat old frames on purpose, so this always grows |

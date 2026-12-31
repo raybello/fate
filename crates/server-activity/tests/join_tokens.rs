@@ -288,7 +288,8 @@ fn queued_players_join_with_tokens_play_and_get_their_vehicles_back() {
             link.close();
         }
     }
-    until("the match to close", 30, || {
+    // An empty match closes `reconnect_s` after the last player leaves.
+    until("the match to close", def.reconnect_s as u64 + 30, || {
         block_on(o.poll(now_ms())).expect("polls");
         o.running() == 0
     });

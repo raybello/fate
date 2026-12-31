@@ -90,6 +90,8 @@ fn allowed() -> BTreeMap<&'static str, &'static [&'static str]> {
         // The asset pack (FATE-65): the tools build it, the clients read it.
         ("fate-pak", &[][..]),
         ("fate-client-web", CLIENT),
+        // The browser's lobby, a wasm module of its own (FATE-60).
+        ("fate-lobby-web", &["fate-meta", "fate-meta-spacetime"][..]),
         ("fate-client-native", CLIENT),
         ("fate-server-activity", SERVER),
         ("fate-server-world", SERVER),

@@ -64,6 +64,15 @@ pub fn refilled(r: &SpawnRules, cleared_at: u32, now: u32) -> bool {
     now.saturating_sub(cleared_at) >= ticks(r.nest_respawn_s)
 }
 
+/// Has nest `n`, cleared at `cleared_at`, refilled by `now`? A world area
+/// keeps its own respawn time.
+pub fn nest_refilled(r: &SpawnRules, n: &Nest, cleared_at: u32, now: u32) -> bool {
+    match &n.area {
+        Some(a) => now.saturating_sub(cleared_at) >= ticks(a.respawn_s),
+        None => refilled(r, cleared_at, now),
+    }
+}
+
 /// The drones a nest would spawn: `(kind, point)` each, before ground
 /// snapping.
 pub fn roll_nest(r: &SpawnRules, n: &Nest) -> Vec<(usize, Vec3)> {
@@ -71,8 +80,12 @@ pub fn roll_nest(r: &SpawnRules, n: &Nest) -> Vec<(usize, Vec3)> {
     let skitter = f.kind_index("hollow.skitter").unwrap_or(0);
     let wasp = f.kind_index("hollow.wasp").unwrap_or(0);
     let mut g = rng::stream(n.seed ^ n.generation as u64, rng::AI);
-    let span = r.nest_max - r.nest_min + 1;
-    let count = r.nest_min + (g.next_u64() % span as u64) as u32;
+    let (lo, hi) = n
+        .area
+        .as_ref()
+        .map_or((r.nest_min, r.nest_max), |a| a.count);
+    let span = hi - lo + 1;
+    let count = lo + (g.next_u64() % span as u64) as u32;
     (0..count)
         .map(|_| {
             let kind = if crate::scenarios::uniform(g.next_u64(), 0.0, 1.0) < n.wasp_share {
@@ -132,6 +145,7 @@ mod tests {
                 wasp_share: 0.3,
                 state: NestState::Asleep,
                 generation: 0,
+                area: None,
             })
             .collect();
         // Live drones: (nest, position).
@@ -222,6 +236,7 @@ mod tests {
             wasp_share: 0.5,
             state: NestState::Asleep,
             generation: 0,
+            area: None,
         };
         let a = roll_nest(&r, &n);
         assert_eq!(a, roll_nest(&r, &n));

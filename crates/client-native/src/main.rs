@@ -29,7 +29,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use clap::Parser;
-use fate_render::{BackendPreference, Lighting, PresetId, RenderConfig, Renderer};
+use fate_render::day_night::TimeOption;
+use fate_render::{BackendPreference, PresetId, RenderConfig, Renderer};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition};
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
@@ -178,9 +179,12 @@ struct Args {
     /// Graphics preset: low, medium or high (data/graphics.ron).
     #[arg(long, default_value = "medium")]
     preset: String,
-    /// Time of day from data/lighting.ron: noon or dusk.
-    #[arg(long, default_value = "noon")]
-    time: String,
+    /// Run the cycle, freeze at a decimal hour, or select a static preset.
+    #[arg(long)]
+    time: Option<String>,
+    /// Local cycle playback multiplier for captures.
+    #[arg(long)]
+    time_speed: Option<f64>,
     /// With `--frames`: print per-frame CPU and GPU times and render stats as
     /// JSON lines, then a summary (the frame-time capture).
     #[arg(long)]
@@ -572,12 +576,10 @@ impl Client {
         cfg.preset =
             PresetId::parse(&self.args.preset).context("--preset must be low, medium or high")?;
         let mut renderer = pollster::block_on(Renderer::new(window.clone(), cfg))?;
-        renderer.lighting = Lighting::preset(&self.args.time).with_context(|| {
-            format!(
-                "no lighting preset {:?} in data/lighting.ron",
-                self.args.time
-            )
-        })?;
+        let time = self.args.time_option()?;
+        if let Some(TimeOption::Preset(lighting)) = &time {
+            renderer.lighting = *lighting;
+        }
         let mut demo = match &self.args.join {
             Some(addr) => join_server(
                 &mut renderer,
@@ -593,6 +595,9 @@ impl Client {
             )
             .map_err(anyhow::Error::msg)?,
         };
+        if let Some(time) = time {
+            demo.set_time(time);
+        }
         let path = self.settings_path();
         let saved = std::fs::read_to_string(&path).ok();
         let mut ui = GameUi::new(
@@ -1277,6 +1282,7 @@ impl Client {
     fn switch_scene(&mut self, scene: &str) -> Result<()> {
         let dir = self.save_dir();
         let seed = self.args.seed;
+        let time = self.args.time_option()?;
         let Some(r) = self.run.as_mut() else {
             return Ok(());
         };
@@ -1285,8 +1291,15 @@ impl Client {
         }
         r.demo.compact_meta();
         let play = r.demo.playing();
+        r.renderer.lighting = match &time {
+            Some(TimeOption::Preset(lighting)) => *lighting,
+            _ => Default::default(),
+        };
         let mut demo =
             Demo::with_mode(&mut r.renderer, scene, seed, play).map_err(anyhow::Error::msg)?;
+        if let Some(time) = time {
+            demo.set_time(time);
+        }
         demo.show_overlay = !r.ui.show_hud;
         if let Some(m) = &r.mixer {
             demo.attach_audio(m.clone());
@@ -1354,6 +1367,31 @@ impl Client {
             .settings
             .clone()
             .unwrap_or_else(|| self.save_dir().join("settings.ron"))
+    }
+}
+
+impl Args {
+    fn time_option(&self) -> Result<Option<TimeOption>> {
+        let mut time = match (&self.time, self.time_speed) {
+            (None, None) => return Ok(None),
+            (None, Some(_)) => TimeOption::Clock(Default::default()),
+            (Some(value), _) => TimeOption::parse(value).with_context(|| {
+                format!(
+                    "invalid --time {value:?}, expected cycle, an hour (0–24), or a lighting preset"
+                )
+            })?,
+        };
+        if let Some(speed) = self.time_speed {
+            anyhow::ensure!(
+                speed.is_finite() && speed >= 0.0,
+                "--time-speed must be finite and nonnegative"
+            );
+            let TimeOption::Clock(clock) = &mut time else {
+                anyhow::bail!("--time-speed requires a cycle or numeric --time");
+            };
+            clock.set_speed(speed);
+        }
+        Ok(Some(time))
     }
 }
 

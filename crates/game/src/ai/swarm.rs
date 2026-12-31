@@ -198,17 +198,18 @@ impl Swarm {
         }
     }
 
-    /// Notes what a Skitter wants: to walk to `path`, or else to move at
-    /// `vel`. One going `home` to a place off the mesh, or not on the mesh
-    /// itself, leaves the crowd.
+    /// Notes what a Skitter wants: to walk to `path` at up to `speed_mps`
+    /// (0 for a disabled one, which brakes and stays), or else to move at
+    /// `vel`. One going `home` to a place off the mesh,
+    /// or not on the mesh itself, leaves the crowd.
     pub fn want(
         &mut self,
         d: &Drone,
         def: &KindDef,
+        speed_mps: f32,
         vel: Vec3,
         path: Option<Vec3>,
         home: bool,
-        disabled: bool,
     ) {
         let mesh = &self.tiles.mesh;
         let near = |p: Vec3, reach: Vec3| mesh.nearest(p, reach);
@@ -217,8 +218,7 @@ impl Swarm {
         }
         let params = AgentParams {
             radius_m: def.radius_m,
-            // A disabled one brakes and stays.
-            speed_mps: if disabled { 0.0 } else { def.speed_mps },
+            speed_mps,
             accel_mps2: def.accel_mps2,
         };
         let feet = d.pos - Vec3::Y * def.radius_m;

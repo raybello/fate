@@ -40,14 +40,73 @@ struct Inbox {
     results: BTreeMap<u64, Result<MatchResultRow, MetaError>>,
     /// The account, once `SignIn` has answered.
     account: Option<AccountView>,
+    views_ready: bool,
+    /// The desktop lobby is trying to connect again.
+    reconnecting: bool,
+    /// [`SpacetimeLobby::disconnect`] closed it: no reconnecting.
+    closed: bool,
+}
+
+impl Inbox {
+    fn status(&self) -> Option<String> {
+        if let Some(error) = &self.lost {
+            return Some(if self.reconnecting {
+                format!("Lobby unavailable ({error}); reconnecting…")
+            } else {
+                format!("Lobby unavailable: {error}")
+            });
+        }
+        (self.account.is_none() || !self.views_ready).then(|| "Signing in…".into())
+    }
+
+    fn require_ready(&self) -> Result<(), MetaError> {
+        self.status()
+            .map_or(Ok(()), |message| Err(backend(message)))
+    }
 }
 
 /// One player's lobby on SpacetimeDB. See the module docs.
 pub struct SpacetimeLobby {
-    conn: DbConnection,
+    conn: Arc<DbConnection>,
     inbox: Arc<Mutex<Inbox>>,
     /// `match_result` calls sent and not answered, and when (ms).
     asked: BTreeMap<u64, u64>,
+    /// How to connect again when the store goes away (desktop).
+    #[cfg(not(feature = "browser"))]
+    retry: Retry,
+}
+
+/// The desktop lobby's way back: the same store, the saved token, and a
+/// backoff between attempts. Attempts run on their own thread, so a store
+/// that does not answer never stalls a frame.
+#[cfg(not(feature = "browser"))]
+struct Retry {
+    uri: String,
+    db: String,
+    name: String,
+    /// The token the lobby started with, until the server gives one.
+    token: Option<String>,
+    on_token: SharedOnToken,
+    /// The wait before the next attempt.
+    delay: std::time::Duration,
+    next_at: Option<std::time::Instant>,
+    /// An attempt's connection (or why it failed), once it has finished.
+    attempt: Option<std::sync::mpsc::Receiver<Result<DbConnection, String>>>,
+}
+
+#[cfg(not(feature = "browser"))]
+type SharedOnToken = Arc<Mutex<Box<dyn FnMut(&str) + Send>>>;
+
+/// The first wait before connecting again, and the longest.
+#[cfg(not(feature = "browser"))]
+const RETRY_FIRST: std::time::Duration = std::time::Duration::from_millis(250);
+#[cfg(not(feature = "browser"))]
+const RETRY_MOST: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// The wait after `delay`: doubled, up to [`RETRY_MOST`].
+#[cfg(not(feature = "browser"))]
+fn next_delay(delay: std::time::Duration) -> std::time::Duration {
+    (delay * 2).min(RETRY_MOST)
 }
 
 /// The SQL the lobby subscribes to.
@@ -66,6 +125,13 @@ const RESEND_MS: u64 = 2_000;
 
 fn backend(e: impl std::fmt::Display) -> MetaError {
     MetaError::Backend(e.to_string())
+}
+
+/// A callback for one connection that calls the lobby's shared one.
+#[cfg(not(feature = "browser"))]
+fn shared(on_token: &SharedOnToken) -> impl FnMut(&str) + Send + 'static {
+    let on_token = on_token.clone();
+    move |t| (on_token.lock().expect("lock"))(t)
 }
 
 impl SpacetimeLobby {
@@ -108,13 +174,109 @@ impl SpacetimeLobby {
         on_token: impl FnMut(&str) + Send + 'static,
     ) -> Result<Self, MetaError> {
         let inbox = Arc::new(Mutex::new(Inbox::default()));
-        let conn = Self::builder(uri, db, token, &inbox, on_token)
+        let on_token: SharedOnToken = Arc::new(Mutex::new(Box::new(on_token)));
+        let conn = Self::builder(uri, db, token.clone(), &inbox, shared(&on_token))
             .build()
             .map_err(backend)?;
-        // The SDK's own thread handles the messages; the callbacks only
-        // fill the inbox.
-        conn.run_threaded();
-        Ok(Self::start(conn, inbox, name))
+        let conn = Self::run(conn, &inbox);
+        Self::wire(&conn, &inbox, name);
+        Ok(Self {
+            conn,
+            inbox,
+            asked: BTreeMap::new(),
+            retry: Retry {
+                uri: uri.into(),
+                db: db.into(),
+                name: name.into(),
+                token,
+                on_token,
+                delay: RETRY_FIRST,
+                next_at: None,
+                attempt: None,
+            },
+        })
+    }
+
+    /// Handles the connection's messages on a thread of its own; the
+    /// callbacks only fill the inbox. The SDK's `run_threaded` panics when
+    /// the store goes away; this records why and stops, and
+    /// [`LobbyBackend::update`] connects again.
+    #[cfg(not(feature = "browser"))]
+    fn run(conn: DbConnection, inbox: &Arc<Mutex<Inbox>>) -> Arc<DbConnection> {
+        let conn = Arc::new(conn);
+        let (messages, inbox) = (conn.clone(), inbox.clone());
+        std::thread::spawn(move || {
+            loop {
+                if let Err(e) = messages.advance_one_message_blocking() {
+                    let mut inbox = inbox.lock().expect("lock");
+                    inbox.lost.get_or_insert_with(|| e.to_string());
+                    return;
+                }
+            }
+        });
+        conn
+    }
+
+    /// Starts, or takes in, an attempt to connect again once the store has
+    /// gone away. Each attempt signs in with the saved token, so the
+    /// player comes back as the same account.
+    #[cfg(not(feature = "browser"))]
+    fn reconnect(&mut self) {
+        let lost = {
+            let mut inbox = self.inbox.lock().expect("lock");
+            inbox.reconnecting = inbox.lost.is_some() && !inbox.closed;
+            inbox.reconnecting
+        };
+        if !lost {
+            return;
+        }
+        let now = std::time::Instant::now();
+        if let Some(rx) = &self.retry.attempt {
+            let Ok(result) = rx.try_recv() else {
+                return;
+            };
+            self.retry.attempt = None;
+            match result {
+                Ok(conn) => {
+                    {
+                        let mut inbox = self.inbox.lock().expect("lock");
+                        inbox.lost = None;
+                        inbox.reconnecting = false;
+                        inbox.account = None;
+                        inbox.views_ready = false;
+                        inbox.changes.ticket = true;
+                        inbox.changes.garage = true;
+                        inbox.changes.items = true;
+                    }
+                    let _ = self.conn.disconnect();
+                    self.conn = Self::run(conn, &self.inbox);
+                    Self::wire(&self.conn, &self.inbox, &self.retry.name);
+                    self.retry.delay = RETRY_FIRST;
+                    self.retry.next_at = None;
+                }
+                Err(e) => {
+                    self.inbox.lock().expect("lock").lost = Some(e);
+                    self.retry.next_at = Some(now + self.retry.delay);
+                    self.retry.delay = next_delay(self.retry.delay);
+                }
+            }
+            return;
+        }
+        let next = *self.retry.next_at.get_or_insert(now + self.retry.delay);
+        if now < next {
+            return;
+        }
+        let token = self.token().or_else(|| self.retry.token.clone());
+        let (uri, db) = (self.retry.uri.clone(), self.retry.db.clone());
+        let (inbox, on_token) = (self.inbox.clone(), shared(&self.retry.on_token));
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let conn = Self::builder(&uri, &db, token, &inbox, on_token)
+                .build()
+                .map_err(|e| e.to_string());
+            let _ = tx.send(conn);
+        });
+        self.retry.attempt = Some(rx);
     }
 
     /// [`Self::connect`] in the browser, where opening the socket is
@@ -132,10 +294,17 @@ impl SpacetimeLobby {
             .build()
             .await
             .map_err(backend)?;
-        Ok(Self::start(conn, inbox, name))
+        let conn = Arc::new(conn);
+        Self::wire(&conn, &inbox, name);
+        Ok(Self {
+            conn,
+            inbox,
+            asked: BTreeMap::new(),
+        })
     }
 
-    fn start(conn: DbConnection, inbox: Arc<Mutex<Inbox>>, name: &str) -> Self {
+    /// The table callbacks, then `SignIn`, then (once it answers) the views.
+    fn wire(conn: &DbConnection, inbox: &Arc<Mutex<Inbox>>, name: &str) {
         let db = &conn.db;
         let flag = |f: fn(&mut Changes)| {
             let inbox = inbox.clone();
@@ -150,24 +319,37 @@ impl SpacetimeLobby {
         let (a, b) = (flag(|c| c.garage = true), flag(|c| c.garage = true));
         db.my_garage().on_insert(move |_, _| a());
         db.my_garage().on_delete(move |_, _| b());
-        conn.subscription_builder().subscribe(VIEWS);
         let signed = inbox.clone();
+        let views = inbox.clone();
         let call = wire::encode(&Call::SignIn {
             display_name: name.into(),
         });
-        conn.procedures.meta_call_then(call, move |_, res| {
+        conn.procedures.meta_call_then(call, move |ctx, res| {
             let mut inbox = signed.lock().expect("lock");
             match decode(res) {
-                Ok(Reply::Account(a)) => inbox.account = Some(a),
+                Ok(Reply::Account(a)) => {
+                    inbox.account = Some(a);
+                    drop(inbox);
+                    let applied = views.clone();
+                    let failed = views.clone();
+                    ctx.subscription_builder()
+                        .on_applied(move |_| applied.lock().expect("lock").views_ready = true)
+                        .on_error(move |_, e| {
+                            failed.lock().expect("lock").lost = Some(e.to_string())
+                        })
+                        .subscribe(VIEWS);
+                }
                 Ok(other) => inbox.lost = Some(format!("sign in: {other:?}")),
                 Err(e) => inbox.lost = Some(format!("sign in: {e}")),
             }
         });
-        Self {
-            conn,
-            inbox,
-            asked: BTreeMap::new(),
-        }
+    }
+
+    /// Closes the connection; the module's `client_disconnected` reducer
+    /// then takes this connection's ticket out of the queue.
+    pub fn disconnect(&self) {
+        self.inbox.lock().expect("lock").closed = true;
+        let _ = self.conn.disconnect();
     }
 
     /// The token to keep for next time, once the server has given it.
@@ -258,7 +440,12 @@ fn now_ms() -> u64 {
 }
 
 impl LobbyBackend for SpacetimeLobby {
+    fn connection_status(&self) -> Option<String> {
+        self.inbox.lock().expect("lock").status()
+    }
+
     fn garage(&mut self) -> Result<Vec<VehicleView>, MetaError> {
+        self.inbox.lock().expect("lock").require_ready()?;
         let items = self.items();
         let mut vs: Vec<VehicleView> = self
             .conn
@@ -300,6 +487,7 @@ impl LobbyBackend for SpacetimeLobby {
         activity: ActivityId,
         vehicle: VehicleId,
     ) -> Result<(), MetaError> {
+        self.inbox.lock().expect("lock").require_ready()?;
         self.send(Call::Enqueue {
             req,
             activity,
@@ -372,6 +560,8 @@ impl LobbyBackend for SpacetimeLobby {
         if let Err(e) = self.conn.frame_tick() {
             self.inbox.lock().expect("lock").lost = Some(e.to_string());
         }
+        #[cfg(not(feature = "browser"))]
+        self.reconnect();
         let mut inbox = self.inbox.lock().expect("lock");
         let mut c = std::mem::take(&mut inbox.changes);
         // A result answering (match_result) counts as news too.
@@ -393,6 +583,34 @@ impl std::ops::Drop for SpacetimeLobby {
 mod tests {
     use super::*;
     use crate::module_bindings::MyTicket;
+
+    #[test]
+    fn queue_requires_both_sign_in_and_applied_views() {
+        let mut lobby = Inbox::default();
+        assert!(lobby.require_ready().is_err());
+        let account = AccountView {
+            id: 1,
+            display_name: "Pilot".into(),
+            sandbox: false,
+            utilities: 0,
+            selected: None,
+            lineage: None,
+            chips: Vec::new(),
+            last_claim_tick: None,
+        };
+        lobby.account = Some(account.clone());
+        assert!(lobby.require_ready().is_err());
+        lobby.views_ready = true;
+        assert!(lobby.require_ready().is_ok());
+
+        let mut views_first = Inbox {
+            views_ready: true,
+            ..Inbox::default()
+        };
+        assert!(views_first.require_ready().is_err());
+        views_first.account = Some(account);
+        assert!(views_first.require_ready().is_ok());
+    }
 
     fn row(match_id: u64, token: &[u8]) -> MyTicket {
         MyTicket {

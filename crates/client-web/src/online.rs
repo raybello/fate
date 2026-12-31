@@ -15,7 +15,7 @@
 use fate_game::activity::ActivityDef;
 use fate_meta::{ActivityId, Inventory, ItemView, VehicleId, VehicleView};
 #[cfg(not(target_arch = "wasm32"))]
-use fate_meta::{MatchResultRow, MetaError, RequestId, TicketStatus};
+use fate_meta::{MetaError, lobby::CallLobby as _};
 use fate_net::lobby::{Action, LobbyBackend, MatchFlow, Results, Stage};
 use fate_ui::menu::{ActivityRow, DropRow, OnlineData, QueueView, ResultsView, clock};
 use fate_ui::roster::{CardId, CardState, RosterMode, RosterView, VehicleCard};
@@ -41,7 +41,10 @@ impl WireLobby {
             other => Err(MetaError::Backend(format!("sign in: {other:?}"))),
         }
     }
+}
 
+#[cfg(not(target_arch = "wasm32"))]
+impl fate_meta::lobby::CallLobby for WireLobby {
     fn call(&mut self, call: fate_meta::wire::Call) -> Result<fate_meta::wire::Reply, MetaError> {
         use std::io::{Read, Write};
         let io = |e: std::io::Error| MetaError::Backend(format!("lobby: {e}"));
@@ -55,59 +58,6 @@ impl WireLobby {
         let mut r = vec![0; u32::from_le_bytes(len) as usize];
         self.stream.read_exact(&mut r).map_err(io)?;
         fate_meta::wire::decode::<Result<fate_meta::wire::Reply, MetaError>>(&r)?
-    }
-}
-
-/// Unwraps the reply variant `$v`, or says what came instead.
-#[cfg(not(target_arch = "wasm32"))]
-macro_rules! reply {
-    ($r:expr, $v:ident) => {
-        match $r? {
-            fate_meta::wire::Reply::$v(x) => Ok(x),
-            other => Err(MetaError::Backend(format!("unexpected reply {other:?}"))),
-        }
-    };
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-impl LobbyBackend for WireLobby {
-    fn garage(&mut self) -> Result<Vec<VehicleView>, MetaError> {
-        reply!(self.call(fate_meta::wire::Call::Garage), Garage)
-    }
-    fn enqueue(
-        &mut self,
-        req: RequestId,
-        activity: ActivityId,
-        vehicle: VehicleId,
-    ) -> Result<(), MetaError> {
-        reply!(
-            self.call(fate_meta::wire::Call::Enqueue {
-                req,
-                activity,
-                vehicle
-            }),
-            Ticket
-        )
-        .map(|_| ())
-    }
-    fn dequeue(&mut self, req: RequestId) -> Result<(), MetaError> {
-        match self.call(fate_meta::wire::Call::Dequeue { req })? {
-            fate_meta::wire::Reply::Unit => Ok(()),
-            other => Err(MetaError::Backend(format!("unexpected reply {other:?}"))),
-        }
-    }
-    fn ticket(&mut self) -> Result<TicketStatus, MetaError> {
-        reply!(self.call(fate_meta::wire::Call::Ticket), TicketStatus)
-    }
-    fn match_result(&mut self, match_id: u64) -> Result<MatchResultRow, MetaError> {
-        reply!(
-            self.call(fate_meta::wire::Call::MatchResult { match_id }),
-            MatchResult
-        )
-        .map(|b| *b)
-    }
-    fn inventory(&mut self) -> Result<Inventory, MetaError> {
-        reply!(self.call(fate_meta::wire::Call::Inventory), Inventory)
     }
 }
 
@@ -372,9 +322,11 @@ impl Online {
     pub fn menu(&self, now_ms: f64) -> OnlineData {
         let def = self.chosen.and_then(|i| self.activities.get(i));
         let name = def.map_or_else(String::new, |d| d.name.clone());
+        let connection = self.lobby.connection_status();
         let activities = self
             .activities
             .iter()
+            .filter(|_| connection.is_none())
             .map(|d| {
                 let players = fate_game::scenarios::make(&d.scenario).map_or(0, |s| s.players());
                 let length = d.duration_s.map_or("no time limit".into(), clock);
@@ -435,7 +387,15 @@ impl Online {
             activities,
             queue,
             results,
-            message: self.message.clone(),
+            message: connection.or_else(|| self.message.clone()),
+        }
+    }
+}
+
+impl Drop for Online {
+    fn drop(&mut self) {
+        if matches!(self.flow.stage(), Stage::Queued { .. }) {
+            let _ = self.flow.cancel(&mut *self.lobby);
         }
     }
 }
@@ -517,6 +477,7 @@ mod tests {
     #[test]
     fn the_duel_is_offered_with_its_players_and_length() {
         struct Nothing;
+        use fate_meta::{MatchResultRow, RequestId, TicketStatus};
         impl LobbyBackend for Nothing {
             fn garage(&mut self) -> Result<Vec<VehicleView>, MetaError> {
                 Ok(Vec::new())
