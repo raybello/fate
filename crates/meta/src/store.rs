@@ -362,6 +362,14 @@ pub trait MetaStore: Send + Sync {
         match_id: u64,
         requeue: bool,
     ) -> Result<(), MetaError>;
+    /// The store's own time, ms since the epoch (FATE-128: a player world's
+    /// loot caches refill by it, never by the client's clock). A backend
+    /// that cannot say answers [`MetaError::Backend`], and nothing refills.
+    async fn now_ms(&self) -> Result<u64, MetaError> {
+        Err(MetaError::Backend(
+            "this store has no clock to share".into(),
+        ))
+    }
 }
 
 /// The admin tools (07a §6, FATE-48): `fate-tools admin audit`, `revert`
