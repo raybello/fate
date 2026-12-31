@@ -6,6 +6,7 @@
 //   node scripts/perf-web.mjs <out-dir> [--url http://127.0.0.1:8080/]
 //        [--scenes m1,camp] [--seconds N] [--backend webgpu|webgl2]
 //        [--query lods=off] [--chrome <path to chrome-headless-shell>]
+//        [--join <host:port> --join-hash <SHA-256>]
 //   node scripts/perf-web.mjs <out-dir> --startup [--runs 3] [--seconds 12]
 //        [--press-ms 1000] [--scenes title,quarry]
 //
@@ -115,7 +116,7 @@ for (const [name, scene, sceneSeconds] of activeScenes) {
   let q = `?scene=${scene}&play=0&saves=off${backend === "webgl2" ? "&backend=webgl2" : ""}${query ? `&${query}` : ""}`;
   if (joinAddr) {
     q += `&join=${joinAddr}`;
-    if (joinHash) q += `&join_hash=${joinHash}`;
+    if (joinHash) q += `&hash=${joinHash}`;
   }
   const t0 = Date.now();
   await page.goto(url + q);
