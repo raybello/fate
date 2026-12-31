@@ -766,6 +766,7 @@ pub fn chassis_forces(
                 let input = fate_sim::drivetrain::DriveInput {
                     throttle: ctl.throttle,
                     reverse: ctl.reverse,
+                    forward_mps: fwd_speed,
                     manual: ctl.manual,
                     shift_up: ctl.shift_up,
                     shift_down: ctl.shift_down,
