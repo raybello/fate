@@ -47,6 +47,12 @@ permissions:
 
 env:
   CARGO_PROFILE_RELEASE_DEBUG: "0"
+  # The sign-in provider baked into the desktop build (FATE-99): repository
+  # variables, empty until the owner's Auth0 tenant exists
+  # (docs/guides/sign-in-provider.md). Not secrets: a public client has none.
+  FATE_OIDC_ISSUER: ${{ vars.FATE_OIDC_ISSUER }}
+  FATE_OIDC_DESKTOP_CLIENT: ${{ vars.FATE_OIDC_DESKTOP_CLIENT }}
+  FATE_OIDC_LOOPBACK_PORT: ${{ vars.FATE_OIDC_LOOPBACK_PORT }}
   # appimagetool 1.9.1 (github.com/AppImage/appimagetool), pinned by hash.
   APPIMAGETOOL_URL: https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
   APPIMAGETOOL_SHA256: ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0

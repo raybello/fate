@@ -48,6 +48,12 @@ jobs:
         with:
           tool: wasm-bindgen@${{ steps.wb.outputs.version }}
       - name: Build the playtest web client into site/play
+        env:
+          # The sign-in provider the page names (FATE-99): repository
+          # variables, empty until the owner's Auth0 tenant exists
+          # (docs/guides/sign-in-provider.md).
+          FATE_OIDC_ISSUER: ${{ vars.FATE_OIDC_ISSUER }}
+          FATE_OIDC_WEB_CLIENT: ${{ vars.FATE_OIDC_WEB_CLIENT }}
         run: |
           cargo build -p fate-client-web --target wasm32-unknown-unknown --profile wasm-release
           scripts/wasm-bindgen.sh \
