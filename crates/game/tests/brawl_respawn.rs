@@ -55,7 +55,7 @@ fn wreck(host: &mut SimHost, slot: usize) -> Entity {
 }
 
 fn flat(a: Vec3, b: Vec3) -> f32 {
-    (a.x - b.x).hypot(a.z - b.z)
+    libm::hypotf(a.x - b.x, a.z - b.z)
 }
 
 #[test]

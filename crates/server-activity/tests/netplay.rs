@@ -767,3 +767,68 @@ fn clients_follow_respawned_vehicles() {
         );
     }
 }
+
+/// FATE-128: the time of day in a match is the server's. A host and a
+/// player who joins 600 ticks later each derive the hour from their own
+/// estimate of the server's clock, and both see the same sun as the server
+/// tick gives, not the hour of their own join.
+#[test]
+fn every_client_in_a_match_sees_the_same_sun() {
+    use fate_render::day_night::{Clock, sample};
+
+    let mut sim = Sim::new("activity.net_open");
+    let mut clients = vec![sim.connect("host")];
+    let mut compared = 0u32;
+    let mut late_from = None;
+    loop {
+        sim.step();
+        for c in clients.iter_mut() {
+            pump(c, sim.now_us, InputFrame::default());
+        }
+        let t = sim.tick();
+        if clients.len() == 1 && t >= 600 {
+            clients.push(sim.connect("late"));
+            late_from = Some(t);
+        }
+        let ticks: Vec<Option<f64>> = clients
+            .iter()
+            .map(|c| c.np.server_tick(sim.now_us))
+            .collect();
+        if clients.len() == 2
+            && let [Some(a), Some(b)] = ticks[..]
+        {
+            // Each estimate is within a few ticks of the server's.
+            for (who, est) in [("host", a), ("late", b)] {
+                assert!(
+                    (est - f64::from(t)).abs() < 8.0,
+                    "{who}: server tick {t}, estimated {est:.2}"
+                );
+            }
+            let (ha, hb) = (Clock::server_hour(a), Clock::server_hour(b));
+            let (la, lb) = (sample(ha), sample(hb));
+            let degrees = la.sun_dir.angle_between(lb.sun_dir).to_degrees();
+            assert!(
+                degrees < 0.05,
+                "tick {t}: host {ha:.5} h, late {hb:.5} h, suns {degrees:.4}° apart"
+            );
+            assert_eq!(la.headlight, lb.headlight);
+            compared += 1;
+        }
+        if compared >= 240 {
+            break;
+        }
+        sim.breathe(120);
+    }
+    // The late player took the match's hour, not the activity's start
+    // hour at its own join.
+    let late = clients[1].np.server_tick(sim.now_us).expect("synced");
+    let joined = late_from.expect("joined");
+    assert!(
+        late > f64::from(joined),
+        "late clock {late:.1} from {joined}"
+    );
+    let start = Clock::server_hour(0.0);
+    let now = Clock::server_hour(late);
+    eprintln!("compared {compared} frames; start {start:.4} h, now {now:.4} h");
+    assert!(now - start > 0.2, "the late player's sun is the start hour");
+}

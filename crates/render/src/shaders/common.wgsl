@@ -271,7 +271,10 @@ fn shade(s: Surface, n_in: vec3<f32>, world: vec3<f32>, emissive: vec3<f32>) -> 
         let dist = length(to_light);
         let light = to_light / max(dist, 0.01);
         let cone = smoothstep(g.headlight[1].w, g.headlight[2].w, -dot(light, g.headlight[1].xyz));
-        let falloff = max(1.0 - dist * g.headlight[0].w, 0.0);
+        // Flat to mid range, then down to zero at the range: the road ahead
+        // lights at grazing angles as far as a low beam throws.
+        let reach = dist * g.headlight[0].w;
+        let falloff = max(1.0 - reach * reach, 0.0);
         color += diffuse * g.headlight[2].rgb * max(dot(n, light), 0.0) * cone * falloff * falloff;
     }
     color += emissive;
