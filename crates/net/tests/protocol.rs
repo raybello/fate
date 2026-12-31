@@ -210,6 +210,8 @@ proptest! {
                 feed: vec![fate_net::activity::FeedLine { tick: id, by: Some(p), victim: p / 2 }],
                 ..Default::default()
             })),
+            Event::Loadout { slot: p, loadout: bytes.clone() },
+            Event::Notice { text: text.clone() },
         ];
         for e in all {
             prop_assert_eq!(decode_event(&encode_event(&e)).unwrap(), e);

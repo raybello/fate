@@ -2412,6 +2412,25 @@ async fn matchmaking_matches(c: &Ctx<'_>) -> Result<(), String> {
         got == [(players[0].0.account, 0), (players[1].0.account, 1)],
         "claimed {got:?}"
     );
+    // The claim carries each vehicle as its owner sees it, with every
+    // fitted item.
+    for (p, (s, car)) in m.players.iter().zip(&players) {
+        let b = p.brought.as_ref().ok_or("no vehicle in the claim")?;
+        let garage = c.s.garage(s).await.map_err(e)?;
+        ensure!(
+            garage.iter().any(|v| v.id == *car && *v == b.vehicle),
+            "another vehicle than {car}: {:?}",
+            b.vehicle
+        );
+        let mut items: Vec<_> = b.items.iter().map(|i| i.id).collect();
+        let mut fitted: Vec<_> = b.vehicle.fitted.iter().map(|f| f.1).collect();
+        items.sort_unstable();
+        fitted.sort_unstable();
+        ensure!(
+            !items.is_empty() && items == fitted,
+            "items {items:?}, fitted {fitted:?}"
+        );
+    }
     let again = c.s.claim_match(req, &auth, act, 2, 2).await.map_err(e)?;
     ensure!(again == m, "a repeated claim made another match");
     let (first, car) = &players[0];

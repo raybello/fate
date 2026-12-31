@@ -255,8 +255,9 @@ run one.
       spare), not by CPU load.
     - **The orchestrator registers the instance,** not the server.
     - **The token also names the team,** and `match_queue` has no region.
-    - **The vehicle in the token is not spawned yet:** each slot drives the
-      scene's own vehicle until the activities get loadouts.
+    - **The token carries the whole vehicle,** parts, wear and weapons, and
+      the server builds it in the player's slot
+      ([details](../architecture/matchmaking.md#the-vehicle-a-player-brings)).
 
 ## Match results and replays (FATE-61, FATE-64)
 

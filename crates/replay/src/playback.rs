@@ -6,8 +6,8 @@
 //! already built:
 //!
 //! - **Before each tick** (`FixedPreUpdate`): the recorded inputs for every
-//!   player, the terrain events, and the server's lag-compensation rewinds
-//!   (FATE-59). These are what the activity server applied.
+//!   player, the terrain events, the vehicles players brought (FATE-60), and
+//!   the server's lag-compensation rewinds (FATE-59). These are what the activity server applied.
 //! - **After each tick:** the lag history the server keeps, the net ids on
 //!   the server's snapshot ticks, and each stored checkpoint: the state hash
 //!   and the per-object hashes ([`checkpoint_matches`]). A mismatch is kept
@@ -94,6 +94,9 @@ pub fn install(app: &mut App, replay: Arc<Replay>) {
 fn before_tick(world: &mut World) {
     let t = world.resource::<Tick>().0;
     world.resource_scope(|world, p: Mut<Playback>| {
+        // The vehicles players brought (version 7), in their slots. One that
+        // does not build here shows as a mismatch at the next checkpoint.
+        let _ = p.replay.apply_loadouts(world, t);
         world.insert_resource(CurrentInputs(p.replay.inputs_at(t)));
         feed_replay_world(world, &p.swaps, &p.replay.events_at(t));
         apply_rewinds(world, &p.replay.rewinds_at(t));

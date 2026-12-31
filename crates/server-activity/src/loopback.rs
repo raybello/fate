@@ -46,6 +46,8 @@ pub struct BotLink {
     pub snapshots: u64,
     /// The newest snapshot.
     pub last: Option<Arc<Snapshot>>,
+    /// What the server told each bot's player: (bot, text).
+    pub notices: Vec<(usize, String)>,
 }
 
 impl BotLink {
@@ -74,6 +76,7 @@ impl BotLink {
             lost: 0,
             snapshots: 0,
             last: None,
+            notices: Vec::new(),
         })
     }
 
@@ -169,7 +172,7 @@ impl Link for BotLink {
                     .zip(0..)
                     .map(|((pass, _), n)| LinkEvent::Join {
                         conn: ConnId(n),
-                        pass: *pass,
+                        pass: pass.clone(),
                     }),
             );
         }
@@ -206,10 +209,15 @@ impl Link for BotLink {
     }
 
     fn reply(&mut self, conn: ConnId, reply: Reply) {
-        if let Reply::Accepted(j) = reply
-            && let Some(seat) = self.seats.get_mut(conn.0 as usize)
-        {
-            seat.1 = j.slot;
+        let bot = conn.0 as usize;
+        match reply {
+            Reply::Accepted(j) => {
+                if let Some(seat) = self.seats.get_mut(bot) {
+                    seat.1 = j.slot;
+                }
+            }
+            Reply::Notice(text) => self.notices.push((bot, text)),
+            Reply::Refused(_) => {}
         }
     }
 

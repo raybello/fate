@@ -10,7 +10,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::ids::*;
-use crate::types::ServerAuth;
+use crate::types::{ItemView, ServerAuth, VehicleView};
 
 /// One player waiting in the queue.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -87,8 +87,18 @@ pub struct Seat {
     pub token: Vec<u8>,
 }
 
+/// The garage vehicle a player brings to a match, as it was when the match
+/// claimed them. The run lock keeps it from changing until the match is over.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BroughtVehicle {
+    /// The vehicle.
+    pub vehicle: VehicleView,
+    /// Its fitted items: parts and weapons.
+    pub items: Vec<ItemView>,
+}
+
 /// A claimed player, for the orchestrator.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ClaimedPlayer {
     /// Who.
     pub account: AccountId,
@@ -96,10 +106,13 @@ pub struct ClaimedPlayer {
     pub vehicle: VehicleId,
     /// Their team.
     pub team: u8,
+    /// What that vehicle is and carries. `None` when they no longer own it
+    /// in working order: they get the activity's own vehicle.
+    pub brought: Option<BroughtVehicle>,
 }
 
 /// A claimed match.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MatchClaim {
     /// The match, never reused.
     pub match_id: u64,
@@ -155,7 +168,7 @@ pub fn snake_draft(mmr: &[i32], teams: u8) -> Vec<u8> {
 }
 
 /// What lets one player into one match.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct JoinToken {
     /// The match.
     pub match_id: u64,
@@ -167,11 +180,14 @@ pub struct JoinToken {
     pub team: u8,
     /// Last moment of a first join, ms since the Unix epoch.
     pub exp_ms: u64,
+    /// What `vehicle` is and carries, from the store. The signature covers
+    /// it, so the activity server can build it without asking the store.
+    pub brought: Option<BroughtVehicle>,
 }
 
 /// A token with the orchestrator's signature over
 /// [`crate::signing::join_token`].
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SignedToken {
     /// The token.
     pub token: JoinToken,

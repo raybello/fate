@@ -8,10 +8,11 @@ The rules are data, `brawl:` in `data/activities/scrapyard_brawl.ron`; the simul
 and the activity server plays it with `BrawlRules` (`crates/server-activity/src/rules.rs`).
 
 !!! info "Differences from Plane (FATE-62)"
-    - **The respawn vehicle is a stock armed pickup, not a copy of yours in Common parts**, and
-      everyone starts in one too. The server does not load players' loadouts from the store yet, so
-      the report names the vehicle a player brought and that it was wrecked, but not the damage of
-      each part. Breaking the wreck down then uses the store's smallest wreck damage.
+    - **The respawn vehicle is a stock armed pickup, not a copy of yours in Common parts.** You
+      start in [your own vehicle](../../architecture/matchmaking.md#the-vehicle-a-player-brings).
+      Without a weapon on it you start in the stock pickup too, are told why, and cannot lose
+      yours: the pickup every account starts with has no gun.
+    - **The report does not say how damaged each part is,** only that the vehicle was wrecked. Breaking the wreck down then uses the store's smallest wreck damage.
     - **The yard is fixed ground, not voxel terrain**: asphalt with a wall, two lines of breakable
       wreck shells (`prop.wreck_shell`) with three gaps each, and four ramps. Nothing in it is
       dug, so "edits reset each run" holds by construction; the wrecks are rebuilt every match.

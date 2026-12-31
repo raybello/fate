@@ -81,6 +81,27 @@ pub fn freeze_remote_vehicles(
     world: &mut World,
     own: Entity,
 ) -> std::collections::BTreeMap<Entity, Vec<RemotePartOffset>> {
+    if let Some(mut vs) = world.get_resource_mut::<Vehicles>()
+        && let Some(v) = vs.0.iter_mut().find(|v| v.entity == own)
+    {
+        v.lod_tier = 0;
+    }
+    freeze_where(world, |e| e != own)
+}
+
+/// Freezes vehicle `e` alone: one built after the others were frozen
+/// ([`crate::match_vehicle`]). Returns its part offsets.
+pub fn freeze_vehicle(world: &mut World, e: Entity) -> Vec<RemotePartOffset> {
+    freeze_where(world, |x| x == e)
+        .remove(&e)
+        .unwrap_or_default()
+}
+
+/// Freezes the vehicles `pick` names.
+fn freeze_where(
+    world: &mut World,
+    pick: impl Fn(Entity) -> bool,
+) -> std::collections::BTreeMap<Entity, Vec<RemotePartOffset>> {
     let mut offsets = std::collections::BTreeMap::new();
     let (joints, child_bodies, roots, proxy_colliders) = {
         let Some(p) = world.get_resource::<Physics>() else {
@@ -94,7 +115,7 @@ pub fn freeze_remote_vehicles(
         let mut roots = Vec::new();
         let mut proxy_colliders = Vec::new();
         for v in &vs.0 {
-            if v.entity == own {
+            if !pick(v.entity) {
                 continue;
             }
             for j in &v.assembly.joints {
@@ -157,7 +178,9 @@ pub fn freeze_remote_vehicles(
     };
     if let Some(mut vs) = world.get_resource_mut::<Vehicles>() {
         for v in vs.0.iter_mut() {
-            v.lod_tier = if v.entity == own { 0 } else { 3 };
+            if pick(v.entity) {
+                v.lod_tier = 3;
+            }
         }
     }
     if let Some(mut p) = world.get_resource_mut::<Physics>() {
