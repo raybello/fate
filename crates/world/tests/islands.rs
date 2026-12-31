@@ -260,7 +260,7 @@ fn a_save_without_island_records_reloads_to_the_same_terrain() {
 #[test]
 fn craters_and_islands_survive_a_save() {
     use fate_world::persist::{
-        GEN_VERSION, MemoryWorldStore, SaveRules, SavedWorld, WorldKind, WorldStore,
+        GEN_VERSION, MemoryWorldStore, SaveRules, SavedWorld, WorldKind, WorldProfile, WorldStore,
     };
     let source = || {
         Box::new(FlatSource {
@@ -273,7 +273,12 @@ fn craters_and_islands_survive_a_save() {
         .collect();
     let mut store = MemoryWorldStore::default();
     let id = store
-        .create_world(1, GEN_VERSION, WorldKind::PlayerWorld)
+        .create_world(
+            1,
+            GEN_VERSION,
+            WorldKind::PlayerWorld,
+            WorldProfile::Mission,
+        )
         .expect("create");
     let meta = store.world(&id).expect("read").expect("exists");
     let mut w = WorldData::persistent(source(), SavedWorld::new(meta));
