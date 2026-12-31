@@ -30,6 +30,7 @@ struct SceneTiming {
     without_post_ms: f64,
     delta_ms: f64,
     post_pass_ms: f64,
+    passes: String,
 }
 
 fn time_scene(
@@ -58,6 +59,7 @@ fn time_scene(
     }
 
     let (mut on, mut off, mut post_sum) = (Vec::new(), Vec::new(), Vec::new());
+    let mut last_passes = String::new();
     let frames = frames.max(1);
     for k in 0..4 + 2 * frames {
         let post_on = k % 2 == 0;
@@ -74,6 +76,12 @@ fn time_scene(
         if post_on {
             on.push(gpu);
             post_sum.push(f64::from(st.post_ms().unwrap_or(0.0)));
+            last_passes = st
+                .gpu_ms
+                .iter()
+                .map(|(l, v)| format!("{l}={v:.3}"))
+                .collect::<Vec<_>>()
+                .join(",");
         } else {
             off.push(gpu);
         }
@@ -88,6 +96,7 @@ fn time_scene(
         without_post_ms,
         delta_ms: (with_post_ms - without_post_ms).max(0.0),
         post_pass_ms: median(post_sum),
+        passes: last_passes,
     };
     Ok((timing, r.gpu_timing(), r.backend().name().to_string()))
 }
@@ -120,13 +129,14 @@ pub fn gpu(out: &Path, size: (u32, u32), preset: PresetId, frames: u32) -> Resul
         .iter()
         .map(|r| {
             format!(
-                "\"{name}\": {{\"scene\": \"{scene}\", \"gpu_ms_with_post\": {with:.4}, \"gpu_ms_without_post\": {without:.4}, \"delta_ms\": {delta:.4}, \"post_span_ms\": {post:.4}}}",
+                "\"{name}\": {{\"scene\": \"{scene}\", \"gpu_ms_with_post\": {with:.4}, \"gpu_ms_without_post\": {without:.4}, \"delta_ms\": {delta:.4}, \"post_span_ms\": {post:.4}, \"passes\": \"{passes}\"}}",
                 name = r.name,
                 scene = r.scene,
                 with = r.with_post_ms,
                 without = r.without_post_ms,
                 delta = r.delta_ms,
                 post = r.post_pass_ms,
+                passes = r.passes,
             )
         })
         .collect();

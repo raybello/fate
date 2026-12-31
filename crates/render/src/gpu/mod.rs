@@ -2222,16 +2222,16 @@ fn targets(
         volumetric: [
             make(
                 "volumetric a",
-                (w / 4).max(1),
-                (h / 4).max(1),
+                (w / 6).max(1),
+                (h / 6).max(1),
                 hdr,
                 1,
                 rt_tex,
             ),
             make(
                 "volumetric b",
-                (w / 4).max(1),
-                (h / 4).max(1),
+                (w / 6).max(1),
+                (h / 6).max(1),
                 hdr,
                 1,
                 rt_tex,

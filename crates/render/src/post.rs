@@ -111,7 +111,7 @@ impl BloomSettings {
         let table = GraphicsTable::builtin();
         let max_mips = match quality {
             PostQuality::Low => 3,
-            PostQuality::Medium => 5,
+            PostQuality::Medium => 4,
             PostQuality::High => 6,
         };
         Self {
@@ -342,8 +342,8 @@ impl VolumetricSettings {
                 enabled: true,
                 intensity: 0.35,
                 anisotropy: 0.65,
-                steps: 12,
-                max_distance_m: 110.0,
+                steps: 6,
+                max_distance_m: 90.0,
                 headlight_intensity: 0.55,
                 temporal_blend: 0.25,
                 screen_space_fallback: false,
@@ -352,8 +352,8 @@ impl VolumetricSettings {
                 enabled: true,
                 intensity: 0.42,
                 anisotropy: 0.68,
-                steps: 16,
-                max_distance_m: 140.0,
+                steps: 10,
+                max_distance_m: 120.0,
                 headlight_intensity: 0.65,
                 temporal_blend: 0.20,
                 screen_space_fallback: false,
@@ -453,7 +453,7 @@ impl PostConfig {
         self.quality = quality;
         self.bloom.max_mips = match quality {
             PostQuality::Low => 3,
-            PostQuality::Medium => 5,
+            PostQuality::Medium => 4,
             PostQuality::High => 6,
         };
         let rich = quality != PostQuality::Low;
