@@ -46,6 +46,9 @@ struct Globals {
     // Per cascade, the share of the shadow map's side it draws into
     // (FATE-128 noon perf: the farthest may use less).
     shadow_scale: vec4<f32>,
+    // Per cascade, its layer in the shadow array (the farthest one swaps
+    // between its own and a spare).
+    shadow_layers: vec4<f32>,
 };
 
 struct DecalRaw {
@@ -158,12 +161,13 @@ fn shadow_factor(world: vec3<f32>, n: vec3<f32>) -> f32 {
     // 2 × 2 texels, so the four cover about the 3 × 3 the nine point taps
     // did, in under half the samples (FATE-128 noon perf).
     let ts = g.shadow.y;
+    let layer = i32(g.shadow_layers[c]);
     let o = ts * 0.75;
     let z = p.z - 0.0005;
-    var lit = textureSampleCompareLevel(shadow_map, shadow_samp, uv + vec2<f32>(-o, -o), c, z);
-    lit += textureSampleCompareLevel(shadow_map, shadow_samp, uv + vec2<f32>(o, -o), c, z);
-    lit += textureSampleCompareLevel(shadow_map, shadow_samp, uv + vec2<f32>(-o, o), c, z);
-    lit += textureSampleCompareLevel(shadow_map, shadow_samp, uv + vec2<f32>(o, o), c, z);
+    var lit = textureSampleCompareLevel(shadow_map, shadow_samp, uv + vec2<f32>(-o, -o), layer, z);
+    lit += textureSampleCompareLevel(shadow_map, shadow_samp, uv + vec2<f32>(o, -o), layer, z);
+    lit += textureSampleCompareLevel(shadow_map, shadow_samp, uv + vec2<f32>(-o, o), layer, z);
+    lit += textureSampleCompareLevel(shadow_map, shadow_samp, uv + vec2<f32>(o, o), layer, z);
     lit = lit * 0.25;
     // Fade out over the last 10% of the shadow distance.
     let fade = smoothstep(g.shadow.z * 0.9, g.shadow.z, depth);

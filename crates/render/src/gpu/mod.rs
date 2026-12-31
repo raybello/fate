@@ -95,17 +95,9 @@ struct Globals {
     /// Per cascade, the share of the shadow map's side it draws into
     /// (FATE-128 noon perf: the farthest one may use less).
     shadow_scale: [f32; 4],
-}
-
-/// The farthest cascade's map as last drawn (FATE-128 noon perf), reused
-/// for up to `shadow_far_every` frames while it still covers the view.
-#[derive(Copy, Clone, Debug)]
-struct FarShadow {
-    cascade: crate::cascades::Cascade,
-    sun: Vec3,
-    cascades: u32,
-    size: u32,
-    age: u32,
+    /// Per cascade, its layer in the shadow array (the farthest one swaps
+    /// between its own and a spare, FATE-128 noon perf).
+    shadow_layers: [f32; 4],
 }
 
 #[repr(C)]
@@ -406,7 +398,7 @@ pub struct Renderer {
     /// The LOD each draw had last frame, for the hysteresis.
     lod_memory: lod::LodMemory,
     /// The farthest shadow cascade as last drawn (FATE-128 noon perf).
-    far_shadow: Option<FarShadow>,
+    far_shadow: Option<crate::cascades::FarCache>,
     /// Renderer time at the last frame, s: how far LOD fades move.
     lod_time: f32,
     /// Whether models switch LODs (off for before-and-after captures).
@@ -669,7 +661,8 @@ impl Renderer {
             "decals",
             std::mem::size_of::<DecalRaw>() * MAX_DECALS as usize,
         );
-        let light_bufs: Vec<wgpu::Buffer> = (0..4).map(|_| uniform("light", 64)).collect();
+        // One per cascade, and one for a far cascade map being drawn.
+        let light_bufs: Vec<wgpu::Buffer> = (0..5).map(|_| uniform("light", 64)).collect();
         let water_buf = uniform("water", std::mem::size_of::<WaterParamsRaw>());
         queue.write_buffer(
             &water_buf,
@@ -2012,8 +2005,9 @@ impl Renderer {
 }
 
 fn shadow_maps(device: &wgpu::Device, size: u32, cascades: u32) -> ShadowMaps {
-    // At least 2 layers so every backend treats it as an array.
-    let layers = cascades.max(2);
+    // A spare for the far cascade's next map (FATE-128 noon perf), and at
+    // least 2 layers so every backend treats it as an array.
+    let layers = (cascades + 1).max(2);
     let tex = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("shadow maps"),
         size: wgpu::Extent3d {
