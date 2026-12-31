@@ -39,6 +39,8 @@ pub mod garage_roster;
 pub mod garage_view;
 #[path = "map_view.rs"]
 pub mod map_view;
+#[path = "online.rs"]
+pub mod online;
 #[path = "persist.rs"]
 pub mod persist;
 #[path = "showcase.rs"]
@@ -891,6 +893,12 @@ pub struct NetSession {
 }
 
 impl NetSession {
+    /// The server closed the link: the match is over, or the player was
+    /// let go.
+    pub fn is_closed(&self) -> bool {
+        self.closed.is_some()
+    }
+
     /// A session for a scene with `players` slots over `link`.
     pub fn new(players: usize, link: Box<dyn fate_transport::Transport>) -> Self {
         Self {
@@ -1979,6 +1987,8 @@ impl Demo {
         if let Some(slot) = slot {
             self.app.world.insert_resource(slot);
         }
+        // The match's cues are the other vehicles (FATE-60).
+        self.cues.own_vehicle = net.play.own_entity();
         if let Some(e) = net.play.own_entity()
             && let Some(v) = self
                 .app
