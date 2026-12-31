@@ -313,7 +313,12 @@ fn attaching_a_version_1_save_rebuilds_the_loaded_chunks_without_caves() {
 fn a_world_from_a_newer_generator_is_refused() {
     let mut store = MemoryWorldStore::default();
     let id = store
-        .create_world(SEED, GEN_VERSION + 1, WorldKind::PlayerWorld, WorldProfile::Mission)
+        .create_world(
+            SEED,
+            GEN_VERSION + 1,
+            WorldKind::PlayerWorld,
+            WorldProfile::Mission,
+        )
         .expect("create");
     assert!(matches!(
         SavedWorld::open(&mut store, &id),

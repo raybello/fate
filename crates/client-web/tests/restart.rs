@@ -30,8 +30,8 @@ use fate_meta::Utility;
 use fate_meta::wire::{Call, Reply};
 use fate_meta_memory::ManualClock;
 use fate_world::persist::{
-    Append, ChunkKey, EditRecord, MemoryWorldStore, StoreError, WorldId, WorldKind, WorldMeta, WorldProfile,
-    WorldStore,
+    Append, ChunkKey, EditRecord, MemoryWorldStore, StoreError, WorldId, WorldKind, WorldMeta,
+    WorldProfile, WorldStore,
 };
 
 const SCENE: &str = "m1.first_host";
@@ -61,7 +61,9 @@ impl WorldStore for Worlds {
         kind: WorldKind,
         profile: WorldProfile,
     ) -> Result<WorldId, StoreError> {
-        self.0.borrow_mut().create_world(seed, gen_version, kind, profile)
+        self.0
+            .borrow_mut()
+            .create_world(seed, gen_version, kind, profile)
     }
     fn world(&mut self, id: &WorldId) -> Result<Option<WorldMeta>, StoreError> {
         self.0.borrow_mut().world(id)

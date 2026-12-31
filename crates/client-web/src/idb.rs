@@ -12,8 +12,8 @@
 
 use fate_game::save::{MemoryStore, SaveError, SaveStore};
 use fate_world::persist::{
-    Append, ChunkKey, EditRecord, MemoryWorldStore, StoreError, StoredChunk, WorldId, WorldKind, WorldProfile,
-    WorldMeta, WorldStore,
+    Append, ChunkKey, EditRecord, MemoryWorldStore, StoreError, StoredChunk, WorldId, WorldKind,
+    WorldMeta, WorldProfile, WorldStore,
 };
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;

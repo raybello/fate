@@ -273,7 +273,12 @@ fn craters_and_islands_survive_a_save() {
         .collect();
     let mut store = MemoryWorldStore::default();
     let id = store
-        .create_world(1, GEN_VERSION, WorldKind::PlayerWorld, WorldProfile::Mission)
+        .create_world(
+            1,
+            GEN_VERSION,
+            WorldKind::PlayerWorld,
+            WorldProfile::Mission,
+        )
         .expect("create");
     let meta = store.world(&id).expect("read").expect("exists");
     let mut w = WorldData::persistent(source(), SavedWorld::new(meta));
