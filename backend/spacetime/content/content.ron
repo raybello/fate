@@ -2742,6 +2742,7 @@
             (524147685): "mission.m2_running_water.wire",
             (648661026): "salvage.abandoned.t2",
             (703723646): "salvage.crate.t1",
+            (836058213): "salvage.landmark.overpass",
             (999017836): "salvage.gas_station.last",
             (1032423613): "salvage.gas_station",
             (1087649521): "mission.m2_running_water.steel",
@@ -2751,6 +2752,7 @@
             (1374287688): "enemy.hollow_drone.t3",
             (1746585234): "salvage.ruin",
             (1950792183): "enemy.hollow_drone.t4",
+            (2271491577): "salvage.landmark.gas_station",
             (2432264031): "enemy.hollow_drone.t1",
             (2702737411): "salvage.supply.t3",
             (3177449342): "generic.chips",
@@ -4124,6 +4126,11 @@
                 entries: [(weight: 75, pool: Material(materials: [(45284), (60049), (46887), (37793)], min: 10, max: 15)), (weight: 25, pool: Items(archetypes: [((3950845488), 0), ((2034146297), 1), ((2955425999), 1)], rarity: {Common: 60, Uncommon: 28, Rare: 10, Legendary: 2, Exotic: 0}, exotic_perk: None))],
                 fixed: [],
             ),
+            (836058213): (
+                file: (version: 1, source: "salvage.landmark.overpass", origin: None, drops: (base: 2, per_drop: 0, max: 2), entries: [(weight: 55, pool: ["mat.scrap_steel", "mat.rubber"], rarity: None, amount: Some((16, 24)), exotic_perk: None), (weight: 30, pool: ["mat.copper_wire", "mat.polymer"], rarity: None, amount: Some((10, 16)), exotic_perk: None), (weight: 15, pool: ["panel.armour_*", "tire.all_terrain"], rarity: Some(Generic), amount: None, exotic_perk: None)], legendary_double_options: false, fixed: []),
+                entries: [(weight: 55, pool: Material(materials: [(45284), (15702)], min: 16, max: 24)), (weight: 30, pool: Material(materials: [(60049), (37793)], min: 10, max: 16)), (weight: 15, pool: Items(archetypes: [((3950845488), 0), ((2034146297), 1)], rarity: {Common: 60, Uncommon: 28, Rare: 10, Legendary: 2, Exotic: 0}, exotic_perk: None))],
+                fixed: [],
+            ),
             (999017836): (
                 file: (version: 1, source: "salvage.gas_station.last", origin: None, drops: (base: 3, per_drop: 0, max: 3), entries: [(weight: 233, pool: ["mat.polymer"], rarity: None, amount: Some((1, 3)), exotic_perk: None), (weight: 167, pool: ["mat.copper_wire"], rarity: None, amount: Some((1, 2)), exotic_perk: None), (weight: 167, pool: ["mat.rubber"], rarity: None, amount: Some((1, 2)), exotic_perk: None), (weight: 433, pool: ["mat.polymer"], rarity: None, amount: Some((0, 0)), exotic_perk: None)], legendary_double_options: false, fixed: [(material: "mat.rubber", amount: (3, 6)), (material: "mat.scrap_steel", amount: (4, 8))]),
                 entries: [(weight: 233, pool: Material(materials: [(37793)], min: 1, max: 3)), (weight: 167, pool: Material(materials: [(60049)], min: 1, max: 2)), (weight: 167, pool: Material(materials: [(15702)], min: 1, max: 2)), (weight: 433, pool: Material(materials: [(37793)], min: 0, max: 0))],
@@ -4167,6 +4174,11 @@
             (1950792183): (
                 file: (version: 1, source: "enemy.hollow_drone.t4", origin: None, drops: (base: 2, per_drop: 0, max: 2), entries: [(weight: 50, pool: ["mat.scrap_steel", "mat.copper_wire"], rarity: None, amount: Some((6, 8)), exotic_perk: None), (weight: 20, pool: ["mat.polymer", "mat.glass"], rarity: None, amount: Some((3, 4)), exotic_perk: None), (weight: 30, pool: ["tire.all_terrain", "tire.street", "panel.armour_*"], rarity: Some(Weights({Common: 30, Uncommon: 70})), amount: None, exotic_perk: None)], legendary_double_options: false, fixed: []),
                 entries: [(weight: 50, pool: Material(materials: [(45284), (60049)], min: 6, max: 8)), (weight: 20, pool: Material(materials: [(46887), (37793)], min: 3, max: 4)), (weight: 30, pool: Items(archetypes: [((3950845488), 0), ((2034146297), 1), ((2955425999), 1)], rarity: {Common: 30, Uncommon: 70}, exotic_perk: None))],
+                fixed: [],
+            ),
+            (2271491577): (
+                file: (version: 1, source: "salvage.landmark.gas_station", origin: None, drops: (base: 2, per_drop: 0, max: 2), entries: [(weight: 45, pool: ["mat.polymer", "mat.rubber", "mat.copper_wire"], rarity: None, amount: Some((12, 18)), exotic_perk: None), (weight: 35, pool: ["mat.scrap_steel", "mat.glass"], rarity: None, amount: Some((12, 18)), exotic_perk: None), (weight: 20, pool: ["tire.street", "tire.all_terrain"], rarity: Some(Generic), amount: None, exotic_perk: None)], legendary_double_options: false, fixed: []),
+                entries: [(weight: 45, pool: Material(materials: [(15702), (60049), (37793)], min: 12, max: 18)), (weight: 35, pool: Material(materials: [(45284), (46887)], min: 12, max: 18)), (weight: 20, pool: Items(archetypes: [((2034146297), 1), ((2955425999), 1)], rarity: {Common: 60, Uncommon: 28, Rare: 10, Legendary: 2, Exotic: 0}, exotic_perk: None))],
                 fixed: [],
             ),
             (2432264031): (
