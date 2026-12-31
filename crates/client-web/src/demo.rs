@@ -787,6 +787,7 @@ pub struct Demo {
     /// tread nodes were drawn (for the tread capture's cost comparison).
     pub(crate) draw_treads: bool,
     scenario: String,
+    pub(crate) lighting_clock: Option<fate_render::day_night::Clock>,
     /// The save, the solo store and the world store (FATE-136).
     persist: persist::ClientPersist,
     frame_ms: f64,
@@ -1511,6 +1512,7 @@ impl SceneLoad {
             focus: chase_scene.then_some(focus).flatten(),
             draw_treads: true,
             scenario: id.to_string(),
+            lighting_clock: (id == "world.sandbox").then(Default::default),
             persist: persist::ClientPersist::new(id),
             frame_ms: 16.7,
             aim: fate_core::Vec3::NEG_Z,
@@ -1557,6 +1559,14 @@ impl SceneLoad {
 }
 
 impl Demo {
+    /// Applies an explicit launch override. Online sessions use time sync.
+    pub fn set_time(&mut self, option: fate_render::day_night::TimeOption) {
+        self.lighting_clock = match option {
+            fate_render::day_night::TimeOption::Preset(_) => None,
+            fate_render::day_night::TimeOption::Clock(clock) => Some(clock),
+        };
+    }
+
     /// Builds scenario `id` with `seed` and uploads its meshes to `r`.
     pub fn new(r: &mut Renderer, id: &str, seed: u64) -> Result<Self, String> {
         Self::with_mode(r, id, seed, false)
@@ -1574,6 +1584,7 @@ impl Demo {
             focus: None,
             draw_treads: true,
             scenario: id.to_string(),
+            lighting_clock: (id == "world.sandbox").then(Default::default),
             persist: persist::ClientPersist::new(id),
             frame_ms: 16.7,
             aim: fate_core::Vec3::NEG_Z,
@@ -1660,6 +1671,7 @@ impl Demo {
                 focus: None,
                 draw_treads: true,
                 scenario: id.to_string(),
+                lighting_clock: (id == "world.sandbox").then(Default::default),
                 persist: persist::ClientPersist::new(id),
                 frame_ms: 16.7,
                 aim: fate_core::Vec3::NEG_Z,
@@ -1778,6 +1790,7 @@ impl Demo {
             focus: None,
             draw_treads: true,
             scenario: id.to_string(),
+            lighting_clock: (id == "world.sandbox").then(Default::default),
             persist: persist::ClientPersist::new(id),
             frame_ms: 16.7,
             aim: fate_core::Vec3::NEG_Z,
@@ -3554,6 +3567,16 @@ impl Demo {
             }
         }
         drop(p);
+        let hour = if let Some(net) = &self.net {
+            Some(fate_render::day_night::Clock::server_hour(
+                net.play.overlay().server_tick,
+            ))
+        } else {
+            self.lighting_clock.as_mut().map(|clock| clock.advance(dt))
+        };
+        if let Some(hour) = hour {
+            r.lighting = fate_render::day_night::sample(hour);
+        }
         let p = phase("save_meta");
         self.persist.autosave(&mut self.app, dt);
         // The store answers this frame's requests; the replies arrive at the
@@ -3815,6 +3838,11 @@ impl Demo {
         drop(p);
         let _p = phase("draw_list");
         let mut f = r.begin_frame(&cam);
+        if r.lighting.headlight > 0.0
+            && let Some(pose) = root.and_then(|e| shown(&self.app.world, e))
+        {
+            fate_render::day_night::headlight(&mut f, pose.pos, pose.rot, r.lighting.headlight);
+        }
         // Post-process effects events asked for (FATE-49): the impact frame
         // over the screen at the event's point (an explosion, a heavy hit).
         {
