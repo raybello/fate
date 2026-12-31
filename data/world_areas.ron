@@ -64,4 +64,57 @@
         offset_m: 40.0,
         rules: (aggro_m: 60.0, leash_m: 150.0, respawn_s: 1200.0, count_scale: 1.5, max_count: 12),
     ),
+    // World loot caches (fate_game::world_caches): placed beside
+    // areas and points of interest, `ring_m` from their centre, `min_gap_m`
+    // apart. Each kind: its prefab in data/caches/, its store table before the
+    // tier suffix (salvage.crate.t2 is data/loot/cache_crate_t2.ron), the
+    // chance a (nest, patrol, hot zone) gets one, how many beside each point
+    // of interest, the nearest tier it appears in, and its model's moving
+    // parts (hinge axis in the model frame, swing when opened). Activity maps
+    // start full each run and never refill. A player world remembers when
+    // each cache was emptied and refills it `refill_s` later (owner,
+    // 2026-12-30: 24 hours of real time, by the server's or the world store's
+    // clock, never the client's).
+    caches: (
+        ring_m: (18.0, 40.0),
+        min_gap_m: 12.0,
+        refill_s: 86400.0,
+        kinds: [
+            (
+                kind: Crate,
+                prefab: "cache_crate",
+                table: "salvage.crate",
+                per_area: (0.5, 0.3, 1.0),
+                per_poi: 1,
+                min_tier: 0,
+                parts: [(node: "lid", axis: (-1.0, 0.0, 0.0), open_deg: 105.0)],
+            ),
+            (
+                kind: Wreck,
+                prefab: "cache_wreck",
+                table: "salvage.abandoned",
+                per_area: (0.15, 0.25, 0.5),
+                per_poi: 1,
+                min_tier: 0,
+                parts: [
+                    (node: "door_l", axis: (0.0, 1.0, 0.0), open_deg: 110.0),
+                    (node: "door_r", axis: (0.0, -1.0, 0.0), open_deg: 110.0),
+                ],
+            ),
+            (
+                kind: Supply,
+                prefab: "cache_supply",
+                table: "salvage.supply",
+                per_area: (0.2, 0.0, 1.0),
+                per_poi: 0,
+                min_tier: 2,
+                parts: [
+                    (node: "petal_fl", axis: (0.7225, 0.0, 0.6913), open_deg: 80.0),
+                    (node: "petal_fr", axis: (0.6961, 0.0, -0.7179), open_deg: 80.0),
+                    (node: "petal_bl", axis: (-0.7188, 0.0, 0.6952), open_deg: 80.0),
+                    (node: "petal_br", axis: (-0.6883, 0.0, -0.7255), open_deg: 80.0),
+                ],
+            ),
+        ],
+    ),
 )

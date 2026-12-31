@@ -1,0 +1,19 @@
+// Impostor atlas of tree_juniper (FATE-128), baked by tools/blender/bake_impostor.py
+// from tree_juniper.glb: 8 views around +Y, view k at yaw k * 45 degrees from the
+// front (+Z), counter-clockwise seen from above, in a 4 x 2 grid (row 0 at the
+// top). Each view is an orthographic square of view_m metres centred on
+// the trunk; the trunk base is base_v of the way up a cell, the top
+// height_m above it. Colour is unlit base colour with alpha; the normal
+// atlas holds camera-frame normals as (n + 1) / 2.
+(
+    version: 1,
+    colour: "tree_juniper.impostor.png",
+    normal: Some("tree_juniper.impostor_normal.png"),
+    views: 8,
+    grid: (4, 2),
+    view_px: 512,
+    view_m: 5.155,
+    base_v: 0.0192,
+    height_m: 4.957,
+    radius_m: 2.382,
+)

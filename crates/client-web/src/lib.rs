@@ -61,6 +61,8 @@ pub struct UrlOptions {
     pub preset: String,
     /// Time of day (`time=`).
     pub time: String,
+    /// Local irradiance quality (`gi=off|low|high`).
+    pub gi: Option<String>,
     /// Post-slot flash in the showcase (`flash=1`).
     pub flash: bool,
     /// Drive the vehicle (`play=1`).
@@ -158,6 +160,7 @@ impl UrlOptions {
             seed: 1,
             preset: "medium".into(),
             time: String::new(),
+            gi: None,
             flash: false,
             play: false,
             hud: "game".into(),
@@ -187,6 +190,7 @@ impl UrlOptions {
                 "seed" => o.seed = v.parse().unwrap_or(1),
                 "preset" if !v.is_empty() => o.preset = v.to_ascii_lowercase(),
                 "time" if !v.is_empty() => o.time = v.to_ascii_lowercase(),
+                "gi" if !v.is_empty() => o.gi = Some(v.to_ascii_lowercase()),
                 "flash" => o.flash = v != "0",
                 "play" => o.play = v != "0",
                 "hud" if !v.is_empty() => o.hud = v.to_ascii_lowercase(),
