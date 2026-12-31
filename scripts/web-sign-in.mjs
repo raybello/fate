@@ -10,6 +10,10 @@
 //      before and after each redirect.
 //   4. The online lobby's own wasm module (crates/lobby-web, FATE-60) loads
 //      and connects with a meta store, and is not fetched without one.
+//   5. The lobby reconnects by itself (FATE-60): profile C reaches the store
+//      through a TCP proxy, which cuts every socket and refuses new ones for
+//      a while. The lobby's status says "reconnecting", then clears once the
+//      proxy lets it through again, with the same stored token.
 //
 // Prints one JSON line; exits 1 if a check fails.
 //
@@ -21,6 +25,7 @@
 // `fate-auth --dev` must be running. scripts/web-sign-in.sh sets it all up.
 
 import { existsSync, readdirSync } from "node:fs";
+import net from "node:net";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { createRequire } from "node:module";
@@ -92,6 +97,54 @@ async function viaProvider(page, action) {
   await Promise.all([page.waitForURL((u) => u.toString().startsWith(base), { timeout: 30000 }), page.click("button")]);
 }
 
+// A TCP proxy to the store; `cut()` closes every socket and refuses new ones
+// until `restore()`.
+async function storeProxy(target) {
+  const up = new URL(target);
+  const open = new Set();
+  let down = false;
+  const server = net.createServer((client) => {
+    if (down) return client.destroy();
+    const store = net.connect(Number(up.port), up.hostname);
+    open.add(client).add(store);
+    const drop = () => {
+      client.destroy();
+      store.destroy();
+      open.delete(client);
+      open.delete(store);
+    };
+    client.on("error", drop).on("close", drop);
+    store.on("error", drop).on("close", drop);
+    client.pipe(store).pipe(client);
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  return {
+    url: `http://127.0.0.1:${server.address().port}`,
+    cut() {
+      down = true;
+      for (const s of open) s.destroy();
+      open.clear();
+    },
+    restore() {
+      down = false;
+    },
+    close: () => server.close(),
+  };
+}
+// The lobby module's status: null once signed in with its views.
+const lobbyStatus = (page) =>
+  page.evaluate(async () => (await window.fateLobby()).status() ?? null).catch((e) => `error: ${e}`);
+async function lobbyUntil(page, ok, ms) {
+  const end = Date.now() + ms;
+  let s;
+  while (Date.now() < end) {
+    s = await lobbyStatus(page);
+    if (ok(s)) return { ok: true, status: s, ms: ms - (end - Date.now()) };
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  return { ok: false, status: s };
+}
+
 const out = { email };
 let ok = true;
 try {
@@ -128,6 +181,24 @@ try {
   await b.reload();
   const again = await account(b);
   out.b_reload = again;
+  // Device C: the lobby through a proxy that drops it.
+  const proxy = await storeProxy(q.get("meta"));
+  const cq = new URLSearchParams(q);
+  cq.set("meta", proxy.url);
+  const c = await (await browser.newContext()).newPage();
+  await c.goto(`${base}?${cq}`);
+  await account(c);
+  const ready = await lobbyUntil(c, (s) => s === null, 60000);
+  const tokenBefore = await c.evaluate(() => localStorage.getItem("fate.meta.token"));
+  proxy.cut();
+  const lost = await lobbyUntil(c, (s) => typeof s === "string" && s.includes("reconnecting"), 15000);
+  // Down long enough for an attempt or two to fail and back off.
+  await new Promise((r) => setTimeout(r, 2000));
+  proxy.restore();
+  const back = await lobbyUntil(c, (s) => s === null, 30000);
+  const tokenAfter = await c.evaluate(() => localStorage.getItem("fate.meta.token"));
+  proxy.close();
+  out.c_lobby = { ready, lost, back, same_token: tokenBefore === tokenAfter };
   const checks = {
     anonymous_sign_in: !first.error && first.account?.id > 0,
     linked_same_account: linked.account?.id === first.account?.id,
@@ -137,6 +208,8 @@ try {
     lobby_module_connects: lobby,
     solo_page_leaves_it_out: !soloLobby,
     signed_in_within_2s: first.signedInMs <= 2000,
+    lobby_says_reconnecting: ready.ok && lost.ok,
+    lobby_reconnects_by_itself: back.ok && Boolean(tokenAfter),
   };
   out.isolated_loads = isolatedLoads;
   out.checks = checks;

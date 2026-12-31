@@ -772,8 +772,10 @@ frame. It loads beside the start, so the wait is not seen.
     - **The lobby module's size has no budget.** CI's `wasm` job prints it; only the client's is checked.
     - **It loads with the page when `?meta=` is set**, not when **Play online** is pressed: a player with a
       store is signed in by the time they press it.
-    - **The browser's lobby does not reconnect by itself** when the store goes away, as before (the desktop's
-      does): the menu says why, and a reload signs the same player in again.
+    - **The browser's lobby reconnects by itself** when the store goes away, as the desktop's does: with
+      the token it kept, after 250 ms, then twice as long each time up to 10 s, one attempt at a time
+      (`crates/lobby-web`). The menu says "reconnecting" meanwhile. `scripts/web-sign-in.mjs` checks it
+      in headless Chrome through a proxy that cuts the store's sockets.
 
 ## client-native
 
