@@ -1,0 +1,96 @@
+// Landmarks of the open world (FATE-128): hand-authored set pieces that tell
+// the story of a fallen world, placed from the seed by
+// crates/world/src/landmarks.rs so every open world has them. Their parts are
+// foliage species of kind Prop (data/foliage.ron: model, collider), placed with
+// the roadside props, so they collide, stream, LOD and are dug away like rocks,
+// the same on every machine and tier. Catalogue and map:
+// docs/reference/world-landmarks.md.
+//
+// Where: a site is drawn `tries` times per landmark, uniform over the ring from
+// `min_from_spawn_m` to `max_from_spawn_m` around the town (the spawn), and
+// kept when
+// - it is at least `min_from_settlement_m` from the settlement and
+//   `poi_gap_m` (plus its radius) from every point of interest (outposts);
+// - every point of its disc (a grid every `sample_m`) is dry, off every road's
+//   asphalt and shoulder by `road_gap_m`, and at least `route_gap_m` from the
+//   mission route (town, road, settlement pad);
+// - its ground rises at most `max_relief_m` over the disc;
+// - it is `min_gap_m` (plus both radii) from every other landmark.
+// Trees and rocks keep off `clear_m` around it.
+//
+// Each kind: `count` per world, its disc `radius_m`, then
+// - parts: a species at `at` ([x, z] in the landmark's frame, m; the frame is
+//   turned by a seeded yaw), turned by `yaw_deg` more and sunk `sink_m` into
+//   the ground (wreckage that dug in);
+// - scatter: `count` of a species dropped at random within `radius_m` of
+//   `at`, each at a random yaw (seats and luggage strewn from a crash);
+// - loot: a world loot cache (`cache`: a data/caches prefab) at `at`, rolling
+//   store table `table` (data/loot/landmark_*.ron); the world's loot rules
+//   (data/world_areas.ron) decide whether caches are on;
+// - moments: the client's lighting moment at `at`, `height_m` up: `smoke`
+//   (wisps rising by day and night), `flicker` (a broken light that stutters
+//   at night), `dust` (grit sifting off broken floors). Client only.
+(
+    version: 1,
+    min_from_spawn_m: 420.0,
+    max_from_spawn_m: 2400.0,
+    min_from_settlement_m: 260.0,
+    poi_gap_m: 90.0,
+    road_gap_m: 6.0,
+    route_gap_m: 30.0,
+    min_gap_m: 300.0,
+    sample_m: 6.0,
+    tries: 400,
+    kinds: [
+        (
+            id: "crashed_airliner",
+            name: "Crashed airliner",
+            count: 1,
+            radius_m: 34.0,
+            max_relief_m: 5.0,
+            clear_m: 40.0,
+            parts: [
+                (species: "lm_scorch_trench", at: [-34.0, 0.5], yaw_deg: 0.0, sink_m: 0.15),
+                (species: "lm_scorch_trench", at: [-6.0, 1.5], yaw_deg: 4.0, sink_m: 0.15),
+                (species: "lm_plane_tail", at: [-18.0, -3.0], yaw_deg: 18.0, sink_m: 0.5),
+                (species: "lm_plane_mid", at: [0.0, 4.0], yaw_deg: -24.0, sink_m: 0.6),
+                (species: "lm_plane_nose", at: [17.0, -1.0], yaw_deg: 9.0, sink_m: 0.7),
+                (species: "lm_plane_wing", at: [-3.0, -17.0], yaw_deg: 74.0, sink_m: 0.2),
+            ],
+            scatter: [
+                (species: "lm_plane_seats", count: 9, at: [2.0, 0.0], radius_m: 24.0),
+                (species: "lm_luggage", count: 11, at: [6.0, 2.0], radius_m: 28.0),
+            ],
+            loot: [
+                (cache: "cache_crate", table: "salvage.landmark.airliner", at: [4.0, 10.0]),
+                (cache: "cache_crate", table: "salvage.landmark.airliner", at: [22.0, 6.5]),
+            ],
+            moments: [
+                (kind: "smoke", at: [20.0, -1.0], height_m: 2.5),
+                (kind: "smoke", at: [-2.0, -17.0], height_m: 1.6),
+                (kind: "flicker", at: [-24.0, -3.0], height_m: 6.5),
+            ],
+        ),
+        (
+            id: "ruined_block",
+            name: "Half-collapsed apartment block",
+            count: 2,
+            radius_m: 20.0,
+            max_relief_m: 3.0,
+            clear_m: 24.0,
+            parts: [
+                (species: "lm_ruin_block", at: [0.0, 0.0], yaw_deg: 0.0, sink_m: 0.3),
+                (species: "lm_rubble_heap", at: [10.5, 3.0], yaw_deg: 12.0, sink_m: 0.4),
+                (species: "wreck_roadside", at: [-5.0, 11.5], yaw_deg: 160.0, sink_m: 0.0),
+            ],
+            scatter: [],
+            loot: [
+                (cache: "cache_crate", table: "salvage.landmark.ruin", at: [-3.0, 9.0]),
+            ],
+            moments: [
+                (kind: "dust", at: [4.0, 0.0], height_m: 9.0),
+                (kind: "flicker", at: [-3.5, 6.2], height_m: 3.2),
+            ],
+        ),
+    ],
+)

@@ -94,7 +94,7 @@ fn install_areas(app: &mut App, world_seed: u64, frame: fate_sim::BodyHandle) {
     let areas = world_areas::place_in_world(f, world_seed, &g, &pois);
     let wo = *app.world.resource::<fate_core::WorldOrigin>();
     let settlement = wo.to_local(g.settlement());
-    let caches = world_caches::place(
+    let mut caches = world_caches::place(
         f,
         world_seed,
         settlement,
@@ -102,6 +102,8 @@ fn install_areas(app: &mut App, world_seed: u64, frame: fate_sim::BodyHandle) {
         &pois,
         world_areas::worldgen_ground(&g),
     );
+    // Each landmark's own loot (FATE-128, data/landmarks.ron).
+    caches.extend(world_caches::place_landmarks(f, &g));
     world_caches::install(&mut app.world, f, &caches);
     world_areas::install(&mut app.world, areas);
 }

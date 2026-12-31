@@ -15,6 +15,10 @@
 // - glow: by night (the sun's height, as the y of its direction, from
 //   `from_sun` down to `full_sun`), fireflies in the plains and glowing spores
 //   over rocky ground and mesas (HDR linear RGB, so they bloom).
+// - moments: the landmarks' lighting moments (data/landmarks.ron) within
+//   `range_m` of the camera: smoke wisps rising day and night, broken lights
+//   that stutter at night (lit `flicker_on` of `flicker_hz` steps), and grit
+//   sifting off broken floors.
 (
     version: 1,
     dust: (
@@ -67,5 +71,19 @@
         spores: [0.5, 1.6, 3.0],
         from_sun: 0.06,
         full_sun: -0.1,
+    ),
+    moments: (
+        range_m: 260.0,
+        smoke_rate_per_s: 7.0,
+        smoke_rise_mps: 1.1,
+        smoke_size_m: [0.9, 3.2],
+        smoke_life_s: [5.0, 8.0],
+        smoke: [0.11, 0.105, 0.1, 0.42],
+        flicker_hz: 9.0,
+        flicker_on: 0.45,
+        flicker: [4.0, 2.7, 1.3],
+        flicker_size_m: 0.55,
+        dust_rate_per_s: 5.0,
+        dust: [0.6, 0.57, 0.52, 0.5],
     ),
 )
