@@ -219,6 +219,13 @@ impl NetPlay {
         &self.overlay
     }
 
+    /// The server's tick at local `now_us`, estimated, once a `TimeSync` has
+    /// arrived; `None` before (the overlay shows 0 then). The match's time
+    /// of day comes from it (FATE-128).
+    pub fn server_tick(&self, now_us: u64) -> Option<f64> {
+        self.clock.server_tick(now_us)
+    }
+
     /// The vehicle this client drives, once joined.
     pub fn own_entity(&self) -> Option<Entity> {
         self.own.and_then(|id| self.ids.get(&id).copied())

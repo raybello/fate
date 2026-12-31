@@ -357,6 +357,15 @@ struct Args {
     /// WebTransport port + 1).
     #[arg(long)]
     join_ws: Option<u16>,
+    /// The fallback's address from the join flow, with `{host}`, `{port}`
+    /// and `{ws_port}` placeholders: `wss://fate-play.DOMAIN/m/{ws_port}/play-ws`
+    /// through the playtest tunnel (ADR 0018). The certificate is checked
+    /// against the platform roots (`SSL_CERT_FILE` for a dev CA).
+    #[arg(long, value_name = "URL")]
+    join_ws_url: Option<String>,
+    /// Try WebTransport first (`off` behind a tunnel, which carries no UDP).
+    #[arg(long, value_name = "on|off", default_value = "on", value_parser = ["on", "off"])]
+    join_wt: String,
     /// The dev certificate's SHA-256, as the server prints it.
     #[arg(long, value_name = "HEX")]
     join_hash: Option<String>,
@@ -1749,21 +1758,26 @@ fn fate_client_web_solo_storage(
 /// the match's scene as the server did (FATE-57 part 3).
 fn join_server(renderer: &mut Renderer, args: &Args, addr: &str, token: &[u8]) -> Result<Demo> {
     use fate_transport::Transport;
-    use fate_transport::native::{
-        ClientOptions, NativeClient, PLAY_PATH, PLAY_WS_PATH, WT_TIMEOUT, parse_hash,
-    };
-    let (host, port) = addr.rsplit_once(':').context("--join takes host:port")?;
-    let port: u16 = port.parse().context("--join port")?;
-    let ws = args.join_ws.unwrap_or(port + 1);
+    use fate_transport::endpoint::{Route, match_urls};
+    use fate_transport::native::{ClientOptions, NativeClient, WT_TIMEOUT, parse_hash};
+    let urls = match_urls(
+        addr,
+        &Route {
+            ws_template: args.join_ws_url.clone(),
+            ws_port: args.join_ws,
+            webtransport: args.join_wt == "on",
+        },
+    )
+    .map_err(|e| anyhow::anyhow!("joining {addr}: {e}"))?;
     let mut link = NativeClient::connect(ClientOptions {
-        wt_url: Some(format!("https://{host}:{port}{PLAY_PATH}")),
+        wt_url: urls.wt,
         cert_hashes: args
             .join_hash
             .as_deref()
             .and_then(parse_hash)
             .into_iter()
             .collect(),
-        ws_url: Some(format!("ws://{host}:{ws}{PLAY_WS_PATH}")),
+        ws_url: Some(urls.ws),
         wt_timeout: WT_TIMEOUT,
         join: fate_net::netplay::NetPlay::join(token),
     })
