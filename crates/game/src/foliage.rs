@@ -96,6 +96,9 @@ impl Foliage {
 
 /// Adds the foliage of `generator`'s world to the scene.
 pub fn install(app: &mut App, generator: Generator) {
+    // The roadside layout (FATE-128) is made once per world; make it now,
+    // while the scene loads, rather than in the first tick.
+    let _ = fate_world::roadside::layout(&generator);
     app.world.insert_resource(Foliage::new(generator));
     // After every post-step stage, before the origin shift and anything
     // else in the fixed post-update (FATE-140: no ambiguous systems).
