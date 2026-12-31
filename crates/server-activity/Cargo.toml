@@ -41,6 +41,8 @@ rustix.workspace = true
 fate-meta = { workspace = true, features = ["conformance"] }
 fate-meta-memory.workspace = true
 fate-net = { workspace = true, features = ["game"] }
+# The time of day each client derives from the server clock (FATE-128).
+fate-render.workspace = true
 fate-sim.workspace = true
 # The match hosts, and `replay verify` for the match replays (dev only: no
 # server links it).
