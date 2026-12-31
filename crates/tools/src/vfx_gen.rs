@@ -307,21 +307,32 @@ pub fn render(root: &Path, presets: &[VfxPreset]) -> GeneratedFile {
 The [world lighting clock](../architecture/world-rendering.md#day-and-night)
 drives a sun and moon disc, sky and distance fog, exposure and colour grading.
 At night the focused vehicle projects a forward beam over terrain and props.
-The beam is part of the forward shader and uses no texture.
+The beam is part of the forward shader and uses no texture. It is a low beam:
+its strength holds to mid range and falls as $(1 - (d/R)^2)^2$ to zero at the
+range $R$, so the road stays lit at grazing angles 25 to 30 m ahead.
 
 | Parameter | Default |
 | --- | --- |
 | Day length at 1× | 1,200 s |
 | Moon lag | 12 h |
-| Night headlight range | 45 m |
-| Headlight downward pitch | 8° |
-| Headlight cone cosines, inner and outer | 0.96 and 0.84 |
+| Night headlight range | 70 m |
+| Headlight downward pitch | 3° |
+| Headlight cone cosines, inner and outer | 0.985 and 0.92 |
 | Tunnel sodium emission, day and night | 0.20× and 2.30× |
 
 The controls live in `data/day_night.ron` and the sky and fog profiles live in
 `data/lighting.ron`.
 
 ![Sun and moon cycle with the pickup headlight in the world sandbox](../assets/img/fate-128-light/world-day.gif)
+
+The midnight drive below uses the low beam in the world sandbox. The stills
+compare the earlier beam (8° pitch, 45 m) with it at the same Mission 1 tick.
+
+![Midnight drive with the low beam in the world sandbox](../assets/img/fate-128-light/night-beam.gif)
+
+| Earlier beam | Low beam |
+| --- | --- |
+| ![Mission 1 at midnight, earlier beam](../assets/img/fate-128-light/beam-before.jpg) | ![Mission 1 at midnight, low beam](../assets/img/fate-128-light/beam-after.jpg) |
 "#);
     out.push_str(r#"
 ## Local sky bounce and occlusion

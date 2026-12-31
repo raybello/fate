@@ -12,7 +12,13 @@ scrub the hour or change the playback rate. Zero speed holds the current hour.
 Online, the activity server's existing time-sync message supplies the tick.
 A late joiner samples the same timeline as other clients using its estimated
 server tick. Launch options and the local controls have no effect in a match.
-The clock starts at the same epoch for each activity.
+The clock starts at the same epoch for each activity. Until the first time
+sync arrives the client keeps the scene's lighting rather than guess an hour.
+The `every_client_in_a_match_sees_the_same_sun` test in
+`crates/server-activity/tests/netplay.rs` plays a host and a player who joins
+600 ticks later on loopback. Every frame, both estimates of the server tick
+stay within 8 ticks of the server and their suns within 0.05°. The late
+player's hour is the match's hour, not the start hour.
 
 ```mermaid
 flowchart LR
@@ -49,13 +55,33 @@ xychart-beta
 control the clock, keyframe hours, grades, orbits and headlight beam.
 [Lighting presets](render.md#sky-and-fog) supply radiance, gradient, fog and
 exposure. The forward lighting pass projects a single unshadowed beam from the
-focused vehicle. Tunnel portal sodium lamps ramp from 0.20× daytime emission
+focused vehicle. The beam is a low beam: pitched 3° down, flat to mid range and
+fading to zero at 70 m, so at 50 km/h the road reads about 25 to 30 m ahead. Tunnel portal sodium lamps ramp from 0.20× daytime emission
 to 2.30× at night. Existing emissive materials and
 [objective cues](../design/objective-cues.md) continue to emit into the HDR scene.
 
 !!! note "Differences from Plane"
     The online clock reuses the existing time-sync tick as its authoritative
     input. The activity protocol carries no separate lighting field.
+
+### Night readability
+
+At midnight the moon, the low beam and the emitters keep the scene readable.
+The objective cues (the camp ring, the waypoint markers), the crane's marker,
+the spark and the tunnel lamps all emit into the HDR scene and are not dimmed
+by the night exposure. The pairs below share a tick and a camera; only the
+hour differs.
+
+| View | Noon | Midnight |
+| --- | --- | --- |
+| Mission 1, the road to the settlement site | ![Mission 1 road at noon](../assets/img/fate-128-light/m1-road-noon.jpg) | ![Mission 1 road at midnight](../assets/img/fate-128-light/m1-road-midnight.jpg) |
+| Mission 1, the camp ring and the workbench | ![Mission 1 camp at noon](../assets/img/fate-128-light/m1-camp-noon.jpg) | ![Mission 1 camp at midnight](../assets/img/fate-128-light/m1-camp-midnight.jpg) |
+| World sandbox, the valley | ![Sandbox valley at noon](../assets/img/fate-128-light/world-valley-noon.jpg) | ![Sandbox valley at midnight](../assets/img/fate-128-light/world-valley-midnight.jpg) |
+
+Captured with `fate-client-native --scene <scene> --time <hour> --frames <tick>
+--screenshot`, `test.m1.autoplay` at ticks 7,000 and 13,000 and
+`world.sandbox` at tick 600. The [VFX catalogue](../reference/vfx.md#world-daynight-lighting)
+has a midnight drive and the beam before and after.
 
 ### Captures
 

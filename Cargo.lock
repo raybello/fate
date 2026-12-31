@@ -2305,6 +2305,7 @@ dependencies = [
  "fate-meta-memory",
  "fate-meta-spacetime",
  "fate-net",
+ "fate-render",
  "fate-replay",
  "fate-sim",
  "fate-tools",

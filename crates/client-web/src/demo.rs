@@ -3622,10 +3622,13 @@ impl Demo {
             }
         }
         drop(p);
+        // Online, the hour is the server's: every client in the match sees
+        // the same sun. Until the first time sync the lighting stays put.
         let hour = if let Some(net) = &self.net {
-            Some(fate_render::day_night::Clock::server_hour(
-                net.play.overlay().server_tick,
-            ))
+            let now_us = ((clock_ms() - net.start_ms) * 1000.0).max(0.0) as u64;
+            net.play
+                .server_tick(now_us)
+                .map(fate_render::day_night::Clock::server_hour)
         } else {
             self.lighting_clock.as_mut().map(|clock| clock.advance(dt))
         };
