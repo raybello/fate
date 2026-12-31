@@ -85,6 +85,24 @@ ground level in the middle of its footprint.
 
 ![The small rocks and roadside props](../assets/img/world/fate-128-roadside-props.jpg)
 
+## Outposts and fences (FATE-128)
+
+The outposts at the open world's points of interest and the fences along its
+plains roads ([Roadside props](../architecture/world.md#roadside-props-and-ambient-life-fate-128)
+places them). They are static like the roadside props, with 512 px textures
+and mesh-opt LOD chains, and none has a moving part.
+
+| Id | What | Size (m) | Triangles | LODs (triangles, deviation mm) | GLB |
+| --- | --- | --- | --- | --- | --- |
+| `shack_abandoned` | a plank shack with a rusted lean-to roof, a boarded window and barrels | 6.8 × 6.4 × 5 | 5,998 | 4734 (20), 3233 (113), 1806 (120) | 488 KB |
+| `outpost_tower` | a rusted steel lookout tower with a plank platform, a roof and a ladder | 3.1 × 3.1 × 7 | 5,000 | 3768 (20), 2607 (49), 1520 (95) | 419 KB |
+| `fence_wood` | a weathered post-and-rail fence segment, `ANCHOR_end_a` and `ANCHOR_end_b` at x = ∓2 m | 4 × 0.26 × 1.57 | 1,499 | 749 (13), 323 (32), 158 (83) | 153 KB |
+
+![The shack, the lookout tower and the fence](../assets/img/world/fate-128-alive-models.jpg)
+
+Codex made the three concepts. `tools/blender/split_yard.py box` (the shack
+and the tower) and `fence` (the fence) added the `COL_` boxes and anchors.
+
 ## How they were made
 
 The rocks and props come from the owner's concept → TRELLIS.2 → Blender

@@ -301,6 +301,7 @@ pub fn render(root: &Path, presets: &[VfxPreset]) -> GeneratedFile {
          burst's shockwave and energy burst) is documented here, with its effects' GIFs above.\n\n\
          --8<-- \"reference/generated/vfx-events.md\"\n",
     );
+    out.push_str(&ambient_section(root));
     out.push_str(r#"
 ## World day/night lighting
 
@@ -338,6 +339,104 @@ two seconds. The truck and its headlight stay at the same tick.
         path: "docs/reference/vfx.md".into(),
         contents: out,
     }
+}
+
+/// The ambient effects (FATE-128) and their capture files.
+pub const AMBIENT: [(&str, &str); 5] = [
+    ("ambient-dust", "Wind-blown dust"),
+    ("ambient-leaves", "Leaves"),
+    ("ambient-birds", "Birds over high ground"),
+    ("ambient-fireflies", "Fireflies"),
+    ("ambient-spores", "Glowing spores"),
+];
+
+/// The ambient effects' captures that are missing.
+pub fn ambient_problems(root: &Path) -> Vec<String> {
+    AMBIENT
+        .iter()
+        .flat_map(|(id, _)| [format!("{id}.gif"), format!("{id}.png")])
+        .filter(|f| !root.join(ASSETS).join(f).exists())
+        .map(|f| format!("{ASSETS}/{f}: missing (run `fate-client-native --world-capture {ASSETS}`)"))
+        .collect()
+}
+
+fn rgb(v: &[f32]) -> String {
+    let c: Vec<String> = v.iter().map(|x| format!("{x}")).collect();
+    format!("({})", c.join(", "))
+}
+
+/// The "Ambient life" section from `data/ambient.ron`.
+fn ambient_section(root: &Path) -> String {
+    let text = std::fs::read_to_string(root.join("data/ambient.ron")).unwrap_or_default();
+    let Ok(p) = fate_world::ambient::AmbientParams::parse(&text) else {
+        return "\n## Ambient life (FATE-128)\n\n`data/ambient.ron` does not parse.\n".into();
+    };
+    let mut out = String::from(
+        "\n## Ambient life (FATE-128)\n\n\
+         Client-only life in the open world (`world.sandbox`, `test.roads.drive`): never in the simulation, so no replay \
+         or golden changes. Dust, leaves and the night glow are bursts into the renderer's particle pools (instanced \
+         billboards, moved by the vertex shader where the backend allows); the birds are one small procedural mesh in \
+         three wing poses, instanced. Each is scaled by the preset's `ambient_density` (low 0.35, medium 0.7, high 1, \
+         in `data/graphics.ron`; 0 turns it off). The numbers are `data/ambient.ron`; the GIFs come from \
+         `fate-client-native --world-capture docs/assets/vfx` (480 × 270, 15 fps). How it works: \
+         [World rendering](../architecture/world.md#roadside-props-and-ambient-life-fate-128).\n\n\
+         | Effect | When and where | Draw |\n| --- | --- | --- |\n\
+         | [Wind-blown dust](#ambient-dust) | always, coloured by the biome under the camera | alpha particles |\n\
+         | [Leaves](#ambient-leaves) | over the plains | alpha streaks, spinning |\n\
+         | [Birds over high ground](#ambient-birds) | by day, circling the highest ground near the camera | instanced mesh, 3 wing poses |\n\
+         | [Fireflies](#ambient-fireflies) | by night, over the plains | additive glow (blooms) |\n\
+         | [Glowing spores](#ambient-spores) | by night, over rocky hills and mesas | additive glow, rising |\n",
+    );
+    let (d, l, b, g) = (&p.dust, &p.leaves, &p.birds, &p.glow);
+    let tables: [(&str, &str, Vec<(&str, String)>); 5] = [
+        ("ambient-dust", "Wind-blown dust", vec![
+            ("Rate at full density", format!("{} per s", d.rate_per_s)),
+            ("Around the camera", format!("{} m, up to {} m high", d.radius_m, d.height_m)),
+            ("Wind", format!("{} m/s, turning slowly", d.wind_mps)),
+            ("Size", format!("{} to {} m", d.size_min_m, d.size_max_m)),
+            ("Lifetime", format!("{} to {} s", d.life_min_s, d.life_max_s)),
+            ("Colour (linear RGBA): plains, rocky, mesa", format!("{}, {}, {}", rgb(&d.plains), rgb(&d.rocky), rgb(&d.mesa))),
+            ("At night", "40 % of the rate".into()),
+        ]),
+        ("ambient-leaves", "Leaves", vec![
+            ("Rate at full density", format!("{} per s", l.rate_per_s)),
+            ("Around the camera", format!("{} m, up to {} m high", l.radius_m, l.height_m)),
+            ("Fall", format!("{} m/s, blown with the wind", l.fall_mps)),
+            ("Size", format!("{} to {} m", l.size_min_m, l.size_max_m)),
+            ("Lifetime", format!("{} to {} s", l.life_min_s, l.life_max_s)),
+            ("Colours (linear RGBA)", format!("{} and {}", rgb(&l.color_a), rgb(&l.color_b))),
+        ]),
+        ("ambient-birds", "Birds over high ground", vec![
+            ("Flocks at full density", format!("{}, {} to {} birds each", b.flocks, b.per_flock_min, b.per_flock_max)),
+            ("High ground", format!("within {} m, {} m above the mean ground there", b.search_m, b.min_rise_m)),
+            ("Height over it", format!("{} to {} m", b.height_min_m, b.height_max_m)),
+            ("Circle radius", format!("{} to {} m", b.radius_min_m, b.radius_max_m)),
+            ("Speed, wing beats", format!("{} m/s, {} per s", b.speed_mps, b.flap_hz)),
+            ("Wingspan", format!("{} m", b.wingspan_m)),
+        ]),
+        ("ambient-fireflies", "Fireflies", vec![
+            ("Rate at full density and full night", format!("{} per s", g.rate_per_s)),
+            ("Around the camera", format!("{} m, up to {} m high", g.radius_m, g.height_m)),
+            ("Size, lifetime", format!("{} m, {} to {} s", g.size_m, g.life_min_s, g.life_max_s)),
+            ("Colour (HDR linear RGB)", rgb(&g.fireflies)),
+            ("Night", format!("from the sun's direction y {} (none) to {} (full)", g.from_sun, g.full_sun)),
+        ]),
+        ("ambient-spores", "Glowing spores", vec![
+            ("Rate, area, size", "as the fireflies".into()),
+            ("Colour (HDR linear RGB)", rgb(&g.spores)),
+            ("Motion", "rising slowly (gravity −0.12 m/s²)".into()),
+        ]),
+    ];
+    for (id, name, rows) in tables {
+        let _ = write!(
+            out,
+            "\n### {id}\n\n{name}.\n\n![{name}](../assets/vfx/{id}.gif)\n\n| Parameter | Value |\n| --- | --- |\n"
+        );
+        for (k, v) in rows {
+            row(&mut out, k, v);
+        }
+    }
+    out
 }
 
 /// The `VfxEvent` mapping table from `data/vfx_events.ron`.
@@ -381,7 +480,8 @@ pub fn render_events(t: &fate_core::visual::VfxEventTable) -> GeneratedFile {
 /// The catalogue, failing on missing or stale captures.
 pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
     let presets = presets(root)?;
-    let problems = capture_problems(root, &presets)?;
+    let mut problems = capture_problems(root, &presets)?;
+    problems.extend(ambient_problems(root));
     if !problems.is_empty() {
         return Err(DocsGenError::Data {
             path: root.join(ASSETS),

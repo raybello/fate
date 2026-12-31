@@ -1194,6 +1194,45 @@ where $\rho$ is `per_ha`, $A$ the cell's area in hectares (0.1024), $f$ the spec
     - **Roadside props** (signs, fences, wrecks) come with grass. The tunnel portals are already in.
     - **The second set of variants** (oak, young birch and meadow shrub on the plains; spruce, granite piles and heather in the hills; pinyon, low juniper, hoodoos and sage in mesa country) follows in the next PR, with their groups, once their models are through the pipeline. A species never ships before its model, so nothing collides unseen.
 
+### Roadside props and ambient life (FATE-128)
+
+The roads carry the signs of the people who lived along them. Power lines run from the town to the settlement and out to the outposts, guard rails line the sharp bends, and signs, wrecks and wooden fences stand beside the road. Abandoned outposts sit at the points of interest. Above it, the client adds life of its own: dust and leaves on the wind, birds over the hills by day, and fireflies and glowing spores by night.
+
+![The pickup driving a road beside a power line at the end of the afternoon](../assets/img/world/fate-128-alive-drive.gif)
+
+*`fate-client-native --world-capture`: `world.sandbox`, Medium, 16:30.*
+
+| | Day | Night |
+| --- | --- | --- |
+| An outpost | ![Outpost by day](../assets/img/world/fate-128-alive-outpost-day.jpg) | ![Outpost by night](../assets/img/world/fate-128-alive-outpost-night.jpg) |
+| A power line | ![Power line by day](../assets/img/world/fate-128-alive-power-day.jpg) | ![Power line by night](../assets/img/world/fate-128-alive-power-night.jpg) |
+| Guard rails on a bend | ![Rails by day](../assets/img/world/fate-128-alive-rails-day.jpg) | ![Rails by night](../assets/img/world/fate-128-alive-rails-night.jpg) |
+| A roadside wreck | ![Wreck by day](../assets/img/world/fate-128-alive-wreck-day.jpg) | ![Wreck by night, with fireflies](../assets/img/world/fate-128-alive-wreck-night.jpg) |
+
+**Props from the seed.** `fate_world::roadside` lays the props along the road network, as a pure function of the seed (`data/roadside.ron`):
+
+- **Power lines.** A line of `power_pylon`s runs along the mission road from the town to the settlement, which has the design's grid point ([Power](../design/power.md#grid-points)). More lines run along each road from the settlement out to an outpost. There is a pylon every 58 m along the road, 17 m to one side. Lines skip ground steeper than 0.55 and never cross a tunnel. A line that reaches its outpost ends at a `grid_pylon` terminal.
+- **Guard rails.** 4 m `guard_rail` segments line the outside of a bend that turns more than 45° within 48 m, and any fill more than 5 m above the ground beside it.
+- **Signs.** A `road_sign` stands 45 m from each end of a road, and one more every 650 m. It is on the right shoulder and faces the traffic.
+- **Wrecks.** `wreck_roadside`s are pushed off the road, 1.4 per kilometre, 8 to 10 m from the centre line.
+- **Fences.** Wooden `fence_wood` runs of 24 to 72 m follow roads through the plains, 1.4 per kilometre, 10.5 m out.
+- **Outposts.** Each seeded point of interest gets a `shack_abandoned` and an `outpost_tower` beside the road's end, with three `yard_fence_chain` panels behind them. A dead end also gets two `concrete_barrier`s just past its asphalt. No tree or rock grows within 26 m.
+
+The layout is made once per world, in 3 to 7 ms (`cargo run --release -p fate-world --example roadside_stats`). On the sandbox seed that is 361 props: 33 pylons in 3 lines, 157 rail segments, 23 signs, 17 wrecks, 102 fence segments and 5 outposts.
+
+**They are foliage.** Every prop is a foliage species of kind `Prop` in `data/foliage.ron`, which gives its model and its collider (a box from the model's `COL_` hull; the pylon's covers only its legs, since its arms are 8.5 m up). Props are listed after the plants and are never scattered. `scatter_cell` appends the props whose base is in a cell to that cell's instances, after the plants, so every plant keeps its draws. Plants keep clear of the ground the props stand on. So the props collide within 56 m of a vehicle, stream with their cells and are dug away like rocks, the same on the server, every client and every tier, with no new machinery in the simulation. The client draws them out to the preset's `prop_distance_m` (260, 420 and 650 m), farther than plants, because pylons stand 18 m tall.
+
+**No prop on a road.** Every prop is checked before it is placed. The edges of its collider's footprint, sampled every half metre, must all lie outside every road's asphalt and shoulder (4 m and 1.5 m each side of the centre line). Otherwise the prop is left out. `tests/roadside.rs` checks this on four seeds. The bot drive (`crates/game/tests/roads.rs`) still drives every road end to end with the props in place.
+
+**Cables.** The wires are the client's alone (`roadside_view.rs`). Each span hangs as a parabola that sags 3.5 % of its length, with one wire each side of the pylon per arm: three arms, at 8.7, 11.6 and 14 m. They are drawn as thin boxes in one instanced draw, with 8 segments per span near the camera and 3 beyond 160 m.
+
+**Ambient life** is the client's alone too (`ambient_view.rs`, `data/ambient.ron`). Dust, leaves and the night glow are bursts into the renderer's particle pools, and the birds are one procedural mesh in three wing poses, instanced. It is scaled by the preset's `ambient_density` (0.35, 0.7, 1). Draws come from a counter, so captures are the same every run. The [VFX catalogue](../reference/vfx.md#ambient-life-fate-128) has each effect's GIF and numbers.
+
+??? note "New models"
+    `shack_abandoned` (6,000 triangles, 5 m), `outpost_tower` (5,000, 7 m) and `fence_wood` (1,500, a 4 m segment with end anchors) went through the asset pipeline: Codex concepts, TRELLIS.2, Blender, `tools/blender/split_yard.py` and `fate-tools mesh-opt` LOD chains. They are in [World props](../design/world-props.md#outposts-and-fences-fate-128). None has a moving part.
+
+ALIVE_PERF
+
 ### Parameters
 
 --8<-- "reference/generated/worldgen.md"
