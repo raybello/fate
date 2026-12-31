@@ -16,6 +16,7 @@ use fate_game::replicate::{NetIds, replica_hashes, replicas};
 use fate_game::sim_host::SimHost;
 use fate_game::vehicle::{BUTTON_HANDBRAKE, DriverInput, Vehicles};
 use fate_game::weapons::{KILL_CREDIT_TICKS, LastHits, Team};
+use fate_net::activity::{ActivityPhase, ActivityState, PlayerLine, TeamScore};
 use fate_replay::{Checkpoint, HashLine, Header, Recorder, Replay, SessionEvent, SessionKind};
 
 use crate::aim_watch::AimWatch;
@@ -51,6 +52,7 @@ pub const HOLD: InputFrame = InputFrame {
 
 /// One activity instance.
 pub struct ActivityServer {
+    id: String,
     host: SimHost,
     lifecycle: Lifecycle,
     sessions: Sessions,
@@ -170,6 +172,7 @@ impl ActivityServer {
         });
         let sessions = Sessions::new(slot_teams(&host, players), ticks(def.reconnect_s));
         Ok(Self {
+            id: def.id.clone(),
             host,
             lifecycle: Lifecycle::new(def),
             sessions,
@@ -423,16 +426,19 @@ impl ActivityServer {
                     .collect();
                 (hits, wrecked)
             };
+            let replicas = replicas(world);
+            let activity = Arc::new(self.activity_state());
             link.send(&Arc::new(Snapshot {
                 tick: done,
                 phase: self.lifecycle.phase(),
                 playing: self.lifecycle.playing(),
                 changes,
-                replicas: replicas(world),
+                replicas,
                 hits,
                 wrecked,
                 world: std::mem::take(&mut self.world_wanted)
-                    .then(|| Arc::new(fate_game::rewind::capture_world(world))),
+                    .then(|| Arc::new(fate_game::rewind::capture_world(&self.host.app.world))),
+                activity,
             }));
         }
         if done.is_multiple_of(HASH_EVERY) {
@@ -529,6 +535,75 @@ impl ActivityServer {
                 }
             }
         }
+    }
+
+    /// What the activity's HUD shows now (FATE-63): the phase, a line per
+    /// player slot, and what the rules add. Every team a player is on has a
+    /// score, zero until it scores.
+    pub fn activity_state(&self) -> ActivityState {
+        let world = &self.host.app.world;
+        let (phase, until) = match self.phase() {
+            Phase::Lobby { until } => (ActivityPhase::Lobby, Some(until)),
+            Phase::Countdown { until } => (ActivityPhase::Countdown, Some(until)),
+            Phase::Running { until } => (ActivityPhase::Running, until),
+            Phase::Ended { until, .. } => (ActivityPhase::Ended, Some(until)),
+            Phase::Closed { .. } => (ActivityPhase::Closed, None),
+        };
+        // Each player's team, from the replicated vehicles they drive.
+        let mut teams = [None; MAX_PLAYERS];
+        if let Some(ids) = world.get_resource::<NetIds>() {
+            for (_, e, _) in ids.iter() {
+                if let (Some(d), Some(t)) = (world.get::<DriverInput>(e), world.get::<Team>(e))
+                    && let Some(slot) = teams.get_mut(d.0)
+                {
+                    *slot = Some(t.0);
+                }
+            }
+        }
+        let mut state = ActivityState {
+            activity: self.id.clone(),
+            phase,
+            phase_until: until,
+            players: self
+                .sessions
+                .slots()
+                .iter()
+                .enumerate()
+                .map(|(slot, s)| PlayerLine {
+                    slot: slot as u8,
+                    team: teams[slot],
+                    role: None,
+                    contribution: self.rules.score(slot).round() as i32,
+                    kills: 0,
+                    deaths: 0,
+                    connected: matches!(s, Slot::Connected { .. }),
+                })
+                .collect(),
+            ..Default::default()
+        };
+        self.rules.hud_state(&mut state);
+        let on_teams: Vec<u8> = state.players.iter().filter_map(|p| p.team).collect();
+        for t in on_teams {
+            if !state.teams.iter().any(|s| s.team == t) {
+                state.teams.push(TeamScore { team: t, score: 0 });
+            }
+        }
+        state.teams.sort_by_key(|t| t.team);
+        if matches!(phase, ActivityPhase::Ended | ActivityPhase::Closed)
+            && state.winner_team.is_none()
+        {
+            let best = state.teams.iter().map(|t| t.score).max();
+            let top: Vec<u8> = state
+                .teams
+                .iter()
+                .filter(|t| Some(t.score) == best)
+                .map(|t| t.team)
+                .collect();
+            if let [only] = top[..] {
+                state.winner_team = Some(only);
+            }
+        }
+        state
     }
 
     /// Gives up slots past their grace and enters the phase of tick `t`.

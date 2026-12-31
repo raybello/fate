@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use fate_core::InputFrame;
 use fate_game::replicate::{NetChanges, NetId, Replica};
+use fate_net::activity::ActivityState;
 
 use crate::lifecycle::Phase;
 use crate::session::{Joined, Pass, Refusal};
@@ -77,6 +78,8 @@ pub struct Snapshot {
     /// The whole world (`fate_game::rewind::capture_world`) when a player has
     /// joined since the match started.
     pub world: Option<Arc<Vec<u8>>>,
+    /// What the activity's HUD shows (FATE-63).
+    pub activity: Arc<ActivityState>,
 }
 
 /// A round that hit a vehicle part.

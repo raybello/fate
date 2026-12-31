@@ -414,7 +414,11 @@ struct Args {
     /// inventory, workbench, garage, credits); for screenshots.
     #[arg(long, value_name = "SCREEN")]
     menu_screen: Option<String>,
-    /// HUD: `game` (from the scenario), `demo` (representative values) or `off`.
+    /// HUD: `game` (from the scenario), `demo` (representative values),
+    /// `activity_quarry`, `activity_brawl` or `activity_board` (a
+    /// representative activity HUD over the game's, FATE-63),
+    /// `activity_held` (the match's, scoreboard held, for recordings) or
+    /// `off`.
     #[arg(long, default_value = "game")]
     hud: String,
     /// Play mode: write the recorded inputs here on exit, for
@@ -719,6 +723,7 @@ impl Client {
         // The HUD replaces the debug overlay unless asked for (--hud off).
         demo.show_overlay = !ui.show_hud;
         ui.demo_hud = self.args.hud == "demo";
+        ui.activity_preview = self.args.hud.strip_prefix("activity_").map(str::to_string);
         let mut viewer = viewer;
         if let Some(v) = viewer.as_mut() {
             // The HUD shows the scene's own vehicle, not the one followed.
