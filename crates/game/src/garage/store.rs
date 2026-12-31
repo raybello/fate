@@ -346,6 +346,41 @@ pub fn renumber(garage: &mut Garage, receipt: &fate_meta::ImportReceipt) {
     garage.locked = None;
 }
 
+/// One store vehicle's loadout: its class's content vehicle and each
+/// fitted item at its mount, a weapon in place of the mount part
+/// (FATE-60: the online vehicle picker's cards).
+pub fn vehicle_loadout(
+    keys: &Keys,
+    by_id: &BTreeMap<u64, &ItemView>,
+    v: &VehicleView,
+) -> Result<Loadout, GarageError> {
+    let key = keys
+        .classes
+        .get(&v.class)
+        .ok_or_else(|| GarageError::Store(format!("unknown vehicle class {}", v.class.0)))?;
+    let base = crate::content::vehicle(key).map_err(|e| GarageError::Unknown(e.to_string()))?;
+    let slots = anchors(&base);
+    let mut fitted = BTreeMap::new();
+    let mut weapons = BTreeMap::new();
+    for (slot, id) in &v.fitted {
+        let (Some((anchor, weapon)), Some(view)) = (slots.get(slot), by_id.get(id)) else {
+            continue;
+        };
+        let it = item(keys, view, item_flags::EQUIPPED);
+        if *weapon {
+            weapons.insert(anchor.clone(), it);
+        } else {
+            fitted.insert(anchor.clone(), it);
+        }
+    }
+    // A weapon shows on its mount in place of the mount part.
+    fitted.extend(weapons);
+    Ok(Loadout {
+        vehicle: key.clone(),
+        fitted,
+    })
+}
+
 /// Builds the garage and inventory from the store's account, inventory and
 /// garage views. `local` and `local_garage` give what the store does not
 /// hold: cargo items, and each vehicle's cell charge (FATE-97), kept by
@@ -368,27 +403,8 @@ pub fn project(
             loaner = Some(v.id);
             continue;
         }
-        let key = keys
-            .classes
-            .get(&v.class)
-            .ok_or_else(|| GarageError::Store(format!("unknown vehicle class {}", v.class.0)))?;
-        let base = crate::content::vehicle(key).map_err(|e| GarageError::Unknown(e.to_string()))?;
-        let slots = anchors(&base);
-        let mut fitted = BTreeMap::new();
-        let mut weapons = BTreeMap::new();
-        for (slot, id) in &v.fitted {
-            let (Some((anchor, weapon)), Some(view)) = (slots.get(slot), by_id.get(id)) else {
-                continue;
-            };
-            let it = item(keys, view, item_flags::EQUIPPED);
-            if *weapon {
-                weapons.insert(anchor.clone(), it);
-            } else {
-                fitted.insert(anchor.clone(), it);
-            }
-        }
-        // A weapon shows on its mount in place of the mount part.
-        fitted.extend(weapons);
+        let loadout = vehicle_loadout(keys, &by_id, v)?;
+        let fitted = &loadout.fitted;
         let anchor_of = |id: &u64| {
             fitted
                 .iter()
@@ -408,10 +424,7 @@ pub fn project(
                 fate_meta::VehicleState::Wrecked => VehicleState::Wrecked,
                 fate_meta::VehicleState::BrokenDown => VehicleState::BrokenDown,
             },
-            loadout: Loadout {
-                vehicle: key.clone(),
-                fitted,
-            },
+            loadout,
             wreck_damage,
             charge: local_garage.get(v.id).map_or(1.0, |l| l.charge),
         });
