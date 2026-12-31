@@ -12,7 +12,8 @@ desktop reference GPU and **2.5 ms** on web (WebGPU) at 1080p so Fate holds
 flowchart LR
   hdr["HDR scene (Rgba16Float)"] --> impact["Impact frame (optional)"]
   impact --> bloom["Bloom: Karis prefilter + 13-tap down ×n + 9-tap tent up ×n"]
-  bloom --> tm["Tone map: exposure, energy-conserving bloom mix, ACES, sRGB"]
+  bloom --> exp["Auto-exposure: 1×1 GPU temporal log-average"]
+  exp --> tm["Tone map + lens: exposure, radial CA, bloom mix, ACES, vignette, sRGB, grain"]
   tm --> slot["Custom post slot (LDR ping-pong)"]
   slot --> present["Present: FXAA + overlay + egui"]
 ```
@@ -49,23 +50,34 @@ natural halos around high-radiance emitters.
 | `bloom_knee` | `0.5` | Soft knee width around `bloom_threshold` |
 | `bloom_intensity` | `0.12` | Energy-conserving scatter mix weight |
 
-### Before and after (PR 1: bloom)
+### Before and after (PR 1 + PR 2: bloom & lens)
 
-| Scene | Post off | Bloom on |
+| Scene | Post off | Bloom + lens on | Hit / explosion CA spike |
+| --- | --- | --- | --- |
+| `render.showcase` (dusk) | ![Showcase off](../assets/img/postfx/showcase-dusk-off.png) | ![Showcase on](../assets/img/postfx/showcase-dusk-on.png) | ![CA spike](../assets/img/postfx/lens-ca-spike.png) |
+| `world.sandbox` (night, 22:00) | ![Sandbox night off](../assets/img/postfx/sandbox-night-off.png) | ![Sandbox night on](../assets/img/postfx/sandbox-night-on.png) | — |
+
+## Chromatic aberration, vignette, film grain and auto-exposure
+
+All four effects are fused into `shaders/tonemap.wgsl` plus a 1×1 GPU temporal
+exposure pass (`shaders/exposure.wgsl`), adding only ~0.09–0.15 ms at 1080p:
+
+| Effect | Default (gameplay) | Behaviour |
 | --- | --- | --- |
-| `render.showcase` (dusk) | ![Showcase off](../assets/img/postfx/showcase-dusk-off.png) | ![Showcase on](../assets/img/postfx/showcase-dusk-on.png) |
-| `world.sandbox` (night, 22:00) | ![Sandbox night off](../assets/img/postfx/sandbox-night-off.png) | ![Sandbox night on](../assets/img/postfx/sandbox-night-on.png) |
+| Radial chromatic aberration | `intensity = 0.0018` | Zero at screen centre, quadratic `r^2` edge split; spikes on hits/explosions (`trigger_ca_spike`) and rises in the spark (wreck) state |
+| Vignette | `intensity = 0.18`, `smoothness = 0.45` | Linear-space radial falloff before ACES |
+| Film grain | `intensity = 0.022`, `response = 1.5` | Temporal interleaved gradient noise, weighted toward shadows `(1 - luma)^response` |
+| Auto-exposure | `key = 0.18`, `0.55..1.85×` | 1×1 GPU log-average from smallest bloom mip with asymmetric `speed_up = 3.0` / `speed_down = 1.5` |
 
 ## Performance (1080p, Metal, Medium)
 
-Measured with `fate-client-native --postfx-gpu postfx-gpu.json --size 1920x1080 --frames 15`
-(alternating post on/off on frozen frames):
+Measured with `fate-client-native --postfx-gpu postfx-gpu.json --size 1920x1080 --frames 15`:
 
-| Scene | Without post (ms) | With bloom (ms) | Delta (ms) | Non-overlapping post span (ms) | Budget (ms) |
-| --- | --- | --- | --- | --- | --- |
-| `world.sandbox` (night 22:00) | 9.19 | 9.54 | 0.34 | 0.42 | 1.50 |
-| `activity.scrapyard_brawl` (12 vehicles) | 2.96 | 3.07 | 0.11 | 0.57 | 1.50 |
-| `test.m1.autoplay` (Mission 1) | 10.77 | 10.29 | 0.00 | 0.41 | 1.50 |
+| Scene | PR 1 bloom (ms) | PR 2 bloom + lens + auto-exposure (ms) | Added cost (ms) | Budget (ms) |
+| --- | --- | --- | --- | --- |
+| `world.sandbox` (night 22:00) | 0.42 | 0.56 | +0.14 | 1.50 |
+| `activity.scrapyard_brawl` (12 vehicles) | 0.57 | 0.66 | +0.09 | 1.50 |
+| `test.m1.autoplay` (Mission 1) | 0.41 | 0.53 | +0.12 | 1.50 |
 
 Budgets are enforced in `perf-budgets.toml` (`gpu.post_ms_metal = 1.5`,
 `gpu.post_ms_web = 2.5`) and checked in `.github/workflows/macos.yml`.

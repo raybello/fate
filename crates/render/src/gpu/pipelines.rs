@@ -26,6 +26,7 @@ pub(crate) fn sources() -> Vec<(&'static str, String)> {
         ("overlay", scene(include_str!("../shaders/overlay.wgsl"))),
         ("shadow", include_str!("../shaders/shadow.wgsl").to_string()),
         ("bloom", full(include_str!("../shaders/bloom.wgsl"))),
+        ("exposure", full(include_str!("../shaders/exposure.wgsl"))),
         ("tonemap", full(include_str!("../shaders/tonemap.wgsl"))),
         ("present", full(include_str!("../shaders/present.wgsl"))),
         ("ui", include_str!("../shaders/ui.wgsl").to_string()),
@@ -154,6 +155,7 @@ impl Layouts {
                     sampler(1, wgpu::SamplerBindingType::Filtering),
                     uniform(2, wgpu::ShaderStages::FRAGMENT),
                     texture(3, d2),
+                    texture(4, d2),
                 ],
             ),
         }
@@ -193,6 +195,7 @@ pub(super) struct Pipelines {
     pub bloom_prefilter: wgpu::RenderPipeline,
     pub bloom_down: wgpu::RenderPipeline,
     pub bloom_up: wgpu::RenderPipeline,
+    pub exposure: wgpu::RenderPipeline,
     pub tonemap: wgpu::RenderPipeline,
     pub present: wgpu::RenderPipeline,
     pub overlay: wgpu::RenderPipeline,
@@ -346,7 +349,8 @@ impl Pipelines {
             m("overlay"),
             m("shadow"),
         );
-        let (bloom_m, tonemap_m, present_m) = (m("bloom"), m("tonemap"), m("present"));
+        let (bloom_m, exposure_m, tonemap_m, present_m) =
+            (m("bloom"), m("exposure"), m("tonemap"), m("present"));
         let water_m = m("water");
 
         let inst = wgpu::VertexStepMode::Instance;
@@ -615,6 +619,7 @@ impl Pipelines {
         );
         let bloom_down = full("bloom down", &bloom_m, "fs_down", formats.hdr, None);
         let bloom_up = full("bloom up", &bloom_m, "fs_up", formats.hdr, Some(ADDITIVE));
+        let exposure = full("exposure", &exposure_m, "fs_main", formats.hdr, None);
         let tonemap = full("tonemap", &tonemap_m, "fs_main", LDR, None);
         let present = full("present", &present_m, "fs_main", formats.surface, None);
         let overlay = build(
@@ -652,6 +657,7 @@ impl Pipelines {
             bloom_prefilter,
             bloom_down,
             bloom_up,
+            exposure,
             tonemap,
             present,
             overlay,

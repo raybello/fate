@@ -10,6 +10,7 @@ struct Post {
 @group(0) @binding(1) var samp: sampler;
 @group(0) @binding(2) var<uniform> post: Post;
 @group(0) @binding(3) var src2: texture_2d<f32>;
+@group(0) @binding(4) var src3: texture_2d<f32>;
 
 struct VsOut {
     @builtin(position) clip: vec4<f32>,

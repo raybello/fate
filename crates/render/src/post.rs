@@ -141,12 +141,175 @@ impl Default for BloomSettings {
     }
 }
 
+/// Radial chromatic aberration settings.
+///
+/// Subtle toward the screen edges in normal gameplay (zero at screen centre so
+/// the reticle and HUD stay razor sharp), spiking briefly on hits, explosions
+/// and the spark (wreck) state.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct ChromaticAberrationSettings {
+    /// Whether radial chromatic aberration is active.
+    pub enabled: bool,
+    /// Base radial RGB offset at screen corners (UV fraction, typically `0.001..0.003`).
+    pub intensity: f32,
+    /// Transient spike added on hits/explosions, decaying each frame.
+    pub spike: f32,
+    /// Exponential decay time constant for `spike`, seconds.
+    pub spike_decay_s: f32,
+    /// Extra radial aberration while in the spark (wreck) state.
+    pub wreck_boost: f32,
+}
+
+impl ChromaticAberrationSettings {
+    /// Default settings for `quality`.
+    pub fn for_quality(quality: PostQuality) -> Self {
+        Self {
+            enabled: quality != PostQuality::Low,
+            intensity: 0.0018,
+            spike: 0.0,
+            spike_decay_s: 0.25,
+            wreck_boost: 0.0,
+        }
+    }
+
+    /// Triggers a transient chromatic aberration spike (hits, explosions, wrecks).
+    pub fn trigger_spike(&mut self, amount: f32, decay_s: f32) {
+        self.spike = self.spike.max(amount.clamp(0.0, 0.04));
+        if decay_s > 0.01 {
+            self.spike_decay_s = decay_s;
+        }
+    }
+
+    /// Advances transient spike decay by `dt` seconds.
+    pub fn update(&mut self, dt: f32) {
+        if self.spike > 0.0 && dt > 0.0 {
+            let rate = 1.0 / self.spike_decay_s.max(0.02);
+            self.spike *= (-dt * rate).exp();
+            if self.spike < 1e-5 {
+                self.spike = 0.0;
+            }
+        }
+    }
+
+    /// Combined radial CA strength for this frame (0 when disabled).
+    pub fn effective_intensity(&self) -> f32 {
+        if !self.enabled {
+            return 0.0;
+        }
+        (self.intensity + self.spike + self.wreck_boost).clamp(0.0, 0.04)
+    }
+}
+
+impl Default for ChromaticAberrationSettings {
+    fn default() -> Self {
+        Self::for_quality(PostQuality::Medium)
+    }
+}
+
+/// Physical lens vignette settings.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct VignetteSettings {
+    /// Whether vignette is active.
+    pub enabled: bool,
+    /// Edge darkening strength (`0.0..1.0`, subtle `0.18` in gameplay).
+    pub intensity: f32,
+    /// Falloff softness (`0.1..1.0`).
+    pub smoothness: f32,
+    /// Shape roundness (`1.0` = circular in aspect-corrected space).
+    pub roundness: f32,
+}
+
+impl VignetteSettings {
+    /// Default settings for `quality`.
+    pub fn for_quality(_quality: PostQuality) -> Self {
+        Self {
+            enabled: true,
+            intensity: 0.18,
+            smoothness: 0.45,
+            roundness: 1.0,
+        }
+    }
+}
+
+impl Default for VignetteSettings {
+    fn default() -> Self {
+        Self::for_quality(PostQuality::Medium)
+    }
+}
+
+/// Animated photographic film grain settings.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct FilmGrainSettings {
+    /// Whether film grain is active.
+    pub enabled: bool,
+    /// Grain amplitude (`0.0..0.15`, subtle `0.022` in gameplay).
+    pub intensity: f32,
+    /// Shadow weighting exponent (higher concentrates grain in darker regions).
+    pub response: f32,
+}
+
+impl FilmGrainSettings {
+    /// Default settings for `quality`.
+    pub fn for_quality(quality: PostQuality) -> Self {
+        Self {
+            enabled: quality != PostQuality::Low,
+            intensity: 0.022,
+            response: 1.5,
+        }
+    }
+}
+
+impl Default for FilmGrainSettings {
+    fn default() -> Self {
+        Self::for_quality(PostQuality::Medium)
+    }
+}
+
+/// Automatic exposure adaptation settings (GPU 1×1 temporal log-average).
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct AutoExposureSettings {
+    /// Whether automatic exposure adaptation is active.
+    pub enabled: bool,
+    /// Target middle-grey key value (typically `0.18`).
+    pub key_value: f32,
+    /// Minimum exposure multiplier (prevents over-darkening bright scenes).
+    pub min_exposure: f32,
+    /// Maximum exposure multiplier (prevents over-brightening pitch-black nights).
+    pub max_exposure: f32,
+    /// Adaptation speed when moving from dark to bright (per second).
+    pub speed_up: f32,
+    /// Adaptation speed when moving from bright to dark (per second).
+    pub speed_down: f32,
+}
+
+impl AutoExposureSettings {
+    /// Default settings for `quality`.
+    pub fn for_quality(quality: PostQuality) -> Self {
+        Self {
+            enabled: quality != PostQuality::Low,
+            key_value: 0.18,
+            min_exposure: 0.55,
+            max_exposure: 1.85,
+            speed_up: 3.0,
+            speed_down: 1.5,
+        }
+    }
+}
+
+impl Default for AutoExposureSettings {
+    fn default() -> Self {
+        Self::for_quality(PostQuality::Medium)
+    }
+}
+
 /// A stage in the post-processing frame graph.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum PostStage {
     /// Physically-based bloom downsample/upsample chain.
     Bloom,
-    /// Exposure, energy-conserving bloom composite, ACES tone mapping, sRGB.
+    /// 1×1 GPU temporal exposure adaptation from the smallest bloom mip.
+    AutoExposure,
+    /// Exposure, CA, energy-conserving bloom mix, ACES tone map, vignette, grain, sRGB.
     ToneMap,
     /// Registered custom post-process effects (e.g. showcase flash).
     CustomSlot,
@@ -159,6 +322,7 @@ impl PostStage {
     pub fn timer_label(self) -> &'static str {
         match self {
             Self::Bloom => "bloom",
+            Self::AutoExposure => "exposure",
             Self::ToneMap => "tonemap",
             Self::CustomSlot => "post",
             Self::Present => "present",
@@ -169,7 +333,7 @@ impl PostStage {
 /// Configuration for the entire post-processing stack.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct PostConfig {
-    /// Master enable for optional post effects (bloom, etc.).
+    /// Master enable for optional post effects (bloom, CA, vignette, grain, auto-exposure).
     /// Tone mapping and presentation always run so HDR maps cleanly to LDR.
     pub enabled: bool,
     /// Active post quality tier.
@@ -178,6 +342,14 @@ pub struct PostConfig {
     pub auto_quality: bool,
     /// Physically-based bloom settings.
     pub bloom: BloomSettings,
+    /// Radial chromatic aberration settings.
+    pub ca: ChromaticAberrationSettings,
+    /// Physical lens vignette settings.
+    pub vignette: VignetteSettings,
+    /// Animated film grain settings.
+    pub grain: FilmGrainSettings,
+    /// Temporal GPU auto-exposure settings.
+    pub exposure: AutoExposureSettings,
 }
 
 impl PostConfig {
@@ -189,10 +361,19 @@ impl PostConfig {
             quality,
             auto_quality: false,
             bloom: BloomSettings::for_quality(quality, bloom_on),
+            ca: ChromaticAberrationSettings::for_quality(quality),
+            vignette: VignetteSettings::for_quality(quality),
+            grain: FilmGrainSettings::for_quality(quality),
+            exposure: AutoExposureSettings::for_quality(quality),
         }
     }
 
-    /// Applies a new quality tier, updating per-tier parameters like bloom mip count.
+    /// Advances time-dependent post state (CA spike decay, etc.) by `dt` seconds.
+    pub fn update(&mut self, dt: f32) {
+        self.ca.update(dt);
+    }
+
+    /// Applies a new quality tier, updating per-tier parameters.
     pub fn set_quality(&mut self, quality: PostQuality) {
         self.quality = quality;
         self.bloom.max_mips = match quality {
@@ -200,13 +381,20 @@ impl PostConfig {
             PostQuality::Medium => 5,
             PostQuality::High => 6,
         };
+        let rich = quality != PostQuality::Low;
+        self.ca.enabled = rich;
+        self.grain.enabled = rich;
+        self.exposure.enabled = rich;
     }
 
     /// Ordered list of stages that will execute this frame.
     pub fn active_stages(&self, has_custom_post: bool) -> Vec<PostStage> {
-        let mut stages = Vec::with_capacity(4);
+        let mut stages = Vec::with_capacity(5);
         if self.enabled && self.bloom.enabled {
             stages.push(PostStage::Bloom);
+            if self.exposure.enabled {
+                stages.push(PostStage::AutoExposure);
+            }
         }
         stages.push(PostStage::ToneMap);
         if has_custom_post {
@@ -346,7 +534,10 @@ pub fn sum_post_gpu_ms(gpu_ms: &[(&'static str, f32)]) -> Option<f32> {
     let mut sum = 0.0f32;
     let mut any = false;
     for &(label, ms) in gpu_ms {
-        if matches!(label, "bloom" | "tonemap" | "post" | "dof" | "volumetric") {
+        if matches!(
+            label,
+            "bloom" | "exposure" | "tonemap" | "post" | "dof" | "volumetric"
+        ) {
             sum += ms;
             any = true;
         }
@@ -363,12 +554,18 @@ mod tests {
         let mut cfg = PostConfig::default();
         assert_eq!(
             cfg.active_stages(false),
-            vec![PostStage::Bloom, PostStage::ToneMap, PostStage::Present]
+            vec![
+                PostStage::Bloom,
+                PostStage::AutoExposure,
+                PostStage::ToneMap,
+                PostStage::Present
+            ]
         );
         assert_eq!(
             cfg.active_stages(true),
             vec![
                 PostStage::Bloom,
+                PostStage::AutoExposure,
                 PostStage::ToneMap,
                 PostStage::CustomSlot,
                 PostStage::Present
@@ -379,6 +576,22 @@ mod tests {
             cfg.active_stages(false),
             vec![PostStage::ToneMap, PostStage::Present]
         );
+    }
+
+    #[test]
+    fn chromatic_aberration_spike_decays_exponentially() {
+        let mut ca = ChromaticAberrationSettings::default();
+        let base = ca.effective_intensity();
+        ca.trigger_spike(0.015, 0.25);
+        assert!((ca.effective_intensity() - (base + 0.015)).abs() < 1e-6);
+        ca.update(0.25);
+        // After one time constant, spike drops to 1/e of initial.
+        assert!((ca.spike - 0.015 * (-1.0f32).exp()).abs() < 1e-4);
+        for _ in 0..60 {
+            ca.update(0.1);
+        }
+        assert_eq!(ca.spike, 0.0);
+        assert!((ca.effective_intensity() - base).abs() < 1e-6);
     }
 
     #[test]

@@ -131,7 +131,7 @@ pub fn gpu(out: &Path, size: (u32, u32), preset: PresetId, frames: u32) -> Resul
         })
         .collect();
     let json = format!(
-        "{{\"post_gpu_ms\": {worst_delta_ms:.4}, \"post_span_ms\": {worst_post_ms:.4}, \"preset\": \"{preset}\", \"size\": \"{w}x{h}\", \"timing\": {has_timing}, \"backend\": \"{backend}\", \"scenes\": {{{scenes}}}}}",
+        "{{\"post_gpu_ms\": {worst_post_ms:.4}, \"post_delta_ms\": {worst_delta_ms:.4}, \"preset\": \"{preset}\", \"size\": \"{w}x{h}\", \"timing\": {has_timing}, \"backend\": \"{backend}\", \"scenes\": {{{scenes}}}}}",
         preset = preset.name(),
         w = size.0,
         h = size.1,
@@ -178,6 +178,13 @@ pub fn run(out: &Path, size: (u32, u32), preset: PresetId) -> Result<()> {
         r.post_mut().enabled = true;
         let f_on = d.frame(&mut r, 0.0, "");
         crate::save_png(&out.join(format!("{stem}-on.png")), &r.capture(f_on))?;
+
+        if stem == "showcase-dusk" {
+            r.trigger_ca_spike(0.018, 0.35);
+            let f_spike = d.frame(&mut r, 0.0, "");
+            crate::save_png(&out.join("lens-ca-spike.png"), &r.capture(f_spike))?;
+            r.post_mut().ca.spike = 0.0;
+        }
     }
     println!("wrote postfx captures to {}", out.display());
     Ok(())

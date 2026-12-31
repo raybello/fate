@@ -111,6 +111,17 @@ impl Renderer {
         src2: &wgpu::TextureView,
         params: [[f32; 4]; 4],
     ) -> wgpu::BindGroup {
+        self.fullscreen_bind3(slot, src, src2, src2, params)
+    }
+
+    fn fullscreen_bind3(
+        &self,
+        slot: usize,
+        src: &wgpu::TextureView,
+        src2: &wgpu::TextureView,
+        src3: &wgpu::TextureView,
+        params: [[f32; 4]; 4],
+    ) -> wgpu::BindGroup {
         let buf = &self.post_bufs[slot.min(self.post_bufs.len() - 1)];
         self.queue
             .write_buffer(buf, 0, bytemuck::cast_slice(&params));
@@ -133,6 +144,10 @@ impl Renderer {
                 wgpu::BindGroupEntry {
                     binding: 3,
                     resource: wgpu::BindingResource::TextureView(src2),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(src3),
                 },
             ],
         })
@@ -872,8 +887,52 @@ impl Renderer {
             }
         }
 
-        // Tone map into LDR A (exposure + energy-conserving bloom mix + ACES + sRGB).
+        // 1x1 GPU temporal auto-exposure from the smallest bloom mip.
         let mut slot = 2 * bloom_levels + 1;
+        let auto_exp_on = post_cfg.enabled && post_cfg.exposure.enabled && bloom_levels > 0;
+        let exp_view = if auto_exp_on {
+            let prev_idx = self.exposure_idx;
+            let next_idx = 1 - prev_idx;
+            let smallest_mip = self.targets.bloom[bloom_levels - 1].0.clone();
+            let prev_exp = self.targets.exposure[prev_idx].clone();
+            let next_exp = self.targets.exposure[next_idx].clone();
+            let e = post_cfg.exposure;
+            let bind = self.fullscreen_bind(
+                slot,
+                &smallest_mip,
+                &prev_exp,
+                [
+                    [e.key_value, e.min_exposure, e.max_exposure, self.last_dt],
+                    [
+                        e.speed_up,
+                        e.speed_down,
+                        f32::from(u8::from(self.exposure_ready)),
+                        0.0,
+                    ],
+                    [0.0; 4],
+                    [0.0; 4],
+                ],
+            );
+            slot += 1;
+            let pipe = self.pipes.exposure.clone();
+            self.fullscreen(
+                &mut enc,
+                "exposure",
+                &pipe,
+                &bind,
+                &next_exp,
+                wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                &mut draw_calls,
+            );
+            self.exposure_idx = next_idx;
+            self.exposure_ready = true;
+            next_exp
+        } else {
+            self.targets.exposure[self.exposure_idx].clone()
+        };
+
+        // Tone map + fused lens pass (auto-exposure, radial CA, energy-conserving
+        // bloom mix, ACES, vignette, sRGB, film grain) into LDR A.
         let hdr = scene_view.clone();
         let b0 = self.targets.bloom[0].0.clone();
         let ldr = self.targets.ldr.clone();
@@ -882,10 +941,26 @@ impl Renderer {
         } else {
             0.0
         };
-        let bind = self.fullscreen_bind(
+        let ca_str = if post_cfg.enabled {
+            post_cfg.ca.effective_intensity()
+        } else {
+            0.0
+        };
+        let vig_str = if post_cfg.enabled && post_cfg.vignette.enabled {
+            post_cfg.vignette.intensity.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let grain_str = if post_cfg.enabled && post_cfg.grain.enabled {
+            post_cfg.grain.intensity.clamp(0.0, 0.2)
+        } else {
+            0.0
+        };
+        let bind = self.fullscreen_bind3(
             slot,
             &hdr,
             &b0,
+            &exp_view,
             [
                 [
                     l.exposure,
@@ -893,9 +968,19 @@ impl Renderer {
                     inv_mips,
                     post_cfg.bloom.dirt_intensity,
                 ],
-                l.grade.extend(0.0).to_array(),
-                [0.0; 4],
-                [0.0; 4],
+                [
+                    l.grade.x,
+                    l.grade.y,
+                    l.grade.z,
+                    f32::from(u8::from(auto_exp_on)),
+                ],
+                [ca_str, vig_str, post_cfg.vignette.smoothness, aspect],
+                [
+                    grain_str,
+                    post_cfg.grain.response,
+                    self.time,
+                    post_cfg.vignette.roundness,
+                ],
             ],
         );
         let pipe = self.pipes.tonemap.clone();

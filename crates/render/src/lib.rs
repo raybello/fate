@@ -51,7 +51,8 @@ pub use glb::{GlbModel, GlbPrep};
 pub use gpu::{Image, Renderer};
 pub use particles::{Blend, FeedMode, ParticleBurst, ParticleShape};
 pub use post::{
-    BloomSettings, DESKTOP_POST_BUDGET_MS, PostConfig, PostQuality, PostStage, QualityGovernor,
+    AutoExposureSettings, BloomSettings, ChromaticAberrationSettings, DESKTOP_POST_BUDGET_MS,
+    FilmGrainSettings, PostConfig, PostQuality, PostStage, QualityGovernor, VignetteSettings,
     WEB_POST_BUDGET_MS,
 };
 pub use textures::TextureData;

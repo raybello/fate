@@ -297,6 +297,8 @@ struct Targets {
     ldr: [wgpu::TextureView; 2],
     /// Bloom chain, half resolution first: (view, width, height).
     bloom: Vec<(wgpu::TextureView, u32, u32)>,
+    /// 1×1 HDR ping-pong pair for temporal auto-exposure adaptation.
+    exposure: [wgpu::TextureView; 2],
 }
 
 struct ShadowMaps {
@@ -420,6 +422,9 @@ pub struct Renderer {
     impact: Option<vfx::ImpactGpu>,
     ui: Option<ui::UiPainter>,
     time: f32,
+    last_dt: f32,
+    exposure_idx: usize,
+    exposure_ready: bool,
     stats: RenderStats,
     /// Scene lighting, read every frame.
     pub lighting: Lighting,
@@ -806,6 +811,9 @@ impl Renderer {
             impact: None,
             ui: None,
             time: 0.0,
+            last_dt: 0.0,
+            exposure_idx: 0,
+            exposure_ready: false,
             stats: RenderStats::default(),
             lighting: Lighting::default(),
             post: PostConfig::for_preset(cfg.preset, eff.bloom),
@@ -854,6 +862,12 @@ impl Renderer {
     /// Active post-processing quality tier.
     pub fn post_quality(&self) -> PostQuality {
         self.post.quality
+    }
+
+    /// Triggers a transient radial chromatic aberration spike (hits, explosions,
+    /// wreck state) that decays exponentially over `decay_s` seconds.
+    pub fn trigger_ca_spike(&mut self, amount: f32, decay_s: f32) {
+        self.post.ca.trigger_spike(amount, decay_s);
     }
 
     /// Feeds the latest GPU timestamps into the automatic quality governor
@@ -985,7 +999,10 @@ impl Renderer {
 
     /// Advances renderer time by `dt` seconds: particles age and move.
     pub fn update(&mut self, dt: f32) {
-        self.time += dt.max(0.0);
+        let dt = dt.max(0.0);
+        self.time += dt;
+        self.last_dt = dt;
+        self.post.update(dt);
     }
 
     /// Emits a burst of particles now.
@@ -2170,5 +2187,9 @@ fn targets(
             make("ldr b", w, h, LDR, 1, rt_tex),
         ],
         bloom,
+        exposure: [
+            make("exposure a", 1, 1, hdr, 1, rt_tex),
+            make("exposure b", 1, 1, hdr, 1, rt_tex),
+        ],
     }
 }
