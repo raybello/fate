@@ -36,8 +36,11 @@ beside the assets, assembled with `assets/CREDITS.base.md`; FATE-134) or an
 `assets/ORIGINAL.md` glob, that no entry is stale, and that no restricted
 licence is cleared (see the
 [Assets and Blender guide](../guides/assets-and-blender.md#adding-an-asset)).
-`asset-check --all [--root <repo>]` checks every manifest under
-`assets/vehicles/`; that is what CI runs.
+`asset-check --all [--root <repo>] [--pak-sizes]` checks every manifest under
+`assets/vehicles/`, then reviews every model's meshes and LOD chains, fails on
+a glb under `assets/` that no model folder holds, and prints the totals:
+triangles per level and the size with and without the chains (`--pak-sizes`:
+also packed as in `fate.pak`). That is what CI runs.
 The module is `asset_check`, and it reads the glb with the `gltf` crate (no
 image decoding). It runs in the CI lint job and as unit tests that also feed it
 broken copies. See the [asset pipeline spec](../specs/asset-pipeline.md#6-checks-and-budgets)
