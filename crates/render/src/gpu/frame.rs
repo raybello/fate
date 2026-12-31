@@ -442,22 +442,31 @@ impl Renderer {
         // pipeline in the main pass; they cast shadows like the rest.
         let (cut_draws, draws): (Vec<_>, Vec<_>) =
             draws.into_iter().partition(|d| d.4.albedo[3] > 0.5);
-        let mut terrain: Vec<Draw<TerrainInstanceRaw>> = f
+        let terrain: Vec<Draw<TerrainInstanceRaw>> = f
             .terrain
             .iter()
             .map(|(m, r)| (*m, 0, false, 0, *r))
             .collect();
-        // Each chunk is its own mesh, so they go front to back too.
-        terrain.sort_by_cached_key(|d| {
-            let c = self
-                .meshes
-                .get(d.0.0 as usize)
-                .and_then(|m| m.as_ref())
-                .map_or(Vec3::ZERO, |gm| {
+        // Each chunk is its own mesh, so they go front to back too. Past
+        // `terrain_coarse_m` a chunk with a coarser level draws it (FATE-128
+        // noon perf), in the shadow passes as well.
+        let coarse_m = table.terrain_coarse_m;
+        let mut keyed: Vec<_> = terrain
+            .into_iter()
+            .map(|mut d| {
+                let gm = self.meshes.get(d.0.0 as usize).and_then(|m| m.as_ref());
+                let c = gm.map_or(Vec3::ZERO, |gm| {
                     terrain_model(&d.4).transform_point3(gm.centre)
                 });
-            (c.distance_squared(eye).to_bits(), d.0)
-        });
+                let dist = c.distance(eye) - gm.map_or(0.0, |gm| gm.radius);
+                if coarse_m > 0.0 && dist > coarse_m && gm.is_some_and(|gm| !gm.lods.is_empty()) {
+                    d.3 = 1;
+                }
+                ((c.distance_squared(eye).to_bits(), d.0), d)
+            })
+            .collect();
+        keyed.sort_by_key(|(k, _)| *k);
+        let terrain: Vec<_> = keyed.into_iter().map(|(_, d)| d).collect();
 
         // Main pass and per-cascade instance lists, in one buffer each.
         let main_frustum = Frustum::from_view_proj(view_proj);

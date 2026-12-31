@@ -1492,13 +1492,31 @@ impl Renderer {
                     .unwrap_or([dirt, dirt, 0, 0]),
             })
             .collect();
-        let (vertices, indices) = self.buffers(bytemuck::cast_slice(&verts), &m.indices);
+        // A coarser level for far away (FATE-128 noon perf), after the full
+        // indices in the same buffer.
+        let mut all = m.indices.clone();
+        let lods = m
+            .lods
+            .iter()
+            .map(|l| {
+                let first = all.len() as u32;
+                all.extend_from_slice(&l.indices);
+                lod::LodRange {
+                    first,
+                    count: l.indices.len() as u32,
+                    distance_m: l.distance_m,
+                    deviation_m: l.deviation_m,
+                    far: false,
+                }
+            })
+            .collect();
+        let (vertices, indices) = self.buffers(bytemuck::cast_slice(&verts), &all);
         let (centre, radius) = crate::culling::bounding_sphere(&m.positions);
         self.insert_mesh(GpuMesh {
             vertices,
             indices,
             index_count: m.indices.len() as u32,
-            lods: Vec::new(),
+            lods,
             kind: MeshKind::Terrain,
             centre,
             radius,
