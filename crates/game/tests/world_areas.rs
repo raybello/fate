@@ -134,21 +134,18 @@ fn a_kill_in_an_area_claims_its_tier_table() {
 
 #[test]
 fn a_crate_empties_and_a_player_world_refills_it_24_hours_later() {
-    use std::sync::Arc;
-
     use fate_game::scavenge::SalvageNode;
     use fate_game::scenarios::CRATE_ID;
     use fate_game::world_caches::{Cache, LootedCaches, StoreClock};
-    use fate_meta_memory::ManualClock;
 
     const T0: u64 = 1_798_000_000_000;
     const HOUR: u64 = 3_600_000;
-    // A player world: the store's clock (a fake one here) and a record that
-    // persists.
-    let player_world = |clock: &Arc<ManualClock>, looted: LootedCaches| {
+    // A player world: the store's time as read on attach (a fake reading
+    // here) and a record that persists.
+    let player_world = |store_ms: u64, looted: LootedCaches| {
         let mut s = scenarios::make("test.world.caches").expect("registered");
         let mut app = App::new();
-        app.world.insert_resource(StoreClock(clock.clone()));
+        app.world.insert_resource(StoreClock::at(store_ms, 0));
         app.world.insert_resource(LootedCaches {
             persist: true,
             ..looted
@@ -165,8 +162,7 @@ fn a_crate_empties_and_a_player_world_refills_it_24_hours_later() {
             .expect("the crate")
     };
 
-    let clock = Arc::new(ManualClock::new(T0));
-    let (mut app, mut s) = player_world(&clock, LootedCaches::default());
+    let (mut app, mut s) = player_world(T0, LootedCaches::default());
     assert!(
         app.world.query::<&Cache>().iter(&app.world).count() > 5,
         "caches placed from seed"
@@ -178,8 +174,9 @@ fn a_crate_empties_and_a_player_world_refills_it_24_hours_later() {
             app.step_ticks(1);
             t += 1;
         }
+        t
     };
-    step(&mut app, 60 * 8);
+    let now = step(&mut app, 60 * 8);
     let node = crate_node(&mut app);
     assert_eq!(node.table, "salvage.crate.t1");
     assert_eq!(node.left(), 0, "emptied");
@@ -193,19 +190,16 @@ fn a_crate_empties_and_a_player_world_refills_it_24_hours_later() {
         "scavenged once"
     );
     let looted = app.world.resource::<LootedCaches>().clone();
-    assert_eq!(
-        looted.emptied.get(&CRATE_ID),
-        Some(&T0),
-        "emptied at store time"
-    );
+    // Emptied at the store's time carried forward by the ticks since the
+    // reading (60 a second), never the machine's clock.
+    let at = *looted.emptied.get(&CRATE_ID).expect("recorded");
+    assert!(at > T0 && at <= T0 + u64::from(now) * 1000 / 60, "{at}");
 
     // Loaded again 23 hours later it is still empty; 24 hours later it is
     // full and forgotten.
-    let later = Arc::new(ManualClock::new(T0 + 23 * HOUR));
-    let (mut again, _) = player_world(&later, looted.clone());
+    let (mut again, _) = player_world(at + 23 * HOUR, looted.clone());
     assert_eq!(crate_node(&mut again).left(), 0);
-    later.advance_ms(HOUR);
-    let (mut again, _) = player_world(&later, looted.clone());
+    let (mut again, _) = player_world(at + 24 * HOUR, looted.clone());
     assert_eq!(crate_node(&mut again).left(), 1);
     assert!(
         !again
@@ -215,11 +209,16 @@ fn a_crate_empties_and_a_player_world_refills_it_24_hours_later() {
             .contains_key(&CRATE_ID)
     );
 
-    // While the world runs: nothing at 23 hours, refilled once 24 have passed.
-    clock.advance_ms(23 * HOUR);
+    // While the world runs, a fresh store reading (a flush) moves its time:
+    // nothing at 23 hours, refilled within a second once 24 have passed.
+    let now = step(&mut app, 0);
+    app.world
+        .insert_resource(StoreClock::at(at + 23 * HOUR, now));
     step(&mut app, 60);
     assert_eq!(crate_node(&mut app).left(), 0);
-    clock.advance_ms(HOUR);
+    let now = step(&mut app, 0);
+    app.world
+        .insert_resource(StoreClock::at(at + 24 * HOUR, now));
     step(&mut app, 60);
     assert_eq!(
         crate_node(&mut app).left(),
@@ -236,13 +235,11 @@ fn a_crate_empties_and_a_player_world_refills_it_24_hours_later() {
 
 #[test]
 fn an_activity_map_starts_every_run_full_and_never_refills() {
-    use std::sync::Arc;
-
     use fate_game::scavenge::SalvageNode;
     use fate_game::scenarios::CRATE_ID;
     use fate_game::world_caches::{Cache, LootedCaches, StoreClock};
-    use fate_meta_memory::ManualClock;
 
+    const T0: u64 = 1_798_000_000_000;
     let crate_left = |app: &mut App| {
         app.world
             .query::<(&Cache, &SalvageNode)>()
@@ -252,14 +249,14 @@ fn an_activity_map_starts_every_run_full_and_never_refills() {
     };
     // An activity run: its record does not persist. Empty the crate, then
     // let a week pass on the store clock: it stays empty for the run.
-    let clock = Arc::new(ManualClock::new(1_798_000_000_000));
     let mut s = scenarios::make("test.world.caches").expect("registered");
     let mut app = App::new();
-    app.world.insert_resource(StoreClock(clock.clone()));
+    app.world.insert_resource(StoreClock::at(T0, 0));
     s.build(&mut app, 1);
     for t in 0..60 * 8 + 120 {
         if t == 60 * 8 {
-            clock.advance_ms(7 * 86_400_000);
+            app.world
+                .insert_resource(StoreClock::at(T0 + 7 * 86_400_000, t));
         }
         app.world.insert_resource(CurrentInputs(s.inputs(Tick(t))));
         app.step_ticks(1);
@@ -271,4 +268,17 @@ fn an_activity_map_starts_every_run_full_and_never_refills() {
     let mut next = App::new();
     s.build(&mut next, 1);
     assert_eq!(crate_left(&mut next), Some(1));
+}
+
+#[test]
+fn the_sandbox_places_its_areas_and_caches() {
+    use fate_game::world_caches::Cache;
+    let mut s = scenarios::make("world.sandbox").expect("registered");
+    let mut app = App::new();
+    s.build(&mut app, 1);
+    let areas = app.world.resource::<WorldAreas>().areas.len();
+    let caches = app.world.query::<&Cache>().iter(&app.world).count();
+    assert!(areas > 20, "{areas} areas");
+    assert!(caches > 10, "{caches} caches");
+    assert_eq!(app.world.resource::<Nests>().0.len(), areas);
 }

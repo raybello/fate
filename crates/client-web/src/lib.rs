@@ -90,6 +90,11 @@ pub struct UrlOptions {
     /// The server's WebSocket port (`join_ws=`; default the WebTransport
     /// port + 1).
     pub join_ws: Option<u16>,
+    /// The fallback's address template (`ws_url=`, ADR 0018), as
+    /// `fate_transport::endpoint::Route::ws_template`.
+    pub join_ws_url: Option<String>,
+    /// Try WebTransport first (`wt=0` turns it off behind a tunnel).
+    pub join_wt: bool,
     /// The dev certificate's SHA-256 (`hash=`).
     pub join_hash: Option<String>,
     /// The join token (`token=`).
@@ -170,6 +175,8 @@ impl UrlOptions {
             account: None,
             join: None,
             join_ws: None,
+            join_ws_url: None,
+            join_wt: true,
             join_hash: None,
             join_token: "web".into(),
             join_token_hex: None,
@@ -205,6 +212,8 @@ impl UrlOptions {
                     o.play = true;
                 }
                 "join_ws" => o.join_ws = v.parse().ok(),
+                "ws_url" if !v.is_empty() => o.join_ws_url = Some(decode_uri(v)),
+                "wt" => o.join_wt = v != "0",
                 "hash" if !v.is_empty() => o.join_hash = Some(v.to_string()),
                 "token" if !v.is_empty() => o.join_token = v.to_string(),
                 "tokenhex" => o.join_token_hex = unhex(v),
@@ -294,6 +303,17 @@ mod tests {
         assert!(o.play, "a join plays");
         assert_eq!(UrlOptions::parse("?results=7").results, Some(7));
         assert_eq!(UrlOptions::parse("?meta=x").meta, None, "needs db=");
+        // Through the playtest tunnel (ADR 0018): the fallback's template,
+        // and no WebTransport.
+        let t = UrlOptions::parse(
+            "?join=10.0.0.5:49200&ws_url=wss%3A%2F%2Ffate-play.example%2Fm%2F%7Bws_port%7D%2Fplay-ws&wt=0",
+        );
+        assert_eq!(
+            t.join_ws_url.as_deref(),
+            Some("wss://fate-play.example/m/{ws_port}/play-ws")
+        );
+        assert!(!t.join_wt);
+        assert!(o.join_wt, "WebTransport first by default");
         assert_eq!(unhex("0g"), None);
         assert_eq!(hex(&[1, 0xab]), "01ab");
     }

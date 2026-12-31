@@ -586,6 +586,10 @@ impl MemoryStore {
 
 #[async_trait]
 impl MetaStore for MemoryStore {
+    async fn now_ms(&self) -> R<u64> {
+        Ok(self.lock().t.now_ms())
+    }
+
     async fn sign_in(&self, cred: Credential) -> R<Session> {
         let mut st = self.lock();
         let st = &mut *st;

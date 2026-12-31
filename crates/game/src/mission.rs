@@ -2569,6 +2569,14 @@ pub fn save_file(world: &World) -> SaveFile {
     s.world = world
         .get_resource::<crate::terrain::Terrain>()
         .and_then(|t| t.world.saved.as_ref().map(|w| w.meta.id.clone()));
+    // The player world's emptied loot caches and when (FATE-128), by its
+    // terrain seed.
+    if let (Some(l), Some(t)) = (
+        world.get_resource::<crate::world_caches::LootedCaches>(),
+        world.get_resource::<crate::terrain::Terrain>(),
+    ) {
+        l.write_save(&mut s, t.world.seed);
+    }
     let Some(run) = world.get_resource::<MissionRun>() else {
         return s;
     };
@@ -2620,6 +2628,14 @@ pub fn resume_in(world: &mut World, save: &SaveFile) -> bool {
     world.insert_resource(save.garage.clone());
     world.insert_resource(garage::store::MetaImported(save.meta_imported));
     world.insert_resource(crate::settlement::Settlements(save.settlements.clone()));
+    // The solo map is the player's world: its emptied loot caches carry
+    // over and refill by the store's time (FATE-128).
+    if let Some(seed) = world
+        .get_resource::<crate::terrain::Terrain>()
+        .map(|t| t.world.seed)
+    {
+        world.insert_resource(crate::world_caches::LootedCaches::from_save(save, seed));
+    }
     let mut run = world.resource::<MissionRun>().clone();
     run.unlocks = save.unlocks.clone();
     let Some(m) = save.missions.get(&run.def.id).cloned() else {

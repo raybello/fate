@@ -17,4 +17,8 @@
     throttle: 90,
     steer: 30,
     weave_ticks: 240,
+    // The world's enemy areas and loot caches (FATE-128 world lane step 5,
+    // data/world_areas.ron): nests, patrols and hot zones from the seed, and
+    // the crates, vans and supply drops beside them.
+    areas: true,
 )
