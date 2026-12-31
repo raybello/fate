@@ -168,12 +168,14 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
         .await
         .map_err(err)?;
     renderer.set_model_lods(!opts.lods_off);
+    renderer.post_mut().enabled = !opts.post_off;
     let time = fate_render::day_night::TimeOption::parse(&opts.time);
     if let Some(fate_render::day_night::TimeOption::Preset(lighting)) = &time {
         renderer.lighting = *lighting;
     }
     let t_renderer = now();
     canvas.set_attribute("data-backend", renderer.backend().name())?;
+    canvas.set_attribute("data-gpu-timing", if renderer.gpu_timing() { "1" } else { "0" })?;
     // Sound (FATE-39): the mixer runs now; Web Audio starts on the first gesture.
     let audio = crate::web_audio::WebAudio::new(&window)?;
     let storage = window.local_storage().ok().flatten();
@@ -692,6 +694,20 @@ fn frame(win: &web_sys::Window, canvas: &web_sys::HtmlCanvasElement, s: &mut Loo
         // FATE-131: frames so far, so a profiler polling the log can stitch
         // a run longer than the log.
         let _ = canvas.set_attribute("data-frames", &s.frames.to_string());
+        if let Some(post_ms) = st.post_ms() {
+            let _ = canvas.set_attribute("data-post-gpu-ms", &format!("{post_ms:.3}"));
+        }
+        if let Some(gpu_ms) = st.gpu_total_ms() {
+            let _ = canvas.set_attribute("data-gpu-frame-ms", &format!("{gpu_ms:.3}"));
+        }
+        if !st.gpu_ms.is_empty() {
+            let passes: Vec<String> = st
+                .gpu_ms
+                .iter()
+                .map(|(k, v)| format!("{k}={v:.3}"))
+                .collect();
+            let _ = canvas.set_attribute("data-gpu-passes", &passes.join(","));
+        }
     }
     s.cpu_ms = if s.cpu_ms == 0.0 {
         spent

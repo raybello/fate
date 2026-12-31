@@ -26,7 +26,7 @@ flowchart LR
 | Tier | Bloom mips | Target |
 | --- | --- | --- |
 | `Low` | 3 (or off) | Low preset / fallback when GPU exceeds budget |
-| `Medium` | 5 | Default 60 fps target (desktop & web) |
+| `Medium` | 4 | Default 60 fps target (desktop & web) |
 | `High` | 6 | High-end desktop & cinematics |
 
 When `PostConfig::auto_quality` is enabled, `QualityGovernor` tracks an EMA of
@@ -174,13 +174,14 @@ Press **`F8`** in the client to toggle Photo Mode (`fate_render::PhotoMode`):
 
 ## Volumetric lighting
 
-`shaders/volumetric.wgsl` runs at **quarter resolution** (`480 × 270` at 1080p)
-with temporal interleaved-gradient jitter and a quarter-res history buffer
+`shaders/volumetric.wgsl` runs at **1/6 resolution** (`320 × 180` at 1080p)
+with temporal interleaved-gradient jitter and a history buffer
 (`volumetric: [TextureView; 2]`), then composites directly inside
 `shaders/tonemap.wgsl` (zero extra full-resolution HDR passes):
 
-- **Day / dusk sun shafts:** 12 ray-march steps on Medium (16 on High), 1-tap
-  cascaded shadow map lookup per step, Henyey-Greenstein forward scattering
+- **Day / dusk sun shafts:** 6 ray-march steps on Medium (10 on High) with
+  pre-projected uniform shadow cascade sampling (24 effective samples per pixel
+  across the 4-frame temporal blend), Henyey-Greenstein forward scattering
   (`g = 0.65`), and height-fog atmospheric dust density.
 - **Night headlights / lamps:** evaluates the active spotlight cone and
   inverse-square attenuation along the ray so headlights carve volumetric beams
@@ -188,15 +189,28 @@ with temporal interleaved-gradient jitter and a quarter-res history buffer
 - **Low tier fallback (`fs_godrays`):** cheap 8-tap radial screen-space god
   rays sampling sky pixels (`depth > 10000 m`).
 
-## Performance (1080p, Metal, Medium)
+## Performance (1080p, Medium)
+
+### Desktop (Metal, GPU timestamps)
 
 Measured with `fate-client-native --postfx-gpu postfx-gpu.json --size 1920x1080 --frames 15`:
 
-| Scene | PR 1 bloom (ms) | PR 2 + lens/exposure (ms) | PR 4 + quarter-res volumetric (ms) | Delta vs off (ms) | Budget (ms) |
+| Scene | PR 1 bloom (ms) | PR 2 + lens/exposure (ms) | Full stack + volumetric (ms) | Delta vs off (ms) | Budget (ms) | Headroom |
+| --- | --- | --- | --- | --- | --- | --- |
+| `world.sandbox` (night 22:00) | 0.42 | 0.56 | 0.60 | 0.51 | 1.50 | 60% |
+| `activity.scrapyard_brawl` (12 vehicles) | 0.57 | 0.66 | 1.32 | 1.04 | 1.50 | 12% |
+| `test.m1.autoplay` (Mission 1) | 0.41 | 0.53 | 0.86 | 0.87 | 1.50 | 43% |
+
+### Web (WebGPU, 1080p headless Chromium, GPU timestamps)
+
+Measured on the `fate-client-web` WebGPU build (`apple metal-3`, `1920×1080`,
+`timestamp-query` enabled) with `?post=on` vs `?post=off`:
+
+| Scene | Post GPU (ms) | Frame interval (ms) | Main-thread CPU (ms) | Budget (ms) | Headroom |
 | --- | --- | --- | --- | --- | --- |
-| `world.sandbox` (night 22:00) | 0.42 | 0.56 | 0.63 | 0.00 | 1.50 |
-| `activity.scrapyard_brawl` (12 vehicles) | 0.57 | 0.66 | 1.44 | 1.03 | 1.50 |
-| `test.m1.autoplay` (Mission 1) | 0.41 | 0.53 | 0.58 | 0.14 | 1.50 |
+| `world.sandbox` (night 22:00) | 0.56 | 16.7 (60 fps) | 11.6 | 2.50 | 78% |
+| `activity.scrapyard_brawl` (12 vehicles) | 0.52 | 16.7 (60 fps) | 4.5 | 2.50 | 79% |
+| `test.m1.autoplay` (Mission 1) | 1.09 | 16.7 (60 fps) | 7.6 | 2.50 | 56% |
 
 Budgets are enforced in `perf-budgets.toml` (`gpu.post_ms_metal = 1.5`,
 `gpu.post_ms_web = 2.5`) and checked in `.github/workflows/macos.yml`.
