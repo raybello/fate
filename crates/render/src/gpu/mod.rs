@@ -19,6 +19,7 @@ use wgpu::util::DeviceExt;
 
 use crate::decals::{DecalRaw, DecalSet};
 use crate::particles::{FeedMode, ParticlePool};
+use crate::post::{PostConfig, PostQuality, QualityGovernor};
 use crate::textures::{TextureData, mip_chain};
 use crate::{
     Backend, BackendPreference, Blend, Camera, Decal, DecalId, Frame, Lighting, MaterialDesc,
@@ -427,6 +428,10 @@ pub struct Renderer {
     /// The weather over the lighting (FATE-160), read every frame; clear
     /// by default.
     pub weather: crate::WeatherLook,
+    /// Post-processing frame graph configuration (bloom, quality tier, etc.).
+    pub post: PostConfig,
+    /// Automatic GPU-timed quality tier governor.
+    governor: QualityGovernor,
 }
 
 fn map_backend(b: wgpu::Backend) -> Backend {
@@ -809,6 +814,8 @@ impl Renderer {
             stats: RenderStats::default(),
             lighting: Lighting::default(),
             weather: crate::WeatherLook::default(),
+            post: PostConfig::for_preset(cfg.preset, eff.bloom),
+            governor: QualityGovernor::new(cfg!(target_arch = "wasm32")),
         };
         let white = r.texture_bind(&TextureData::solid([255; 4]));
         r.textures.push(white);
@@ -838,6 +845,43 @@ impl Renderer {
     /// The graphics preset in force.
     pub fn preset(&self) -> PresetId {
         self.preset
+    }
+
+    /// Active post-processing configuration.
+    pub fn post(&self) -> &PostConfig {
+        &self.post
+    }
+
+    /// Mutable post-processing configuration.
+    pub fn post_mut(&mut self) -> &mut PostConfig {
+        &mut self.post
+    }
+
+    /// Active post-processing quality tier.
+    pub fn post_quality(&self) -> PostQuality {
+        self.post.quality
+    }
+
+    /// Feeds the latest GPU timestamps into the automatic quality governor
+    /// when `self.post.auto_quality` is enabled.
+    fn update_post_governor(&mut self) {
+        if !self.post.auto_quality {
+            return;
+        }
+        let (Some(post_ms), Some(frame_ms)) = (self.stats.post_ms(), self.stats.gpu_frame_ms)
+        else {
+            return;
+        };
+        if let Some(next) = self.governor.observe(self.post.quality, post_ms, frame_ms) {
+            tracing::info!(
+                from = self.post.quality.name(),
+                to = next.name(),
+                post_ms,
+                frame_ms,
+                "post quality tier adjusted by GPU governor"
+            );
+            self.post.set_quality(next);
+        }
     }
 
     /// Shadow cascades in force (the preset, capped on WebGL2).
@@ -896,6 +940,8 @@ impl Renderer {
             .sample_count_supported(4);
         let eff = effective(table.preset(id), table, self.backend, self.msaa_cap, hdr_ms);
         self.preset = id;
+        self.post = PostConfig::for_preset(id, eff.bloom);
+        self.governor.reset();
         if eff == self.eff {
             return;
         }
@@ -1826,7 +1872,9 @@ impl Renderer {
             t.collect();
             self.stats.gpu_ms = t.last.clone();
             self.stats.gpu_frame_ms = t.span;
+            self.stats.gpu_post_ms = t.post_span;
         }
+        self.update_post_governor();
     }
 
     /// Renders the frame offscreen and submits it, with no read-back (for
@@ -1860,6 +1908,7 @@ impl Renderer {
             t.collect();
             self.stats.gpu_ms = t.last.clone();
             self.stats.gpu_frame_ms = t.span;
+            self.stats.gpu_post_ms = t.post_span;
         }
     }
 
@@ -1929,6 +1978,7 @@ impl Renderer {
             t.wait(&self.device);
             self.stats.gpu_ms = t.last.clone();
             self.stats.gpu_frame_ms = t.span;
+            self.stats.gpu_post_ms = t.post_span;
         }
         let data = slice
             .get_mapped_range()

@@ -56,6 +56,13 @@ jobs:
           target/release/fate-client-native --water-gpu water-gpu.json --size 1280x720
           cargo run --release -q -p fate-tools --bin fate-tools -- budget-check water-gpu.json perf-budgets.toml \
             gpu.water_ms_metal=water_gpu_ms 2>&1 | tee water.log
+      - name: Post-processing GPU budget (Metal, 1080p)
+        id: postfx
+        run: |
+          set -o pipefail
+          target/release/fate-client-native --postfx-gpu postfx-gpu.json --size 1920x1080 --frames 20
+          cargo run --release -q -p fate-tools --bin fate-tools -- budget-check postfx-gpu.json perf-budgets.toml \
+            gpu.post_ms_metal=post_gpu_ms 2>&1 | tee postfx.log
       - name: cargo test --workspace
         id: test
         run: |
