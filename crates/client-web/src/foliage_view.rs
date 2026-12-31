@@ -29,6 +29,8 @@ pub struct FoliageView {
     batch: Vec<Vec<(Mat4, [f32; 3])>>,
     /// Instances drawn last frame (for the stats).
     pub drawn: usize,
+    /// Stray items not drawn (captures' before frames).
+    pub hide_litter: bool,
 }
 
 impl Default for FoliageView {
@@ -39,6 +41,7 @@ impl Default for FoliageView {
             cells: BTreeMap::new(),
             batch: vec![Vec::new(); n],
             drawn: 0,
+            hide_litter: false,
         }
     }
 }
@@ -113,6 +116,9 @@ impl FoliageView {
                     if s.kind == FoliageKind::Bush
                         && (d2 > bush_far * bush_far || keep_value(cell, i) > bush_keep)
                     {
+                        continue;
+                    }
+                    if self.hide_litter && s.kind == FoliageKind::Litter {
                         continue;
                     }
                     let reach = match s.kind {

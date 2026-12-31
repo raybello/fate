@@ -9,6 +9,10 @@
 //! - `dressing-frames.txt`: the mean frame time of each pair, before and
 //!   after, over the same frames.
 //!
+//! With `--dressing-strays` it shows the stray items instead: a plains, a
+//! rocky and a mesa group and a camp, `strays-<view>-<time>-before.png`
+//! without the stray items and `-after.png` with them, the look on in both.
+//!
 //! Frames advance by exactly 1/60 s, so the captures are the same every
 //! run.
 
@@ -21,6 +25,8 @@ use fate_core::{InputFrame, Vec2, Vec3};
 use fate_game::foliage::Foliage;
 use fate_render::day_night::TimeOption;
 use fate_render::{RenderConfig, Renderer};
+use fate_world::foliage::FoliageParams;
+use fate_world::roadside::{RoadsideParams, layout};
 use fate_world::worldgen::{Biome, Generator};
 
 use crate::demo::{Demo, LiveInput};
@@ -69,8 +75,33 @@ fn road_view(g: &Generator, name: &str, biome: Biome) -> Option<View> {
     })
 }
 
-/// Captures every view at every time, before and after.
-pub fn run(out: &Path) -> Result<()> {
+/// A view of the first stray item of `ids` lying in `biome`, from across
+/// its road.
+fn stray_view(g: &Generator, name: &str, ids: &[&str], biome: Option<Biome>) -> Option<View> {
+    let fp = FoliageParams::builtin();
+    let l = layout(g);
+    let at = l.cells.values().flatten().find_map(|f| {
+        let id = fp.species[f.species as usize].id.as_str();
+        let p = f.pos.chunk.as_vec3() * fate_core::CHUNK_SIZE + f.pos.local;
+        (ids.contains(&id) && biome.is_none_or(|b| g.column(p.x, p.z).biome == b)).then_some(p)
+    })?;
+    let flat = Vec2::new(at.x, at.z);
+    let (car, dir) = on_road(g, flat)?;
+    let side = (flat - Vec2::new(car.x, car.z)).normalize_or(Vec2::X);
+    Some(View {
+        name: name.into(),
+        car: car - Vec3::new(dir.x, 0.0, dir.y) * 14.0,
+        heading: dir,
+        target: at + Vec3::Y * 0.8,
+        from: (-side + dir * 0.7).normalize(),
+        distance: 13.0,
+        pitch: 0.2,
+    })
+}
+
+/// Captures every view at every time, before and after: the look, or with
+/// `strays` the stray items.
+pub fn run(out: &Path, strays: bool) -> Result<()> {
     std::fs::create_dir_all(out).with_context(|| format!("create {}", out.display()))?;
     let mut cfg = RenderConfig::new(1280, 720);
     cfg.vsync = false;
@@ -84,11 +115,22 @@ pub fn run(out: &Path) -> Result<()> {
         let _ = d.frame(&mut r, fate_core::DT_F64, "");
     }
     let g = d.app.world.resource::<Foliage>().generator.clone();
-    let views: Vec<View> = [
-        road_view(&g, "plains", Biome::Plains),
-        road_view(&g, "hills", Biome::RockyHills),
-        road_view(&g, "mesa", Biome::Mesa),
-    ]
+    let fire = RoadsideParams::builtin().strays.camps.fire.clone();
+    let common = ["stray_drum", "stray_tyres", "stray_rubble", "stray_crates"];
+    let views: Vec<View> = if strays {
+        vec![
+            stray_view(&g, "plains", &common, Some(Biome::Plains)),
+            stray_view(&g, "hills", &common, Some(Biome::RockyHills)),
+            stray_view(&g, "mesa", &common, Some(Biome::Mesa)),
+            stray_view(&g, "camp", &[fire.as_str()], None),
+        ]
+    } else {
+        vec![
+            road_view(&g, "plains", Biome::Plains),
+            road_view(&g, "hills", Biome::RockyHills),
+            road_view(&g, "mesa", Biome::Mesa),
+        ]
+    }
     .into_iter()
     .flatten()
     .collect();
@@ -100,7 +142,11 @@ pub fn run(out: &Path) -> Result<()> {
             aim(&mut d, v);
             let mut ms = [0.0f64; 2];
             for (k, (label, on)) in [("before", false), ("after", true)].into_iter().enumerate() {
-                d.look.off = !on;
+                if strays {
+                    d.foliage.hide_litter = !on;
+                } else {
+                    d.look.off = !on;
+                }
                 // Let shadows, meshes and the look's blend settle, the pickup
                 // held in place so both shots frame the same.
                 settle(&mut r, &mut d, v.car, v.heading, 150)?;
@@ -113,7 +159,8 @@ pub fn run(out: &Path) -> Result<()> {
                 ms[k] = t.elapsed().as_secs_f64() * 1000.0 / f64::from(TIMED);
                 let f = d.frame(&mut r, fate_core::DT_F64, "");
                 let img = r.capture(f);
-                let path = out.join(format!("dressing-{}-{when}-{label}.png", v.name));
+                let kind = if strays { "strays" } else { "dressing" };
+                let path = out.join(format!("{kind}-{}-{when}-{label}.png", v.name));
                 crate::save_png(&path, &img)?;
                 println!("wrote {}", path.display());
             }
@@ -121,6 +168,7 @@ pub fn run(out: &Path) -> Result<()> {
         }
     }
     d.look.off = false;
+    d.foliage.hide_litter = false;
     std::fs::write(out.join("dressing-frames.txt"), &report)?;
     print!("{report}");
     Ok(())

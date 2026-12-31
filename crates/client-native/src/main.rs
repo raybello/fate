@@ -196,6 +196,10 @@ struct Args {
     /// with frame times, into this folder, then exit (FATE-128).
     #[arg(long, value_name = "DIR")]
     dressing_capture: Option<PathBuf>,
+    /// With `--dressing-capture`: the stray items before and after instead
+    /// of the look.
+    #[arg(long)]
+    dressing_strays: bool,
     /// Capture placed structures at range from a height in the world
     /// sandbox and Mission 1, near and far versions, with their cost, into
     /// this folder, then exit (FATE-128).
@@ -1627,7 +1631,7 @@ fn main() -> Result<()> {
         return world_capture::run(dir);
     }
     if let Some(dir) = &args.dressing_capture {
-        return dressing_capture::run(dir);
+        return dressing_capture::run(dir, args.dressing_strays);
     }
     if let Some(dir) = &args.structures_capture {
         return structures_capture::run(dir, args.frames.unwrap_or(60));
