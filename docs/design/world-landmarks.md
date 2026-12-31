@@ -164,6 +164,26 @@ renderer's pools, so they cost no draw calls of their own.
 
 `range_m` is 260 m.
 
+## Frame time
+
+At each landmark's capture view (`--landmark-capture`, `world.sandbox`, Medium,
+1280 × 720, 11:30), 300 frames: this branch against the same build with every
+landmark's parts and moments taken out (the same sites, so the same view).
+Five interleaved pairs on the Mac Pro (shared with a VM); medians of each side
+and the median of the paired differences.
+
+| View | CPU p50 before → after (Δ) | GPU p50 before → after (Δ) | GPU p99 before → after (Δ) | Draws | Triangles |
+| --- | --- | --- | --- | --- | --- |
+| Crashed airliner | 6.87 → 6.75 ms (+0.17) | 7.33 → 7.59 ms (+0.24) | 11.42 → 13.07 ms (+0.52) | 2,424 → 2,446 | +33,800 |
+| Apartment block | 5.92 → 6.22 ms (+0.30) | 6.54 → 6.59 ms (+0.12) | 13.74 → 14.10 ms (+0.36) | 1,748 → 1,751 | +17,400 |
+
+The CPU p99 swings from 15 to 39 ms between runs of the same build on this
+machine (load from the VM), so it is not compared; its paired median moved
++1.2 ms (airliner) and +0.04 ms (block). The GPU stays well inside the
+16.7 ms frame on both views. Each seat row and luggage pile is its own draw
+(the foliage instancing draws per instance), which is the airliner's 22 extra
+draws.
+
 ## Tests
 
 - `crates/world/tests/landmarks.rs`: every open world (five seeds) has
