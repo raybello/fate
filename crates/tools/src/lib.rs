@@ -12,6 +12,7 @@ pub mod asset_check;
 pub mod balance;
 pub mod calib;
 pub mod credits_check;
+pub mod dev_match;
 pub mod docs_gen;
 pub mod icons;
 pub mod mesh_opt;
@@ -43,6 +44,7 @@ pub const INTERNAL_DEPS: &[&str] = &[
     fate_replay::CRATE_NAME,
     fate_meta::CRATE_NAME,
     fate_meta_spacetime::CRATE_NAME,
+    fate_transport::CRATE_NAME,
 ];
 
 #[cfg(test)]
