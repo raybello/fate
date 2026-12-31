@@ -1148,16 +1148,24 @@ Residency keeps two sets. The **wanted set** is what the simulation loads, count
 
 - **The synchronous ring** (FATE-124): every wanted chunk whose column is within `sync_m` (96 m) of the focus loads on every call, whatever the budget. That ring covers everything physics reads: the collider radius (48 m), its free margin (8 m), the neighbour chunks the collider meshes need (32 m) and the refresh distance (4 m), 92 m in all. So the simulation never depends on how fast the rest loads. `tests/terrain_stream.rs` drives flat out with every chunk loaded and with nothing beyond the ring, and gets the same hashes. A probe moving at 140 km/h always has a live collider under it.
 - **The rest** loads within a time budget on the clients (FATE-128): `client_budget_ms` in `data/residency.ron`, 3 ms natively and 2 ms on the web (where it also shares the frame's streaming deadline), and at most `loads_per_update` (64) per call. Far chunks are built on the job pool, a batch the pool's size at a time, while the clock allows; nearest first, with chunks in the camera's view ahead of those behind it (`Residency::view_dir`, a distance key of $d\,(1 - 0.4\,\max(0, \hat v \cdot \hat t))$). These chunks only feed rendering. Headless runs and servers set no budget and load as before. `update_sync` loads the ring alone; scenes prime with it, so the first frame does not wait for the 1 km set.
-- **The wanted set's refresh is budgeted too.** A new column's layers come from sampling the generator, which costs much more in the open world (roads, shaping). With a budget, a refresh works out the layers of new columns beyond the synchronous ring only while the clock allows; the rest wait, and the next update refreshes again until all are known. The ring's are always worked out at once, so physics never waits.
+- **The wanted set's refresh is budgeted too.** A new column's layers come from sampling the generator, which costs much more in the open world (roads, shaping). With a budget, a refresh works out the layers of new columns beyond the synchronous ring only within the budget (`LayerSlice`: only the generator's time counts, not the walk over cached columns). The rest wait in a list, which later updates work through within their budgets without walking the set again. Once they are all in, the set is refreshed once more, where the refresh that left them was, so no new columns come into range. A column left for later counts as one surface chunk towards the cap, so the walk stops about where it will when it is in. The ring's layers are always worked out at once, so physics never waits.
+- **The draw set's layers stay cached.** The wanted set never asks for the LOD 3 columns, or for the LOD 2 ones past its cap, so the draw set keeps the layers of the columns it draws from one refresh to the next. Asking the generator for all of them again had cost the web client 13 ms every 4 m.
 - The wanted set is recomputed only when the focus has moved more than 4 m since the last time, or the cap is exceeded. While loads are pending, the same list is worked through. Re-scanning the 1 km set every update while a budgeted loader caught up had cost the web client most of each frame.
 - Chunks that leave the wanted set stay cached. When more than 3,000 (`cap`) are resident, plus the cave layers wanted under the focus (`Residency::limit`), the least recently wanted are evicted (LRU).
 - Every change goes to the world's event stream, drained with `WorldData::drain_events`: `Loaded`, `Dirty` and `Evicted`.
 
 ### Streaming within a frame (FATE-128)
 
-Driving across the open world loads a row of chunks every few metres. Before the budget, one update could build the synchronous ring and 64 far chunks at once, work out the layers of every new column, and load the LOD 3 extras. That made 13 to 22 ms of `terrain_pre` in the worst frames, and the sandbox drive ran at a p99 of 18 ms of main-thread time on the web.
+Driving across the open world loads a row of chunks every few metres. Before the budget, one update could build the synchronous ring and 64 far chunks at once, work out the layers of every new column, and load the LOD 3 extras. That made 13 to 22 ms of `terrain_pre` in the worst frames, and the sandbox drive ran at a p99 of 17 to 18 ms of main-thread time on the web.
 
-STREAM_TABLE
+Each update now loads the ring, then far chunks only within the budget, and the refresh works out new columns within it too. The table compares main (`731656a9`) with this branch, each the median of three runs of `fate-client-native --perf-capture` and `scripts/perf-web.mjs` (headless Chromium, WebGPU) on an M1 Pro. Each figure is the p99 frame (native: the larger of CPU and GPU time; web: main-thread time), with frames over 16.7 ms in brackets.
+
+| Scene | Native before | Native after | Web before | Web after |
+| --- | --- | --- | --- | --- |
+| Sandbox drive (`world.sandbox`) | 24.47 ms (64) | 13.57 ms (0) | 17.30 ms (26) | 11.50 ms (0) |
+| Mission 1 (`m1`) | 14.93 ms (40) | 11.72 ms (1) | 11.60 ms (3) | 10.50 ms (2) |
+
+In a `--features perf` web run, the sandbox drive went from 1,171 refreshes in 30 s (when the retry walked the whole set at the moving focus) to 68, about one per 4 m. Mission 1 replays exactly as before: headless runs set no budget, so no golden moves. Its p99 goes down with the rest.
 
 ### Bodies outside the collider ring (FATE-139)
 
