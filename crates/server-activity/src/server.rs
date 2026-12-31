@@ -567,11 +567,13 @@ impl ActivityServer {
 
     /// Gives a player who takes `slot` on tick `t` the vehicle in their join
     /// token, or the scene's own when they brought none or it cannot play.
+    /// The same before the start and after it, for a late joiner: the
+    /// vehicle is built before tick `t` in every world and the replay.
     /// Returns what to tell them.
     fn seat_vehicle(&mut self, t: u32, slot: usize, pass: &Pass) -> Option<String> {
         self.stand_ins.remove(&slot);
         let refused = match (&pass.brought, pass.vehicle) {
-            (Some(b), _) if self.started.is_none() => {
+            (Some(b), _) => {
                 let name = b.vehicle.name.clone();
                 match match_vehicle::loadout_for(Keys::solo(), b, self.armed_only)
                     .map_err(|e| e.to_string())
@@ -581,7 +583,6 @@ impl ActivityServer {
                     Err(why) => format!("{name} cannot play: {why}"),
                 }
             }
-            (Some(b), _) => format!("{} stays home: the match is under way", b.vehicle.name),
             (None, Some(_)) => "Your vehicle is not in your garage in working order".into(),
             (None, None) => {
                 self.scene_vehicle(t, slot);
@@ -605,10 +606,9 @@ impl ActivityServer {
     }
 
     /// Puts the scene's vehicle back in `slot` if a player who left had
-    /// brought theirs.
+    /// brought theirs, so the next player of the slot never inherits it.
     fn scene_vehicle(&mut self, t: u32, slot: usize) {
-        if self.started.is_none()
-            && let Some(l) = self.scene_vehicles.get(&slot).cloned()
+        if let Some(l) = self.scene_vehicles.get(&slot).cloned()
             && let Err(why) = self.bring(t, slot, l)
         {
             tracing::error!(slot, why, "the scene's vehicle did not come back");
