@@ -763,7 +763,8 @@ at fate_client_web_bg.wasm.wasm-function[1234]:0x5f3a1
 function indices (only the `name` custom section differs). CI keeps it in the
 `fate-client-web` artefact (7 days) and the docs deploy uploads it as
 `fate-client-web-names-<sha>` (90 days) for the hosted build. Find the commit
-in the playtest report, download that artefact, then:
+in the playtest report, download that artefact, then (a stack in
+`fate_lobby_web_bg.wasm`, the online lobby, has its own `fate_lobby_web_bg.names.wasm` there):
 
 ```sh
 scripts/wasm-symbolicate.py fate_client_web_bg.names.wasm < stack.txt

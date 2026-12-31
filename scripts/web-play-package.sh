@@ -16,18 +16,29 @@ out=${2:-site/play}
 # A file's content hash, for its name.
 hash() { { sha256sum "$1" 2>/dev/null || shasum -a 256 "$1"; } | cut -c1-16; }
 
+# Copies wasm module $1 and its JS into <out>/h/ under hashed names; prints
+# the JS's.
+module() {
+  local wasm js
+  wasm=$1_bg.$(hash "$src/$1_bg.wasm").wasm
+  cp "$src/$1_bg.wasm" "$out/h/$wasm"
+  # The JS loads the wasm by name from its own folder.
+  sed "s/$1_bg\.wasm/$wasm/g" "$src/$1.js" > "$out/h/js"
+  grep -q "$wasm" "$out/h/js" || { echo "$1.js does not name its wasm" >&2; return 1; }
+  js=$1.$(hash "$out/h/js").js
+  mv "$out/h/js" "$out/h/$js"
+  echo "$js"
+}
+
 # <out>/h/ holds only files named by their content, which browsers may keep
-# for a year (tools/deploy/web/_headers): the wasm, its JS, the asset pack's
+# for a year (tools/deploy/web/_headers): the wasm modules and their JS, the asset pack's
 # index and volumes (FATE-65). Rebuilt each time, so no old names pile up.
 rm -rf "$out/h"
 mkdir -p "$out/h"
-wasm=fate_client_web_bg.$(hash "$src/fate_client_web_bg.wasm").wasm
-cp "$src/fate_client_web_bg.wasm" "$out/h/$wasm"
-# The JS loads the wasm by name from its own folder.
-sed "s/fate_client_web_bg\.wasm/$wasm/g" "$src/fate_client_web.js" > "$out/h/js"
-grep -q "$wasm" "$out/h/js" || { echo "fate_client_web.js does not name its wasm" >&2; exit 1; }
-js=fate_client_web.$(hash "$out/h/js").js
-mv "$out/h/js" "$out/h/$js"
+js=$(module fate_client_web)
+# Online play's lobby, which the page loads only when it needs it (FATE-60).
+[ -f "$src/fate_lobby_web_bg.wasm" ] || { echo "no lobby module in $src (run scripts/lobby-build.sh)" >&2; exit 2; }
+lobby=$(module fate_lobby_web)
 [ -f "$src/fate.pak" ] || { echo "no $src/fate.pak (run scripts/build-pak.sh)" >&2; exit 2; }
 pak=fate.$(hash "$src/fate.pak").pak
 cp "$src/fate.pak" "$out/h/$pak"
@@ -44,8 +55,9 @@ sed "s|\./fate_client_web\.js|./h/$js|" crates/client-web/web/account.js > "$out
 grep -qF "./h/$js" "$out/account.js" || { echo "account.js: could not set ./h/$js" >&2; exit 1; }
 sed -e "s|<html lang=\"en\">|<html lang=\"en\" data-default-query=\"?playtest=1\" data-pak=\"h/$pak\">|" \
   -e "s|\./fate_client_web\.js|./h/$js|" \
+  -e "s|\./fate_lobby_web\.js|./h/$lobby|" \
   crates/client-web/web/index.html > "$out/index.html"
-for want in 'data-default-query="?playtest=1"' "data-pak=\"h/$pak\"" "./h/$js"; do
+for want in 'data-default-query="?playtest=1"' "data-pak=\"h/$pak\"" "./h/$js" "./h/$lobby"; do
   grep -qF "$want" "$out/index.html" || { echo "index.html: could not set $want" >&2; exit 1; }
 done
 echo "playtest build in $out ($(du -sh "$out" | cut -f1))"

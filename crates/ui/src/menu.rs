@@ -1,5 +1,7 @@
 //! Menus (FATE-38): title, pause, settings (graphics, audio, controls with
-//! rebinding and invert-Y), inventory, workbench, garage and credits.
+//! rebinding and invert-Y), inventory, workbench, garage and credits; and
+//! online play (FATE-60, FATE-61): the activity list, the queue, the
+//! connecting screen and the match results.
 //!
 //! Every screen is a list of rows with one focused row. Mouse hover moves
 //! the focus and a click activates; keyboard arrows and Enter, or the
@@ -22,6 +24,13 @@ pub enum UiEvent {
     PlayMission(usize),
     /// Join the activity server at [`MenuData::join_server`] (FATE-57).
     JoinServer,
+    /// Queue for activity row `n` of [`OnlineData::activities`] (FATE-60):
+    /// the client opens the vehicle picker.
+    PickActivity(usize),
+    /// Leave the queue.
+    CancelQueue,
+    /// Done with the results: back to the title.
+    ResultsDone,
     /// Close the pause menu.
     Resume,
     /// Back to the title screen.
@@ -64,6 +73,91 @@ pub enum Screen {
     Garage,
     /// Credits.
     Credits,
+    /// Online play: the activities to queue for (FATE-60).
+    Online,
+    /// Waiting for a match, with the time and Cancel.
+    Queue,
+    /// A match is found: the server starts and the client connects.
+    Connecting,
+    /// The last match's result and drops (FATE-61).
+    Results,
+}
+
+/// An activity to queue for.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct ActivityRow {
+    /// Its name.
+    pub name: String,
+    /// Players and length, as shown.
+    pub detail: String,
+}
+
+/// Where the player is between the title and a match.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct QueueView {
+    /// The activity's name.
+    pub activity: String,
+    /// The vehicle brought.
+    pub vehicle: String,
+    /// Time waited so far, s.
+    pub waited_s: f32,
+    /// How many players the match needs.
+    pub players: String,
+    /// The line under the title (`Starting the server`, an address).
+    pub status: String,
+    /// Cancel is still possible (only before a match is found).
+    pub can_cancel: bool,
+}
+
+/// One drop on the results screen.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct DropRow {
+    /// The item's name.
+    pub name: String,
+    /// Its tier.
+    pub rarity: String,
+    /// It is in the inventory (`my_items`) already.
+    pub arrived: bool,
+}
+
+/// The last match's result.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct ResultsView {
+    /// The activity's name.
+    pub activity: String,
+    /// Still waiting for the server's report (the rows below are empty).
+    pub waiting: bool,
+    /// `1st of 2`, `Tied 1st`.
+    pub placement: String,
+    /// The score line: contribution and how long the match ran.
+    pub score: String,
+    /// (role, what it earned), one row each.
+    pub roles: Vec<(String, String)>,
+    /// Rating before and after.
+    pub mmr: (i32, i32),
+    /// The drops, in the receipt's order.
+    pub drops: Vec<DropRow>,
+    /// Materials, as shown (`Scrap steel 400 g`).
+    pub materials: Vec<String>,
+}
+
+/// Online play, when the client has a lobby (FATE-60).
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct OnlineData {
+    /// The activities to queue for.
+    pub activities: Vec<ActivityRow>,
+    /// The queue and the connection, while there is one.
+    pub queue: Option<QueueView>,
+    /// The last match's result.
+    pub results: Option<ResultsView>,
+    /// A one-line message (the last refusal).
+    pub message: Option<String>,
+}
+
+/// `m:ss`.
+pub fn clock(s: f32) -> String {
+    let s = s.max(0.0) as u32;
+    format!("{}:{:02}", s / 60, s % 60)
 }
 
 /// One owned item.
@@ -129,6 +223,8 @@ pub struct MenuData {
     pub missions: Vec<String>,
     /// An activity server to join from the title (FATE-57), as shown.
     pub join_server: Option<String>,
+    /// Online play (FATE-60): the title shows Play online.
+    pub online: Option<OnlineData>,
     /// The title's wordmark (`assets/ui/logo_fate.png`), once registered.
     pub logo: Option<egui::TextureId>,
     /// The title's backdrop (`assets/ui/title_bg.png`), once registered.
@@ -239,6 +335,16 @@ impl MenuState {
             (Some(Screen::Inventory | Screen::Workbench | Screen::Garage), true) => {
                 Some(UiEvent::Resume)
             }
+            // The queue and the connection are the client's to end: Back is
+            // Cancel while it can be, and the screens stay.
+            (Some(s @ (Screen::Queue | Screen::Connecting)), _) => {
+                self.stack.push(s);
+                (s == Screen::Queue).then_some(UiEvent::CancelQueue)
+            }
+            (Some(Screen::Results), _) => {
+                self.stack.push(Screen::Results);
+                Some(UiEvent::ResultsDone)
+            }
             _ => None,
         }
     }
@@ -261,6 +367,9 @@ impl MenuState {
                         .enumerate()
                         .map(|(i, m)| row(m, RowKind::Event(UiEvent::PlayMission(i)))),
                 );
+                if data.online.is_some() {
+                    rows.push(row("Play online", RowKind::Go(Screen::Online)));
+                }
                 if let Some(addr) = &data.join_server {
                     rows.push(row(
                         format!("Join server · {addr}"),
@@ -411,6 +520,109 @@ impl MenuState {
                 rows.push(row("Back", RowKind::Back));
                 ("Garage".into(), rows)
             }
+            Screen::Online => {
+                let online = data.online.clone().unwrap_or_default();
+                let mut rows: Vec<Row> = online
+                    .activities
+                    .iter()
+                    .enumerate()
+                    .map(|(i, a)| {
+                        let mut r = row(&a.name, RowKind::Event(UiEvent::PickActivity(i)));
+                        r.value = Some(a.detail.clone());
+                        r
+                    })
+                    .collect();
+                if rows.is_empty() {
+                    rows.push(row("No activities are open", RowKind::Info));
+                }
+                if let Some(m) = &online.message {
+                    rows.push(row(m, RowKind::Info));
+                }
+                rows.push(row("Back", RowKind::Back));
+                ("Play online".into(), rows)
+            }
+            Screen::Queue | Screen::Connecting => {
+                let q = data
+                    .online
+                    .as_ref()
+                    .and_then(|o| o.queue.clone())
+                    .unwrap_or_default();
+                let connecting = self.screen() == Some(Screen::Connecting);
+                let mut head = row(
+                    if connecting {
+                        "Match found"
+                    } else {
+                        "Searching for players"
+                    },
+                    RowKind::Info,
+                );
+                head.value = Some(clock(q.waited_s));
+                let mut rows = vec![head];
+                let mut status = row(&q.status, RowKind::Info);
+                status.value = Some(q.players.clone());
+                rows.push(status);
+                let mut v = row("Vehicle", RowKind::Info);
+                v.value = Some(q.vehicle.clone());
+                rows.push(v);
+                if q.can_cancel && !connecting {
+                    rows.push(row("Cancel", RowKind::Event(UiEvent::CancelQueue)));
+                }
+                let title = if connecting {
+                    format!("{} · Connecting", q.activity)
+                } else {
+                    format!("{} · Queue", q.activity)
+                };
+                (title, rows)
+            }
+            Screen::Results => {
+                let r = data
+                    .online
+                    .as_ref()
+                    .and_then(|o| o.results.clone())
+                    .unwrap_or_default();
+                let mut rows = Vec::new();
+                let info = |l: &str, v: String| {
+                    let mut x = row(l, RowKind::Info);
+                    x.value = Some(v);
+                    x
+                };
+                if r.waiting {
+                    rows.push(info("Waiting for the server's report", "…".into()));
+                } else {
+                    rows.push(info("Placement", r.placement.clone()));
+                    rows.push(info("Score", r.score.clone()));
+                    for (role, earned) in &r.roles {
+                        rows.push(info(&format!("Role · {role}"), earned.clone()));
+                    }
+                    let (a, b) = r.mmr;
+                    rows.push(info("Rating", format!("{a} → {b} ({:+})", b - a)));
+                    let drops = if r.drops.is_empty() {
+                        format!("{} materials", r.materials.len())
+                    } else {
+                        format!(
+                            "{} of {} items in your inventory",
+                            r.drops.iter().filter(|d| d.arrived).count(),
+                            r.drops.len()
+                        )
+                    };
+                    rows.push(info("Drops", drops));
+                    for d in &r.drops {
+                        let mut x = row(format!("    {}", d.name), RowKind::Info);
+                        x.rarity = Some(d.rarity.clone());
+                        x.value = Some(if d.arrived {
+                            d.rarity.clone()
+                        } else {
+                            "on its way…".into()
+                        });
+                        rows.push(x);
+                    }
+                    for m in &r.materials {
+                        rows.push(row(format!("    {m}"), RowKind::Info));
+                    }
+                }
+                rows.push(row("Continue", RowKind::Event(UiEvent::ResultsDone)));
+                (format!("{} · Results", r.activity), rows)
+            }
             Screen::Credits => {
                 let mut rows: Vec<Row> = data
                     .credits
@@ -446,7 +658,7 @@ impl MenuState {
                 ) {
                     self.stack.clear();
                 }
-                if matches!(e, UiEvent::QuitToTitle) {
+                if matches!(e, UiEvent::QuitToTitle | UiEvent::ResultsDone) {
                     *self = Self::title();
                 }
                 out.push(e);
@@ -983,6 +1195,7 @@ pub fn demo_data() -> MenuData {
         can_continue: true,
         missions: Vec::new(),
         join_server: None,
+        online: None,
         logo: None,
         backdrop: None,
     }
@@ -1084,6 +1297,98 @@ mod tests {
         m.activate(rows[2].kind.clone(), &mut Settings::default(), &mut out);
         assert_eq!(out, vec![UiEvent::PlayMission(1)]);
         assert!(!m.is_open());
+    }
+
+    fn online() -> MenuData {
+        MenuData {
+            online: Some(OnlineData {
+                activities: vec![ActivityRow {
+                    name: "Net duel".into(),
+                    detail: "2 players · 0:45".into(),
+                }],
+                queue: Some(QueueView {
+                    activity: "Net duel".into(),
+                    vehicle: "Starter pickup".into(),
+                    waited_s: 72.0,
+                    players: "2 players".into(),
+                    status: "Looking for an opponent".into(),
+                    can_cancel: true,
+                }),
+                results: Some(ResultsView {
+                    activity: "Net duel".into(),
+                    placement: "1st of 2".into(),
+                    score: "300 contribution · 0:45".into(),
+                    roles: vec![("Driver".into(), "3 wrecks".into())],
+                    mmr: (1000, 1012),
+                    drops: vec![DropRow {
+                        name: "Mud tyres".into(),
+                        rarity: "Rare".into(),
+                        arrived: true,
+                    }],
+                    ..Default::default()
+                }),
+                message: None,
+            }),
+            ..MenuData::default()
+        }
+    }
+
+    #[test]
+    fn play_online_lists_the_activities_and_picks_one() {
+        let data = online();
+        let mut m = MenuState::title();
+        let (_, rows) = m.rows(&Settings::default(), &data);
+        let i = rows
+            .iter()
+            .position(|r| r.label == "Play online")
+            .expect("a Play online row");
+        let mut out = Vec::new();
+        m.activate(rows[i].kind.clone(), &mut Settings::default(), &mut out);
+        assert_eq!(m.screen(), Some(Screen::Online));
+        let (title, rows) = m.rows(&Settings::default(), &data);
+        assert_eq!(title, "Play online");
+        assert_eq!(rows[0].value.as_deref(), Some("2 players · 0:45"));
+        m.activate(rows[0].kind.clone(), &mut Settings::default(), &mut out);
+        assert_eq!(out, vec![UiEvent::PickActivity(0)]);
+    }
+
+    #[test]
+    fn the_queue_shows_its_time_and_back_cancels() {
+        let data = online();
+        let mut m = MenuState::title();
+        m.open(Screen::Queue);
+        let (title, rows) = m.rows(&Settings::default(), &data);
+        assert_eq!(title, "Net duel · Queue");
+        assert_eq!(rows[0].value.as_deref(), Some("1:12"));
+        assert!(rows.iter().any(|r| r.label == "Cancel"));
+        assert_eq!(m.back(), Some(UiEvent::CancelQueue));
+        assert_eq!(m.screen(), Some(Screen::Queue), "the client closes it");
+        // Once a match is found there is no cancelling.
+        m.open(Screen::Connecting);
+        let (_, rows) = m.rows(&Settings::default(), &data);
+        assert!(!rows.iter().any(|r| r.label == "Cancel"));
+        assert_eq!(m.back(), None);
+    }
+
+    #[test]
+    fn the_results_show_the_line_the_rating_and_the_drops() {
+        let data = online();
+        let mut m = MenuState::title();
+        m.open(Screen::Results);
+        let (_, rows) = m.rows(&Settings::default(), &data);
+        let shown: Vec<(String, Option<String>)> = rows
+            .iter()
+            .map(|r| (r.label.clone(), r.value.clone()))
+            .collect();
+        assert!(shown.contains(&("Rating".into(), Some("1000 → 1012 (+12)".into()))));
+        assert!(shown.contains(&("Role · Driver".into(), Some("3 wrecks".into()))));
+        let drop = rows.iter().find(|r| r.label.contains("Mud tyres")).unwrap();
+        assert_eq!(drop.rarity.as_deref(), Some("Rare"));
+        let done = rows.iter().find(|r| r.label == "Continue").unwrap();
+        let mut out = Vec::new();
+        m.activate(done.kind.clone(), &mut Settings::default(), &mut out);
+        assert_eq!(out, vec![UiEvent::ResultsDone]);
+        assert_eq!(m.screen(), Some(Screen::Title));
     }
 
     #[test]
