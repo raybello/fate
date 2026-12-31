@@ -83,6 +83,24 @@ Captured with `fate-client-native --scene <scene> --time <hour> --frames <tick>
 `world.sandbox` at tick 600. The [VFX catalogue](../reference/vfx.md#world-daynight-lighting)
 has a midnight drive and the beam before and after.
 
+The low beam changes only the beam's shader term and data, so it costs
+nothing measurable. Both builds ran at midnight (`--time 0`, `?time=0`),
+before and after alternating, three runs each; the tables give the median
+of the three. Web: `scripts/perf-web.mjs`, WebGPU in headless Chromium at
+1920 × 1080, 60 s per scene, first 60 frames dropped. Native: release build,
+Metal, Medium, 1280 × 720, vsync off, 1,800 frames. Apple M1 Pro, shared
+with other builds.
+
+| Scene | Web median / P95 interval, before → after | Web frames over 17.5 ms | Web median CPU |
+| --- | ---: | ---: | ---: |
+| Mission 1 | 16.7 / 16.7 → 16.7 / 16.7 ms | 0 % → 0 % | 3.2 → 3.2 ms |
+| World sandbox | 16.7 / 16.7 → 16.7 / 16.7 ms | 0 % → 0 % | 9.0 → 9.0 ms |
+
+| Scene | Native mean frame, before → after | Native median CPU | Native median GPU |
+| --- | ---: | ---: | ---: |
+| Mission 1 | 6.84 → 6.66 ms | 6.19 → 6.13 ms | 3.52 → 3.54 ms |
+| World sandbox | 8.23 → 7.80 ms | 6.19 → 6.17 ms | 3.66 → 3.57 ms |
+
 ### Captures
 
 The Metal captures use the Medium preset and default scene seeds. Stills
