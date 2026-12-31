@@ -80,6 +80,12 @@ pub struct UrlOptions {
     /// Draw every model in full at any distance (`lods=off`, FATE-127), to
     /// compare with the LODs.
     pub lods_off: bool,
+    /// Presentation-only scatter density multiplier (`scatter=5` for stress scene).
+    pub scatter: u32,
+    /// Override GPU-driven culling (`gpu_cull=on|off`).
+    pub gpu_cull: Option<bool>,
+    /// Override previous-frame Hi-Z occlusion culling (`hiz=on|off`).
+    pub hiz: Option<bool>,
     /// Draw the ground past LOD 0 or not (`far=on` / `far=off`, FATE-128),
     /// whatever `far_terrain` in `data/graphics.ron` says, to compare.
     pub far: Option<bool>,
@@ -173,6 +179,9 @@ impl UrlOptions {
             playtest: false,
             saves_off: false,
             lods_off: false,
+            scatter: 1,
+            gpu_cull: None,
+            hiz: None,
             far: None,
             account: None,
             join: None,
@@ -207,6 +216,9 @@ impl UrlOptions {
                 "playtest" => o.playtest = v != "0",
                 "saves" => o.saves_off = v.eq_ignore_ascii_case("off"),
                 "lods" => o.lods_off = v.eq_ignore_ascii_case("off"),
+                "scatter" => o.scatter = v.parse().unwrap_or(1).max(1),
+                "gpu_cull" => o.gpu_cull = Some(!v.eq_ignore_ascii_case("off")),
+                "hiz" => o.hiz = Some(!v.eq_ignore_ascii_case("off")),
                 "far" => o.far = Some(!v.eq_ignore_ascii_case("off")),
                 "account" if !v.is_empty() => o.account = Some(v.to_ascii_lowercase()),
                 "join" if !v.is_empty() => {

@@ -61,15 +61,26 @@ flowchart LR
 | 50,000 occluded props (behind ridge) | CPU cull | — | 19.83 | 11.45 | 0.00 | 44 |
 | 50,000 occluded props (behind ridge) | GPU + Hi-Z | — | 17.36 | 4.16 (-63.7%) | 0.35 | 16 |
 
-### Open-World Stress Scene (`world.sandbox`, 5× scatter density, 1080p Metal, Medium preset)
+### Open-World Stress Scene (`world.sandbox`, 5× scatter density, 1080p)
 
-Measured with `fate-client-native --cull-gpu` (release build, 1920×1080, Medium preset, GPU timestamp queries, 20-frame median):
+#### Desktop Metal (`fate-client-native --cull-gpu`, 1920×1080, Medium preset, release build, MDI on)
 
 | Scene | Scatter Density | Instances | CPU Submit Before (ms) | CPU Submit After (ms) | GPU Before (ms) | GPU After (ms) | Draw Calls (Before → After) | Budget (60 fps) |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | `world.sandbox` (noon 12:00) | 1× | 3,676 | 6.77 | 5.70 | 6.93 | 7.16 | 1,938 → 1,861 | ≤ 16.7 ms |
 | `world.sandbox` (noon 12:00) | 5× | 4,435 | 6.82 | 8.17 | 10.72 | **10.27** | 1,939 → 1,861 | ≤ 16.7 ms (`cull_stress_noon_ms_metal`) |
 | `world.sandbox` (night 22:00) | 5× | 4,422 | 7.48 | **5.75** | 6.69 | **7.39** | 1,066 → 1,052 | ≤ 16.7 ms (`cull_stress_night_ms_metal`) |
+
+#### WebGPU Chromium (headless Chromium 1920×1080, Medium preset, GPU timestamps, no MDI)
+
+| Scene | Scatter Density | Path | Frame Interval p50 / p95 (ms) | CPU p50 (ms) | GPU p50 / p95 (ms) | Draws p50 | Budget (60 fps) |
+|---|---:|---|---:|---:|---:|---:|---:|
+| `world.sandbox` (noon 12:00) | 1× | CPU cull | 16.7 / 16.7 | 11.6 | 6.23 / 8.67 | 1,200 | ≤ 16.7 ms |
+| `world.sandbox` (noon 12:00) | 1× | **GPU + Hi-Z (indirect)** | **16.7 / 16.7** | **11.5** | **6.40 / 9.10** | 1,839 | ≤ 16.7 ms |
+| `world.sandbox` (noon 12:00) | 5× | CPU cull | 16.7 / 16.7 | 11.5 | 8.02 / 8.78 | 1,272 | ≤ 16.7 ms |
+| `world.sandbox` (noon 12:00) | 5× | **GPU + Hi-Z (indirect)** | **16.7 / 16.7** | **11.6** | **8.77 / 9.52** | 1,917 | ≤ 16.7 ms (`cull_stress_web_ms`) |
+| `world.sandbox` (night 22:00) | 5× | CPU cull | 16.7 / 16.7 | 10.1 | 6.53 / 10.65 | 490 | ≤ 16.7 ms |
+| `world.sandbox` (night 22:00) | 5× | **GPU + Hi-Z (indirect)** | **16.7 / 16.7** | **10.6** | **6.96 / 9.02** | 637 | ≤ 16.7 ms (`cull_stress_web_ms`) |
 
 ### Visual Parity (5× Scatter Density, 1080p)
 

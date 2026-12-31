@@ -168,12 +168,34 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
         .await
         .map_err(err)?;
     renderer.set_model_lods(!opts.lods_off);
+    if let Some(on) = opts.gpu_cull {
+        renderer.set_gpu_culling(on);
+    }
+    if let Some(on) = opts.hiz {
+        renderer.set_hiz_culling(on);
+    }
     let time = fate_render::day_night::TimeOption::parse(&opts.time);
     if let Some(fate_render::day_night::TimeOption::Preset(lighting)) = &time {
         renderer.lighting = *lighting;
     }
     let t_renderer = now();
     canvas.set_attribute("data-backend", renderer.backend().name())?;
+    canvas.set_attribute(
+        "data-gpu-timing",
+        if renderer.gpu_timing() { "1" } else { "0" },
+    )?;
+    canvas.set_attribute(
+        "data-gpu-cull",
+        if renderer.gpu_culling() { "1" } else { "0" },
+    )?;
+    canvas.set_attribute(
+        "data-mdi",
+        if renderer.multi_draw_indirect() {
+            "1"
+        } else {
+            "0"
+        },
+    )?;
     // Sound (FATE-39): the mixer runs now; Web Audio starts on the first gesture.
     let audio = crate::web_audio::WebAudio::new(&window)?;
     let storage = window.local_storage().ok().flatten();
@@ -319,6 +341,7 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
     if let Some(time) = time {
         demo.set_time(time);
     }
+    demo.foliage.density_scale = opts.scatter.max(1);
     if let Some(tier) = opts
         .gi
         .as_deref()
@@ -674,10 +697,12 @@ fn frame(win: &web_sys::Window, canvas: &web_sys::HtmlCanvasElement, s: &mut Loo
     }
     let st = s.renderer.stats();
     let tris = st.triangles + st.shadow_triangles;
+    let gpu_ms = st.gpu_total_ms().unwrap_or(0.0);
     s.frame_log.push_back(format!(
-        "{:.1}/{:.1}/{tris}",
+        "{:.1}/{:.1}/{tris}/{gpu_ms:.2}/{}",
         (dt * 1e3) as f32,
-        spent as f32
+        spent as f32,
+        st.draw_calls
     ));
     s.frames += 1;
     if s.frames.is_multiple_of(60) {
@@ -692,6 +717,7 @@ fn frame(win: &web_sys::Window, canvas: &web_sys::HtmlCanvasElement, s: &mut Loo
         // FATE-131: frames so far, so a profiler polling the log can stitch
         // a run longer than the log.
         let _ = canvas.set_attribute("data-frames", &s.frames.to_string());
+        let _ = canvas.set_attribute("data-instances", &st.instances.to_string());
     }
     s.cpu_ms = if s.cpu_ms == 0.0 {
         spent
