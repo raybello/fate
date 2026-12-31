@@ -125,6 +125,11 @@ fn weapon_slot(
 #[derive(Component)]
 struct StructureDrawn;
 
+/// On a world loot cache (FATE-128) once drawn: for each moving part's
+/// draw, its index in the `Visual`, the part and its rest pose.
+#[derive(Component)]
+struct CacheDrawn(Vec<(usize, fate_game::world_caches::CachePart, Mat4)>);
+
 /// On a Hollow drone whose glb replaced its ball (FATE-50 part 2): each
 /// node's rest pose and its draws, posed every frame by
 /// [`fate_game::ai::anim::node_poses`].
@@ -811,6 +816,8 @@ pub struct Demo {
     pub foliage: foliage_view::FoliageView,
     /// Last frame's camera eye, local (foliage gathers around it).
     last_eye: fate_core::Vec3,
+    /// The open world's grass (FATE-128).
+    pub grass: foliage_view::GrassView,
     /// Material for bodies spawned after the scene started (soil clumps).
     late_material: Option<MaterialId>,
     /// The `render.showcase` scene.
@@ -1542,6 +1549,7 @@ impl SceneLoad {
             game_terrain,
             foliage: Default::default(),
             last_eye: fate_core::Vec3::ZERO,
+            grass: Default::default(),
             late_material,
             showcase: None,
             vfx_view: None,
@@ -1621,6 +1629,7 @@ impl Demo {
             game_terrain: None,
             foliage: Default::default(),
             last_eye: fate_core::Vec3::ZERO,
+            grass: Default::default(),
             late_material: None,
             showcase: None,
             vfx_view: None,
@@ -1710,6 +1719,7 @@ impl Demo {
                 game_terrain: None,
                 foliage: Default::default(),
                 last_eye: fate_core::Vec3::ZERO,
+                grass: Default::default(),
                 late_material: None,
                 showcase: None,
                 vfx_view: Some(view),
@@ -1847,6 +1857,7 @@ impl Demo {
             game_terrain: None,
             foliage: Default::default(),
             last_eye: fate_core::Vec3::ZERO,
+            grass: Default::default(),
             late_material: None,
             showcase: None,
             vfx_view: None,
@@ -2924,6 +2935,29 @@ impl Demo {
                     }
                 }
             }
+            // A world loot cache's moving parts (FATE-128): child nodes,
+            // drawn at their rest pose and swung open by `pose_caches`.
+            let mut cache_parts = Vec::new();
+            if let Some(c) = self.app.world.get::<fate_game::world_caches::Cache>(e)
+                && let Some(def) = fate_game::world_caches::kind_def(c.kind)
+                && let Some(own) = model.model.nodes.get(&m.node)
+            {
+                for part in &def.parts {
+                    let (Some(node), Some(d)) = (
+                        model.model.nodes.get(&part.node),
+                        model.draws.get(&part.node),
+                    ) else {
+                        continue;
+                    };
+                    let rel = local * own.world.inverse() * node.world;
+                    for (mesh, mat) in d {
+                        cache_parts.push((parts.len(), part.clone(), rel));
+                        parts.push((*mesh, *mat, rel));
+                        track.push(None);
+                        wheel.push(None);
+                    }
+                }
+            }
             // A Scrapyard prop's moving parts (FATE-62): child nodes drawn
             // at their angle about their hinge (a part hung from another
             // turns with it).
@@ -2971,12 +3005,34 @@ impl Demo {
             }
             let mut ent = self.app.world.entity_mut(e);
             ent.insert((Visual(parts), StructureDrawn));
+            if !cache_parts.is_empty() {
+                ent.insert(CacheDrawn(cache_parts));
+            }
             if track.iter().any(Option::is_some) {
                 ent.insert(Treads {
                     track,
                     wheel,
                     scroll_m: [0.0; 2],
                 });
+            }
+        }
+    }
+
+    /// Swings each drawn cache's moving parts (FATE-128): shut until it has
+    /// been scavenged, then open.
+    fn pose_caches(&mut self) {
+        use fate_game::scavenge::SalvageNode;
+        use fate_game::world_caches::{Cache, part_turn};
+        let mut q = self
+            .app
+            .world
+            .query::<(&SalvageNode, &CacheDrawn, &mut Visual)>();
+        for (n, drawn, mut vis) in q.iter_mut(&mut self.app.world) {
+            let open = Cache::open(n);
+            for (i, part, rest) in &drawn.0 {
+                if let Some(v) = vis.0.get_mut(*i) {
+                    v.2 = *rest * Mat4::from_quat(part_turn(part, open));
+                }
             }
         }
     }
@@ -3687,6 +3743,7 @@ impl Demo {
         #[cfg(not(target_arch = "wasm32"))]
         showcase::pump(clock_ms, showcase::GLB_SLICE_BUDGET_MS);
         self.draw_structures(r);
+        self.pose_caches();
         self.draw_drones(r);
         self.follow_host();
         self.cinema = self.update_cinema(dt as f32);
@@ -3724,7 +3781,12 @@ impl Demo {
             .contains_resource::<fate_game::foliage::Foliage>()
         {
             let eye = self.last_eye;
-            self.foliage.frame(r, &self.app, eye);
+            {
+                let _p = fate_core::prof::span("foliage gather");
+                self.foliage.frame(r, &self.app, eye);
+            }
+            let _p = fate_core::prof::span("grass gather");
+            self.grass.frame(r, &self.app, eye);
         }
         drop(p);
         let p = phase("meshes");
@@ -4190,7 +4252,11 @@ impl Demo {
         if let Some(g) = &self.game_terrain {
             g.draw(&mut f, &self.app);
         }
-        self.foliage.draw(&mut f);
+        {
+            let _p = fate_core::prof::span("foliage draw list");
+            self.foliage.draw(&mut f);
+            self.grass.draw(&mut f);
+        }
         let fps = if self.frame_ms > 0.0 {
             1e3 / self.frame_ms
         } else {

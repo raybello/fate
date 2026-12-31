@@ -59,6 +59,12 @@ pub struct SaveFile {
     /// Since the import: each garage vehicle's cell charge, by store id.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub charges: BTreeMap<u64, f32>,
+    /// The world loot caches the player has emptied (FATE-128), by world
+    /// seed, then cache id, with the store time each was emptied, ms since
+    /// the epoch ([`crate::world_caches::LootedCaches`]): a player world
+    /// keeps them empty until they refill. Files without it have none.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub looted_caches: BTreeMap<u64, BTreeMap<u64, u64>>,
 }
 
 fn is_default<T: Default + PartialEq>(v: &T) -> bool {
@@ -97,6 +103,7 @@ impl SaveFile {
             cargo: Vec::new(),
             local_materials: BTreeMap::new(),
             charges: BTreeMap::new(),
+            looted_caches: BTreeMap::new(),
         }
     }
 

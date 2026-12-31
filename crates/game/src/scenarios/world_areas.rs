@@ -7,6 +7,7 @@
 //! | `test.world.areas` | Areas placed from seed on a 2.6 km square (hills east of x = 300 m, a point of interest 900 m north); the pickup drives north from the settlement at 60 km/h through them |
 //! | `test.world.leash` | A T1 nest beside the road; the pickup passes at 40 km/h, slower than a Skitter, and the pack gives up at its 200 m leash |
 //! | `test.world.patrol` | A patrol on the plains walks its loop while the parked pickup waits 200 m off, outside its aggro radius |
+//! | `test.world.caches` | The caches placed from seed, plus a T1 salvage crate 3 m beside the parked pickup, which holds Interact and empties it |
 
 use bevy_ecs::prelude::*;
 use fate_core::{App, InputFrame, Quat, Tick, Vec3};
@@ -29,6 +30,12 @@ pub const AREAS_POIS: [Vec3; 1] = [Vec3::new(0.0, 0.0, -900.0)];
 pub const LEASH_NEST_AT: Vec3 = Vec3::new(60.0, 0.0, -150.0);
 /// The patrol test's site, 200 m from the parked pickup.
 pub const PATROL_AT: Vec3 = Vec3::new(200.0, 0.0, 0.0);
+/// The caches test's crate, beside the parked pickup.
+pub const CRATE_AT: Vec3 = Vec3::new(3.2, 0.0, 0.0);
+/// The caches test's crate's placement id.
+pub const CRATE_ID: u64 = 0xC4A7E;
+/// `test.world.caches` holds Interact over these ticks.
+pub const INTERACT_TICKS: std::ops::Range<u32> = 60..300;
 
 /// The synthetic ground: flat at 0, hills east of x = 300 m, dry.
 pub fn areas_ground(x: f32, _z: f32) -> Ground {
@@ -56,6 +63,8 @@ pub enum AreasTestKind {
     Leash,
     /// `test.world.patrol`.
     Patrol,
+    /// `test.world.caches`.
+    Caches,
 }
 
 impl AreasTestKind {
@@ -64,7 +73,7 @@ impl AreasTestKind {
         match self {
             Self::Drive => 60.0 / 3.6,
             Self::Leash => 40.0 / 3.6,
-            Self::Patrol => 0.0,
+            Self::Patrol | Self::Caches => 0.0,
         }
     }
 }
@@ -166,6 +175,7 @@ impl Scenario for AreasTest {
             AreasTestKind::Drive => "test.world.areas",
             AreasTestKind::Leash => "test.world.leash",
             AreasTestKind::Patrol => "test.world.patrol",
+            AreasTestKind::Caches => "test.world.caches",
         }
     }
     fn view(&self) -> super::SceneView {
@@ -176,6 +186,7 @@ impl Scenario for AreasTest {
             AreasTestKind::Drive => "world enemy areas from a seed; the pickup drives through them (FATE-128)",
             AreasTestKind::Leash => "a nest's pack gives up a slow pickup at its leash (FATE-128)",
             AreasTestKind::Patrol => "a patrol walks its loop past a parked pickup (FATE-128)",
+            AreasTestKind::Caches => "world loot caches; the pickup empties a salvage crate (FATE-128)",
         }
     }
     fn default_ticks(&self) -> u32 {
@@ -183,6 +194,7 @@ impl Scenario for AreasTest {
             AreasTestKind::Drive => 60 * 70,
             AreasTestKind::Leash => 60 * 50,
             AreasTestKind::Patrol => 60 * 90,
+            AreasTestKind::Caches => 60 * 8,
         }
     }
     fn build(&mut self, app: &mut App, seed: u64) {
@@ -208,7 +220,36 @@ impl Scenario for AreasTest {
                 vec![areas_one(AreaKind::Nest, LEASH_NEST_AT, seed)]
             }
             AreasTestKind::Patrol => vec![areas_one(AreaKind::Patrol, PATROL_AT, seed)],
+            AreasTestKind::Caches => {
+                world_areas::place(&areas_file(), seed, Vec3::ZERO, &AREAS_POIS, areas_ground)
+            }
         };
+        if self.0 == AreasTestKind::Caches {
+            let frame = app.world.resource::<Vehicles>().0[0].assembly.root;
+            crate::scavenge::install(app, crate::items::Inventory::default());
+            app.world
+                .insert_resource(crate::scavenge::Player { body: frame });
+            crate::world_caches::add_systems(app);
+            let f = areas_file();
+            let mut caches = crate::world_caches::place(
+                &f,
+                seed,
+                Vec3::ZERO,
+                &areas,
+                &AREAS_POIS,
+                areas_ground,
+            );
+            caches.push(crate::world_caches::CachePlacement {
+                id: CRATE_ID,
+                kind: 0,
+                table: format!("{}{}", f.caches.kinds[0].table, f.tiers[0].loot_suffix),
+                pos: CRATE_AT,
+                yaw: 0.0,
+                seed,
+                tier: 0,
+            });
+            crate::world_caches::install(&mut app.world, &f, &caches);
+        }
         world_areas::install(&mut app.world, areas);
         app.world.insert_resource(Governor(self.0));
         app.fixed.add_systems(
@@ -223,11 +264,16 @@ impl Scenario for AreasTest {
                 .in_set(fate_core::FixedUpdate),
         );
     }
-    fn inputs(&mut self, _tick: Tick) -> Vec<InputFrame> {
-        if self.0 == AreasTestKind::Patrol {
+    fn inputs(&mut self, tick: Tick) -> Vec<InputFrame> {
+        if matches!(self.0, AreasTestKind::Patrol | AreasTestKind::Caches) {
+            let interact = if self.0 == AreasTestKind::Caches && INTERACT_TICKS.contains(&tick.0) {
+                crate::scavenge::BUTTON_INTERACT
+            } else {
+                0
+            };
             return vec![InputFrame {
                 brake: 255,
-                buttons: vehicle::BUTTON_HANDBRAKE,
+                buttons: vehicle::BUTTON_HANDBRAKE | interact,
                 ..Default::default()
             }];
         }
@@ -244,5 +290,6 @@ pub(super) fn scenarios() -> Vec<super::Factory> {
         || Box::new(AreasTest(AreasTestKind::Drive)),
         || Box::new(AreasTest(AreasTestKind::Leash)),
         || Box::new(AreasTest(AreasTestKind::Patrol)),
+        || Box::new(AreasTest(AreasTestKind::Caches)),
     ]
 }
