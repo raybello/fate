@@ -132,6 +132,78 @@ pub struct OutpostParams {
     pub clear_m: f32,
 }
 
+/// One kind of stray item in `strays.items` of `data/roadside.ron`: little
+/// groups of it lie along the roads.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StrayItem {
+    /// The species (kind Litter, or Prop for the tall ones).
+    pub species: String,
+    /// Groups per kilometre of road at a biome weight of 1.
+    pub per_km: f32,
+    /// Biome weights: how many of `per_km` stay in the plains, the rocky
+    /// hills and the mesas (0 to 1).
+    pub plains: f32,
+    /// See `plains`.
+    pub hills: f32,
+    /// See `plains`.
+    pub mesa: f32,
+    /// A group's distance from the centre line, m.
+    pub offset_min_m: f32,
+    /// See `offset_min_m`.
+    pub offset_max_m: f32,
+    /// Items in a group.
+    pub count_min: u32,
+    /// See `count_min`.
+    pub count_max: u32,
+    /// How far a group's items lie from its centre, m.
+    pub spread_m: f32,
+    /// Steepest ground it lies on (rise over run).
+    pub max_slope: f32,
+    /// Turned to face the road (signs, billboards, fences); otherwise any
+    /// way.
+    pub face_road: bool,
+}
+
+/// `strays.camps` of `data/roadside.ron`: abandoned camps off the road.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CampParams {
+    /// Camps per kilometre of road.
+    pub per_km: f32,
+    /// A camp's distance from the centre line, m.
+    pub offset_min_m: f32,
+    /// See `offset_min_m`.
+    pub offset_max_m: f32,
+    /// The tarp shelter species.
+    pub tarp: String,
+    /// The fire pit species, in the middle.
+    pub fire: String,
+    /// What else lies about a camp, a few of them drawn per camp.
+    pub extras: Vec<String>,
+    /// Extras per camp.
+    pub extras_min: u32,
+    /// See `extras_min`.
+    pub extras_max: u32,
+    /// How far the shelter and extras are from the fire, m.
+    pub radius_m: f32,
+    /// No trees or rocks within this of the fire, m.
+    pub clear_m: f32,
+    /// Steepest ground for a camp (rise over run).
+    pub max_slope: f32,
+}
+
+/// `strays` of `data/roadside.ron`: world dressing, the stray items of a
+/// world gone to ruin.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StrayParams {
+    /// Item kinds along the roads.
+    pub items: Vec<StrayItem>,
+    /// Camps.
+    pub camps: CampParams,
+}
+
 /// `data/roadside.ron`.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -150,6 +222,8 @@ pub struct RoadsideParams {
     pub fences: FenceParams,
     /// Outposts.
     pub outposts: OutpostParams,
+    /// Stray items and camps.
+    pub strays: StrayParams,
 }
 
 impl RoadsideParams {
@@ -164,6 +238,15 @@ impl RoadsideParams {
         }
         if p.power.spacing_m <= 0.0 || p.rails.segment_m <= 0.0 || p.fences.segment_m <= 0.0 {
             return Err("spacings must be positive".into());
+        }
+        for it in &p.strays.items {
+            if it.count_min > it.count_max || it.offset_min_m > it.offset_max_m {
+                return Err(format!("strays: {}: a min above its max", it.species));
+            }
+        }
+        let c = &p.strays.camps;
+        if c.extras_min > c.extras_max || c.offset_min_m > c.offset_max_m {
+            return Err("strays.camps: a min above its max".into());
         }
         Ok(p)
     }
@@ -266,6 +349,9 @@ pub fn layout(g: &Generator) -> Arc<RoadsideLayout> {
 
 /// The stream id of roadside draws, mixed with the road.
 const ROADSIDE_STREAM: u64 = 0x0f01_1a6e_5e1d;
+
+/// The stream id of stray item draws, mixed with the road.
+const STRAY_STREAM: u64 = 0x0f01_57a7_0017;
 
 /// A uniform draw in [0, 1) from 24 bits.
 fn unit01(r: &mut impl Rng) -> f32 {
@@ -402,6 +488,25 @@ impl Builder<'_> {
             .all(|p| net.nearest(*p).is_none_or(|h| h.dist > band))
     }
 
+    /// The biome weight of a stray item at `(x, z)`.
+    fn biome_weight(&self, it: &StrayItem, x: f32, z: f32) -> f32 {
+        match self.g.column(x, z).biome {
+            Biome::Plains => it.plains,
+            Biome::RockyHills => it.hills,
+            Biome::Mesa => it.mesa,
+        }
+    }
+
+    /// Dry, gentle enough, off every road and clear of the props placed so
+    /// far: ground a stray item can lie on.
+    fn free(&self, net: &RoadNetwork, p: Vec2, max_slope: f32) -> bool {
+        self.dry(p.x, p.y)
+            && self.g.column(p.x, p.y).surface != Material::Asphalt
+            && self.slope(p.x, p.y) <= max_slope
+            && self.off_roads(net, p, 0.5)
+            && !self.out.cleared(cell_of(self.fp, p.x, p.y), p.x, p.y)
+    }
+
     /// Keeps a circle clear of trees and rocks.
     fn clear(&mut self, c: Vec2, r: f32) {
         let (a, b) = (
@@ -478,6 +583,14 @@ pub fn build(g: &Generator, p: &RoadsideParams, fp: &FoliageParams) -> RoadsideL
         fences(&mut b, net, &walk, &p.fences, &mut r);
     }
     outposts(&mut b, net, p);
+    // Stray items last, from their own streams, so the props above keep
+    // their places and order in every cell.
+    for (ri, road) in net.roads.iter().enumerate() {
+        let walk = Walk::new(road);
+        let mut r = rng::stream(g.seed ^ (ri as u64).wrapping_mul(0x9e37_79b9), STRAY_STREAM);
+        camps(&mut b, net, &walk, &p.strays.camps, &mut r);
+        strays(&mut b, net, &walk, &p.strays.items, &mut r);
+    }
     b.out
 }
 
@@ -783,6 +896,112 @@ fn outposts(b: &mut Builder, net: &RoadNetwork, p: &RoadsideParams) {
             for k in [-1.5f32, 1.5] {
                 let c = *poi + dir * past + l * k;
                 b.put(&op.barrier, c.x, c.y, None, yaw_along(l));
+            }
+        }
+    }
+}
+
+/// A whole number from `min..=max` by a draw.
+fn count(r: &mut impl Rng, min: u32, max: u32) -> u32 {
+    min + ((unit01(r) * (max - min + 1) as f32) as u32).min(max - min)
+}
+
+/// How many of `per_km` along a road of `len` m: the whole part, and one
+/// more by a draw for the fraction.
+fn per_road(r: &mut impl Rng, per_km: f32, len: f32) -> u32 {
+    let expect = per_km * len / 1000.0;
+    expect.floor() as u32 + u32::from(unit01(r) < expect.fract())
+}
+
+/// Abandoned camps a little way off the road: a fire pit, a tarp shelter
+/// beside it and a few extras about them, cleared of trees.
+fn camps(b: &mut Builder, net: &RoadNetwork, walk: &Walk, cp: &CampParams, r: &mut impl Rng) {
+    let len = walk.length();
+    for _ in 0..per_road(r, cp.per_km, len) {
+        // Every camp draws the same values, kept or not.
+        let (u, side, off, turn) = (unit01(r), unit01(r), unit01(r), unit01(r));
+        let n = count(r, cp.extras_min, cp.extras_max);
+        let mut extras = [(0.0f32, 0.0f32, 0.0f32, 0usize); 8];
+        for e in &mut extras {
+            *e = (
+                unit01(r),
+                unit01(r),
+                unit01(r),
+                (unit01(r) * cp.extras.len() as f32) as usize,
+            );
+        }
+        let s = 60.0 + u * (len - 120.0).max(0.0);
+        let (c, _, d, tunnel) = walk.sample(s);
+        let side = if side < 0.5 { 1.0 } else { -1.0 };
+        let fire =
+            c + left(d) * side * (cp.offset_min_m + off * (cp.offset_max_m - cp.offset_min_m));
+        if tunnel || !b.free(net, fire, cp.max_slope) {
+            continue;
+        }
+        let yaw = turn * std::f32::consts::TAU;
+        b.put(&cp.fire, fire.x, fire.y, None, yaw);
+        // The shelter on the far side of the fire from the road, its open
+        // side (+Z) to the fire.
+        let away = left(d) * side;
+        let tarp = fire + away * cp.radius_m;
+        if b.free(net, tarp, cp.max_slope) {
+            b.put(&cp.tarp, tarp.x, tarp.y, None, yaw_along(left(away)));
+        }
+        for &(a, rr, t, k) in extras.iter().take(n as usize) {
+            let ang = a * std::f32::consts::TAU;
+            let at =
+                fire + Vec2::new(libm::cosf(ang), libm::sinf(ang)) * cp.radius_m * (0.7 + 0.6 * rr);
+            if let Some(id) = cp.extras.get(k.min(cp.extras.len().saturating_sub(1)))
+                && b.free(net, at, cp.max_slope)
+                && (at - tarp).length() > 2.5
+            {
+                b.put(id, at.x, at.y, None, t * std::f32::consts::TAU);
+            }
+        }
+        b.clear(fire, cp.clear_m);
+    }
+}
+
+/// Stray items in small groups along the road, thinned by biome.
+fn strays(b: &mut Builder, net: &RoadNetwork, walk: &Walk, items: &[StrayItem], r: &mut impl Rng) {
+    let len = walk.length();
+    for it in items {
+        for _ in 0..per_road(r, it.per_km, len) {
+            // Every group draws the same values, kept or not.
+            let (u, side, off, keep) = (unit01(r), unit01(r), unit01(r), unit01(r));
+            let n = count(r, it.count_min, it.count_max);
+            let mut spots = [(0.0f32, 0.0f32, 0.0f32); 6];
+            for p in &mut spots {
+                *p = (unit01(r), unit01(r), unit01(r));
+            }
+            let s = 30.0 + u * (len - 60.0).max(0.0);
+            let (c, _, d, tunnel) = walk.sample(s);
+            let side = if side < 0.5 { 1.0 } else { -1.0 };
+            let centre =
+                c + left(d) * side * (it.offset_min_m + off * (it.offset_max_m - it.offset_min_m));
+            if tunnel || keep >= b.biome_weight(it, centre.x, centre.y) {
+                continue;
+            }
+            for (k, &(a, rr, t)) in spots.iter().take(n as usize).enumerate() {
+                let at = if k == 0 {
+                    centre
+                } else {
+                    let ang = a * std::f32::consts::TAU;
+                    centre + Vec2::new(libm::cosf(ang), libm::sinf(ang)) * it.spread_m * rr
+                };
+                if !b.free(net, at, it.max_slope) {
+                    continue;
+                }
+                let yaw = if it.face_road {
+                    // +Z (the model's face) towards the road, a little off:
+                    // +Z is the left of +X.
+                    yaw_along(-d * side) + (t - 0.5) * 0.5
+                } else {
+                    t * std::f32::consts::TAU
+                };
+                if b.put(&it.species, at.x, at.y, None, yaw) {
+                    b.clear(at, 1.0);
+                }
             }
         }
     }

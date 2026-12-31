@@ -48,6 +48,12 @@ pub enum FoliageKind {
     /// with a box collider, never scattered (its `per_ha` is 0); placed
     /// along the roads and drawn farther out than plants.
     Prop,
+    /// A stray item of world dressing (FATE-128, [`crate::roadside`]'s
+    /// `strays`): tyres, drums, crates, rubble and camps placed along the
+    /// roads like props, never scattered, but small, so drawn only as far
+    /// as bushes. A box collider where a vehicle would stop on it, none
+    /// where it would roll over it.
+    Litter,
 }
 
 /// A collider for a species, in its model's frame at scale 1.
@@ -382,9 +388,9 @@ pub fn scatter_cell(g: &Generator, p: &FoliageParams, cell: FoliageCell) -> Vec<
     let roadside = crate::roadside::layout(g);
     let mut out = Vec::new();
     for (si, s) in p.species.iter().enumerate() {
-        // Props are placed along the roads, not scattered (they come last in
-        // the file, so skipping them shifts no plant's draws).
-        if s.kind == FoliageKind::Prop {
+        // Props and litter are placed along the roads, not scattered (they
+        // come last in the file, so skipping them shifts no plant's draws).
+        if matches!(s.kind, FoliageKind::Prop | FoliageKind::Litter) {
             continue;
         }
         // Every species draws the same number of values per candidate, kept

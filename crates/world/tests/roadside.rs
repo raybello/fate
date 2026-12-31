@@ -33,7 +33,7 @@ fn no_prop_collider_reaches_a_road() {
                 let s = &fp.species[f.species as usize];
                 let at = abs(f.pos);
                 assert_eq!(*cell, cell_of(fp, at.x, at.z));
-                assert_eq!(s.kind, FoliageKind::Prop);
+                assert!(matches!(s.kind, FoliageKind::Prop | FoliageKind::Litter));
                 assert!(at.y > sea, "{} under the sea", s.id);
                 for p in footprint(s, at.x, at.z, f.yaw) {
                     let d = net.nearest(p).map_or(f32::MAX, |h| h.dist);
@@ -122,4 +122,33 @@ fn a_cell_ends_with_its_props_and_plants_keep_their_draws() {
     let (&cell, props) = l.cells.iter().next().expect("a cell with props");
     let all = scatter_cell(&g, fp, cell);
     assert!(all.ends_with(props));
+}
+
+/// World dressing: every stray item lies somewhere along the roads, and
+/// every camp's fire has its shelter and is cleared of trees.
+#[test]
+fn stray_items_and_camps_lie_along_the_roads() {
+    let fp = FoliageParams::builtin();
+    let sp = &RoadsideParams::builtin().strays;
+    let mut seen = std::collections::BTreeSet::new();
+    let mut camps = 0;
+    for seed in [26, 1, 2, 3] {
+        let g = Generator::open_world(seed);
+        let l = layout(&g);
+        let all: Vec<_> = l.cells.values().flatten().collect();
+        for f in &all {
+            seen.insert(id(f.species));
+        }
+        for fire in all.iter().filter(|f| id(f.species) == sp.camps.fire) {
+            camps += 1;
+            let at = abs(fire.pos);
+            let cell = cell_of(fp, at.x, at.z);
+            assert!(l.cleared(cell, at.x, at.z), "a camp not cleared");
+        }
+    }
+    for it in &sp.items {
+        assert!(seen.contains(it.species.as_str()), "no {}", it.species);
+    }
+    assert!(seen.contains(sp.camps.tarp.as_str()), "no camp shelter");
+    assert!(camps >= 4, "only {camps} camps over four worlds");
 }

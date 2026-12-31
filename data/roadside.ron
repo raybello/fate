@@ -24,6 +24,18 @@
 // - outposts: at each seeded point of interest, a `shack` and a `tower` with
 //   `chain` fence runs and `barrier`s at the road end; no trees within
 //   `clear_m` of it.
+// - strays (world dressing): the stray items of a world gone to ruin. Each of
+//   `items` lies in groups of `count_min` to `count_max` within `spread_m` of
+//   the group's centre, `per_km` groups per kilometre of road, the centre
+//   `offset_min_m` to `offset_max_m` from the centre line. The biome weights
+//   (`plains`, `hills`, `mesa`, 0 to 1) keep that share of the groups in each
+//   biome. Only on dry ground under `max_slope`, off every road and clear of
+//   the props above; `face_road` turns the item's face (+Z) to the road.
+//   `camps`: `per_km` abandoned camps `offset_*_m` off the road, a `fire` pit
+//   with a `tarp` shelter `radius_m` beyond it (away from the road) and
+//   `extras_min` to `extras_max` of `extras` about it; no trees or rocks
+//   within `clear_m`. Stray draws come from their own streams after every
+//   other prop, so the props above keep their places.
 (
     version: 1,
     power: (
@@ -71,5 +83,34 @@
         chain: "yard_fence_chain",
         barrier: "concrete_barrier",
         clear_m: 26.0,
+    ),
+    strays: (
+        items: [
+            (species: "stray_tyres",        per_km: 3.0, plains: 1.0, hills: 0.8, mesa: 0.8, offset_min_m: 7.0, offset_max_m: 18.0, count_min: 1, count_max: 3, spread_m: 3.0, max_slope: 0.5, face_road: false),
+            (species: "stray_drum",         per_km: 2.5, plains: 1.0, hills: 0.8, mesa: 0.9, offset_min_m: 7.0, offset_max_m: 20.0, count_min: 1, count_max: 4, spread_m: 3.5, max_slope: 0.5, face_road: false),
+            (species: "stray_car_door",     per_km: 1.5, plains: 1.0, hills: 1.0, mesa: 1.0, offset_min_m: 6.5, offset_max_m: 14.0, count_min: 1, count_max: 2, spread_m: 4.0, max_slope: 0.5, face_road: false),
+            (species: "stray_rubble",       per_km: 1.2, plains: 0.8, hills: 1.0, mesa: 1.0, offset_min_m: 7.0, offset_max_m: 16.0, count_min: 1, count_max: 3, spread_m: 3.0, max_slope: 0.6, face_road: false),
+            (species: "stray_pole",         per_km: 1.0, plains: 1.0, hills: 1.0, mesa: 0.7, offset_min_m: 11.0, offset_max_m: 14.0, count_min: 1, count_max: 1, spread_m: 0.0, max_slope: 0.4, face_road: true),
+            (species: "stray_fence_broken", per_km: 0.8, plains: 1.0, hills: 0.5, mesa: 0.3, offset_min_m: 9.0, offset_max_m: 14.0, count_min: 1, count_max: 2, spread_m: 4.0, max_slope: 0.4, face_road: true),
+            (species: "stray_crates",       per_km: 0.8, plains: 1.0, hills: 0.8, mesa: 0.8, offset_min_m: 8.0, offset_max_m: 18.0, count_min: 1, count_max: 2, spread_m: 3.0, max_slope: 0.4, face_road: false),
+            (species: "stray_engine",       per_km: 0.8, plains: 1.0, hills: 1.0, mesa: 1.0, offset_min_m: 7.0, offset_max_m: 14.0, count_min: 1, count_max: 1, spread_m: 0.0, max_slope: 0.5, face_road: false),
+            (species: "stray_mattress",     per_km: 0.7, plains: 1.0, hills: 0.6, mesa: 0.8, offset_min_m: 8.0, offset_max_m: 20.0, count_min: 1, count_max: 1, spread_m: 0.0, max_slope: 0.4, face_road: false),
+            (species: "stray_cart",         per_km: 0.6, plains: 1.0, hills: 0.5, mesa: 0.6, offset_min_m: 7.0, offset_max_m: 16.0, count_min: 1, count_max: 1, spread_m: 0.0, max_slope: 0.4, face_road: false),
+            (species: "stray_sign_fallen",  per_km: 0.6, plains: 1.0, hills: 1.0, mesa: 1.0, offset_min_m: 6.5, offset_max_m: 9.0, count_min: 1, count_max: 1, spread_m: 0.0, max_slope: 0.5, face_road: false),
+            (species: "stray_billboard",    per_km: 0.25, plains: 1.0, hills: 0.6, mesa: 1.0, offset_min_m: 15.0, offset_max_m: 20.0, count_min: 1, count_max: 1, spread_m: 0.0, max_slope: 0.3, face_road: true),
+        ],
+        camps: (
+            per_km: 0.35,
+            offset_min_m: 22.0,
+            offset_max_m: 45.0,
+            tarp: "stray_tarp",
+            fire: "stray_firepit",
+            extras: ["stray_crates", "stray_mattress", "stray_drum", "stray_tyres"],
+            extras_min: 2,
+            extras_max: 4,
+            radius_m: 3.5,
+            clear_m: 9.0,
+            max_slope: 0.3,
+        ),
     ),
 )

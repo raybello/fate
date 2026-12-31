@@ -70,6 +70,9 @@ impl FoliageView {
         let (bush_far, bush_keep) = (preset.bush_distance_m, preset.bush_density);
         // Roadside props (FATE-128) are drawn farther: pylons stand 18 m tall.
         let prop_far = preset.prop_distance_m.max(far);
+        // Stray items (FATE-128 world dressing) are small: drawn half again
+        // as far as bushes, and never past the plants.
+        let litter_far = (bush_far * LITTER_REACH).min(far);
         let at = origin.to_world(eye);
         let at = at.chunk.as_vec3() * fate_core::CHUNK_SIZE + at.local;
         let (a, b) = (
@@ -112,10 +115,10 @@ impl FoliageView {
                     {
                         continue;
                     }
-                    let reach = if s.kind == FoliageKind::Prop {
-                        prop_far
-                    } else {
-                        far
+                    let reach = match s.kind {
+                        FoliageKind::Prop => prop_far,
+                        FoliageKind::Litter => litter_far,
+                        _ => far,
                     };
                     if d2 > reach * reach || foliage.is_removed(cell, i) {
                         continue;
@@ -126,7 +129,7 @@ impl FoliageView {
                     // towards yellow or green.
                     let (k1, k2) = (keep_value(cell, i + 7919), keep_value(cell, i + 104_729));
                     let b = 0.88 + 0.24 * k1;
-                    let tint = if s.kind == FoliageKind::Prop {
+                    let tint = if matches!(s.kind, FoliageKind::Prop | FoliageKind::Litter) {
                         [1.0; 3]
                     } else {
                         [b * (0.97 + 0.06 * k2), b, b * (1.03 - 0.06 * k2)]
@@ -160,6 +163,9 @@ impl FoliageView {
         }
     }
 }
+
+/// Litter's draw distance, in bush distances.
+const LITTER_REACH: f32 = 1.5;
 
 /// Grass cells built per frame at most (each about 300 generator samples,
 /// 2 to 3 ms).

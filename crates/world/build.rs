@@ -55,6 +55,7 @@ enum Kind {
     Rock,
     Bush,
     Prop,
+    Litter,
 }
 
 #[derive(Deserialize, Debug)]
@@ -131,6 +132,9 @@ fn roadside_type(path: &str) -> &'static str {
         "wrecks" => "WreckParams",
         "fences" => "FenceParams",
         "outposts" => "OutpostParams",
+        "strays" => "StrayParams",
+        "strays.items" => "StrayItem",
+        "strays.camps" => "CampParams",
         other => panic!("data/roadside.ron: no type for `{other}`"),
     }
 }
