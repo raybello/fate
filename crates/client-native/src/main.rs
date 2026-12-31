@@ -87,6 +87,7 @@ const INTERNAL_DEPS: &[&str] = &[
     fate_audio::CRATE_NAME,
     fate_ui::CRATE_NAME,
     fate_replay::CRATE_NAME,
+    fate_client::CRATE_NAME,
 ];
 
 /// With `--replay`: where the viewer is and its hash check, at exit.

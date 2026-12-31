@@ -278,6 +278,8 @@ pub const INTERNAL_DEPS: &[&str] = &[
     fate_render::CRATE_NAME,
     fate_audio::CRATE_NAME,
     fate_ui::CRATE_NAME,
+    #[cfg(feature = "render")]
+    fate_client::CRATE_NAME,
 ];
 
 #[cfg(test)]

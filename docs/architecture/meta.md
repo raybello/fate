@@ -387,7 +387,7 @@ player's profile that survives restarts:
 - **storage** through `SoloStorage`. The clients keep the snapshot and the
   journal in two text slots of the save store they already have
   (`meta.<profile>.snapshot` and `.journal`): IndexedDB on the web, files on
-  desktop (`client-web/src/solo_meta.rs`).
+  desktop (`client/src/solo_meta.rs`).
 
 The solo store is built from `meta_bridge::solo_parts()`: the rules and the
 content bundle the SpacetimeDB module embeds. The game's build script parses
