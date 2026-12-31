@@ -3,7 +3,8 @@
 //! starts a real `fate-server-activity` and hands out tokens, both join over
 //! WebTransport and play the 45 s duel, the server signs its match report,
 //! and each player reads their result and sees their drops arrive in
-//! `my_items`.
+//! `my_items`. Then one of them salvages a worn tyre, repairs another with
+//! it and queues again: the Phase 3 gate's whole session.
 //!
 //! Twice: on the memory store (the dev host delivers the spooled report),
 //! and on a local SpacetimeDB when `FATE_SPACETIME_URL` is set
@@ -11,10 +12,10 @@
 //! report and the players' lobby is the SpacetimeDB client with pushed
 //! `my_ticket` and `my_items`.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use fate_meta::{ActivityId, Credential, MetaStore};
+use fate_meta::{ActivityId, Credential, ItemId, MetaStore, Session, TicketStatus};
 use fate_net::lobby::{Action, LobbyBackend, MatchFlow, Stage, StoreBackend};
 use fate_tools::dev_match::{DevFiles, DevMatch, Seat, now_ms, orchestrator_key, rival_input};
 use fate_tools::orchestrator::{Machine, Orchestrator, Tuning};
@@ -190,6 +191,51 @@ fn play<M: Machine>(
     }
 }
 
+/// The session after the drops: `p` salvages one of their pickup's worn
+/// tyres, repairs another with the rubber, and queues again.
+fn repair_and_queue_again(store: &dyn MetaStore, s: &Session, p: &mut Player) {
+    let req = |n: u128| u128::from(now_ms()) << 32 | n;
+    let car = block_on(store.garage(s)).expect("garage").remove(0);
+    let condition = |id: ItemId| {
+        let inv = block_on(store.inventory(s)).expect("inventory");
+        inv.items.iter().find(|i| i.id == id).map(|i| i.condition)
+    };
+    let worn: Vec<ItemId> = car
+        .fitted
+        .iter()
+        .map(|f| f.1)
+        .filter(|&id| condition(id).is_some_and(|c| c < 1000))
+        .collect();
+    assert!(worn.len() >= 2, "the starter tyres are worn");
+    let grams = block_on(store.salvage_item(req(1), s, worn[0])).expect("salvages");
+    assert!(!grams.is_empty());
+    let before = condition(worn[1]);
+    block_on(store.repair(req(2), s, worn[1])).expect("repairs");
+    assert_eq!(condition(worn[1]), Some(1000));
+
+    p.flow.done();
+    assert!(matches!(p.flow.stage(), Stage::Idle));
+    p.flow
+        .queue(&mut *p.backend, ActivityId::of(DUEL), car.id)
+        .expect("queues again");
+    let start = Instant::now();
+    while !matches!(
+        block_on(store.ticket(s)).expect("ticket"),
+        TicketStatus::Queued { .. }
+    ) {
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "not in the queue"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    eprintln!(
+        "{}: salvaged a tyre, repaired another from {before:?} to 1000, queued again",
+        p.name
+    );
+    p.flow.cancel(&mut *p.backend).expect("leaves the queue");
+}
+
 #[test]
 fn two_players_queue_play_a_duel_and_get_results_and_drops() {
     let dir = std::env::temp_dir().join(format!("fate-match-loop-{}", std::process::id()));
@@ -233,6 +279,12 @@ fn two_players_queue_play_a_duel_and_get_results_and_drops() {
         }
     });
     assert_eq!(delivered.len(), 1, "one report");
+    let ada = block_on(store.sign_in(Credential::Dev {
+        subject: "Ada".into(),
+        display_name: "Ada".into(),
+    }))
+    .expect("signs in again");
+    repair_and_queue_again(&*store, &ada, &mut players[0]);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -288,16 +340,23 @@ fn the_loop_on_spacetimedb() {
             Some((url.clone(), db.clone())),
         )],
     );
+    let tokens = Arc::new(Mutex::new(vec![None; 2]));
     let mut players: Vec<Player> = ["Ada", "Bo"]
         .iter()
         .enumerate()
         .map(|(i, name)| {
+            let kept = tokens.clone();
             let lobby =
-                SpacetimeLobby::connect(&url, &db, None, &format!("{name} {nonce}"), |_| {})
-                    .expect("connects");
+                SpacetimeLobby::connect(&url, &db, None, &format!("{name} {nonce}"), move |t| {
+                    kept.lock().unwrap()[i] = Some(t.to_string());
+                })
+                .expect("connects");
             Player::queue(name, Box::new(lobby), u128::from(nonce) * 4 + i as u128)
         })
         .collect();
     play(&mut o, &mut players, files.cert_hash, || {});
+    let token = tokens.lock().unwrap()[0].clone().expect("Ada's token");
+    let ada = block_on(store.sign_in(Credential::Token(token))).expect("signs in again");
+    repair_and_queue_again(&*store, &ada, &mut players[0]);
     let _ = std::fs::remove_dir_all(&dir);
 }
