@@ -4,7 +4,7 @@
 
 /// Lines `demo.rs` may have. Lower it when a split shrinks the file; raise it
 /// only with a reason in the PR.
-const MAX_LINES: usize = 1_300;
+const MAX_LINES: usize = 700;
 
 #[test]
 fn demo_rs_does_not_grow_back() {
