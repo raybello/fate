@@ -178,6 +178,23 @@ pub enum Event {
     /// S2C: what the activity's HUD shows (FATE-63), when it changes and
     /// to a client that starts again from a full snapshot. Protocol 4.
     ActivityState(Box<crate::activity::ActivityState>),
+    /// S2C: a player drives their own vehicle (FATE-60). Each client puts it
+    /// in place of the vehicle its scene gave the slot
+    /// (`fate_game::match_vehicle`). They come in the server's order and
+    /// before anything else about that vehicle, `JoinAccepted` included.
+    Loadout {
+        /// The player slot.
+        slot: u8,
+        /// The vehicle, its parts and its weapons
+        /// (`fate_game::match_vehicle::encode`).
+        loadout: Vec<u8>,
+    },
+    /// S2C: a line for this player to read, such as why their own vehicle is
+    /// not in the match.
+    Notice {
+        /// The text.
+        text: String,
+    },
 }
 
 fn bincode_cfg() -> impl bincode::config::Config {
@@ -284,7 +301,7 @@ mod tests {
             };
             assert!(check_join(&join, &cfg).is_err(), "protocol {old}");
         }
-        assert_eq!(PROTOCOL_VERSION, 5);
+        assert_eq!(PROTOCOL_VERSION, 6);
     }
 
     #[test]
@@ -307,6 +324,21 @@ mod tests {
         let b = encode_event(&state);
         assert_eq!(b[0], 17);
         assert_eq!(decode_event(&b).unwrap(), state);
+    }
+
+    #[test]
+    fn version_5_appends_its_events_after_activity_state() {
+        let state = Event::ActivityState(Box::default());
+        assert_eq!(encode_event(&state)[0], 17);
+        let loadout = Event::Loadout {
+            slot: 2,
+            loadout: vec![9],
+        };
+        assert_eq!(encode_event(&loadout), [18, 2, 1, 9]);
+        let notice = Event::Notice { text: "no".into() };
+        assert_eq!(encode_event(&notice), [19, 2, b'n', b'o']);
+        assert_eq!(decode_event(&encode_event(&loadout)).unwrap(), loadout);
+        assert_eq!(decode_event(&encode_event(&notice)).unwrap(), notice);
     }
 
     #[test]

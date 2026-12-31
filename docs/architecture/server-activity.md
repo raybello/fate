@@ -155,7 +155,9 @@ zone's clock ([Scrapyard Brawl](../design/activities/scrapyard-brawl.md#what-the
 | Somebody new joins | Accepted in the lobby and countdown, refused once the match runs |
 | Every slot has been given up | The match closes |
 
-Players from the queue present a [join token](matchmaking.md#join-tokens), which `door` checks.
+Players from the queue present a [join token](matchmaking.md#join-tokens), which `door` checks. It also
+carries their garage vehicle, which the server
+[builds in their slot](matchmaking.md#the-vehicle-a-player-brings) before the match runs.
 
 ## Where things were 200 ms ago
 

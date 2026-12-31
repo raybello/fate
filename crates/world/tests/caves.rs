@@ -8,7 +8,7 @@
 use fate_core::math::I64Vec3;
 use fate_core::{Vec2, Vec3, WorldPos};
 use fate_world::persist::{
-    self, GEN_VERSION, MemoryWorldStore, SaveRules, SavedWorld, WorldKind, WorldStore,
+    self, GEN_VERSION, MemoryWorldStore, SaveRules, SavedWorld, WorldKind, WorldProfile, WorldStore,
 };
 use fate_world::voxel::{SAMPLES, index};
 use fate_world::worldgen::{CAVES_FROM, Generator};
@@ -228,7 +228,7 @@ fn live(source: Generator, cs: &[ChunkCoord], edits: &[Edit]) -> Vec<u64> {
 fn saved_and_reopened(version: u32, cs: &[ChunkCoord], edits: &[Edit]) -> Vec<u64> {
     let mut store = MemoryWorldStore::default();
     let id = store
-        .create_world(SEED, version, WorldKind::PlayerWorld)
+        .create_world(SEED, version, WorldKind::PlayerWorld, WorldProfile::Mission)
         .expect("create");
     let meta = store.world(&id).expect("read").expect("exists");
     let mut w = WorldData::persistent(Box::new(Generator::new(SEED)), SavedWorld::new(meta));
@@ -293,7 +293,7 @@ fn attaching_a_version_1_save_rebuilds_the_loaded_chunks_without_caves() {
     }
     let mut store = MemoryWorldStore::default();
     let id = store
-        .create_world(SEED, 1, WorldKind::PlayerWorld)
+        .create_world(SEED, 1, WorldKind::PlayerWorld, WorldProfile::Mission)
         .expect("create");
     let rebuilt = w
         .attach_save(SavedWorld::open(&mut store, &id).expect("open"))
@@ -313,7 +313,12 @@ fn attaching_a_version_1_save_rebuilds_the_loaded_chunks_without_caves() {
 fn a_world_from_a_newer_generator_is_refused() {
     let mut store = MemoryWorldStore::default();
     let id = store
-        .create_world(SEED, GEN_VERSION + 1, WorldKind::PlayerWorld)
+        .create_world(
+            SEED,
+            GEN_VERSION + 1,
+            WorldKind::PlayerWorld,
+            WorldProfile::Mission,
+        )
         .expect("create");
     assert!(matches!(
         SavedWorld::open(&mut store, &id),
@@ -340,7 +345,7 @@ fn residency_forgets_the_layers_of_the_version_it_left() {
     r.update_sync(&mut w, focus(0.0));
     let mut store = MemoryWorldStore::default();
     let id = store
-        .create_world(SEED, 1, WorldKind::PlayerWorld)
+        .create_world(SEED, 1, WorldKind::PlayerWorld, WorldProfile::Mission)
         .expect("create");
     w.attach_save(SavedWorld::open(&mut store, &id).expect("open"));
     r.forget_layers();

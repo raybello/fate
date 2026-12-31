@@ -31,6 +31,7 @@ pub mod join;
 pub mod lag_comp;
 pub mod lod;
 pub mod loot;
+pub mod match_vehicle;
 pub mod meta_bridge;
 pub mod mission;
 pub mod objective_cues;

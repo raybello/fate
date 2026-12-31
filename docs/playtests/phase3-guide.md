@@ -68,8 +68,8 @@ Everyone must run **the same build as the host**; a different one is refused whe
 
 If you drop out, you have 30 seconds to get back to the same place in the match.
 
-!!! note "Your own vehicle is not the one you drive yet"
-    Everyone drives a stock pickup in this build. In Brawl, the vehicle you **chose** is still the one at stake: if you are wrecked, it is wrecked for good, and comes back as parts.
+!!! note "You drive the vehicle you chose"
+    It comes with its own parts and weapons. If it cannot play, a message says why and you drive a stock vehicle; in Brawl that happens to any vehicle without a weapon, the starter pickup included. In Brawl, your own vehicle is at stake: if you are wrecked in it, it is wrecked for good, and comes back as parts.
 
 Driving, camera and the other controls are on [Playtest](../guides/playtest.md#controls).
 

@@ -138,6 +138,14 @@ pub fn freeze_remote_vehicles(
     freeze_vehicles(world, |e| e != own)
 }
 
+/// Freezes vehicle `e` alone: one built after the others were frozen
+/// ([`crate::match_vehicle`]). Returns its part offsets.
+pub fn freeze_vehicle(world: &mut World, e: Entity) -> Vec<RemotePartOffset> {
+    freeze_vehicles(world, |x| x == e)
+        .remove(&e)
+        .unwrap_or_default()
+}
+
 /// [`freeze_remote_vehicles`] for the vehicles `which` picks, none of them
 /// frozen already: after a respawn, a player's fresh vehicle, or the wreck
 /// this client no longer drives. Parts that came off are debris and stay.

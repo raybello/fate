@@ -11,10 +11,12 @@ use crate::entity::NetId;
 
 /// Protocol version, sent in Join (2: `Input::view_tick`, `Event::MatchPhase`;
 /// 3: `Event::WorldState`; 4: `Event::ActivityState`, appended, so every older
-/// event keeps its bytes; 5: the world in `Event::WorldState` names its terrain
-/// colliders and soil clumps). Bump it on any change to the layouts in this crate;
-/// the data in `data/net.ron` is covered by the build hash.
-pub const PROTOCOL_VERSION: u16 = 5;
+/// event keeps its bytes; 5: `Event::Loadout` and `Event::Notice`, appended
+/// after it; 6: `Event::Spawn` says where the vehicle is, and the world in
+/// `Event::WorldState` names its terrain colliders and soil clumps). Bump it
+/// on any change to the layouts in this crate; the data in `data/net.ron` is
+/// covered by the build hash.
+pub const PROTOCOL_VERSION: u16 = 6;
 
 /// A message that bit-packs itself, optionally as a delta against a
 /// baseline of the same type (spec 07b §1, FATE-54).

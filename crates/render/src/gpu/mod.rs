@@ -89,6 +89,8 @@ struct Globals {
     splits: [f32; 4],
     shadow: [f32; 4],
     viewport: [f32; 4],
+    /// See-through circles (FATE-158): centre px, radius px, strength.
+    cut: [[f32; 4]; 2],
 }
 
 #[repr(C)]

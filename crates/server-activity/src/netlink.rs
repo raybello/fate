@@ -7,6 +7,8 @@
 //!   join token the [`Door`] turns away (FATE-60); otherwise the server hears
 //!   [`LinkEvent::Join`]. With no door, for development, any bytes are good
 //!   and name the player.
+//! - **Vehicles**: the vehicles players brought go to every client in order,
+//!   before anything else about them ([`Event::Loadout`]).
 //! - **Inputs**: each `Input` datagram becomes an [`InputPacket`] with the
 //!   client's view tick and the link's RTT (lag compensation, FATE-59).
 //!   Pings are answered with `TimeSync` at once.
@@ -38,7 +40,7 @@ use fate_transport::Incoming;
 use fate_transport::native::{Outbox, Server, ServerEvent, ServerOptions};
 
 use crate::door::Door;
-use crate::link::{ConnId, InputPacket, Link, LinkEvent, Reply, Snapshot, Traffic};
+use crate::link::{ConnId, InputPacket, Link, LinkEvent, Reply, SlotLoadout, Snapshot, Traffic};
 use crate::session::{Pass, Refusal};
 
 /// Datagrams kept for a connection whose snapshot is still being written.
@@ -63,6 +65,10 @@ struct Conn {
     own_vel: Option<fate_core::Vec3>,
     /// Joined after the match started, and still waiting for the world.
     needs_world: bool,
+    /// How many of the snapshot's loadouts it has been sent.
+    loadouts: usize,
+    /// For its player, once it is in.
+    notice: Option<String>,
     /// The activity record generation this client holds (0: none).
     activity_sent: u64,
     /// The last snapshot this client got was full.
@@ -169,6 +175,8 @@ pub struct NetLink {
     pub seed: u64,
     /// Each vehicle's parts as last sent: (attached, health share).
     parts: BTreeMap<u32, Vec<(bool, f32)>>,
+    /// How many of the snapshot's loadouts `parts` knows of.
+    loadouts: usize,
 }
 
 impl NetLink {
@@ -197,6 +205,7 @@ impl NetLink {
             activity: String::new(),
             seed: 0,
             parts: BTreeMap::new(),
+            loadouts: 0,
         })
     }
 
@@ -291,6 +300,24 @@ impl NetLink {
         }
     }
 
+    /// Sends client `id` the players' vehicles it has not been told of. They
+    /// go before anything about those vehicles, `JoinAccepted` included.
+    fn send_loadouts(&mut self, id: u64, all: &[SlotLoadout]) {
+        let Some(c) = self.conns.get_mut(&id) else {
+            return;
+        };
+        for l in all.iter().skip(c.loadouts) {
+            self.server.send_reliable(
+                id,
+                &Event::Loadout {
+                    slot: l.slot as u8,
+                    loadout: fate_game::match_vehicle::encode(&l.loadout),
+                },
+            );
+        }
+        c.loadouts = all.len();
+    }
+
     fn accept(&mut self, id: u64, joined: crate::session::Joined, own: NetId) {
         if let Some(c) = self.conns.get_mut(&id) {
             c.slot = Some(joined.slot);
@@ -306,6 +333,9 @@ impl NetLink {
                 activity_cfg: self.activity.clone(),
             },
         );
+        if let Some(text) = self.conns.get_mut(&id).and_then(|c| c.notice.take()) {
+            self.server.send_reliable(id, &Event::Notice { text });
+        }
     }
 }
 
@@ -385,6 +415,8 @@ impl Link for NetLink {
                             phase_sent: None,
                             own_vel: None,
                             needs_world: false,
+                            loadouts: 0,
+                            notice: None,
                             activity_sent: 0,
                             was_full: Arc::default(),
                             full_sent: Arc::default(),
@@ -423,6 +455,11 @@ impl Link for NetLink {
                     c.pending = Some(j);
                 }
             }
+            Reply::Notice(text) => {
+                if let Some(c) = self.conns.get_mut(&conn.0) {
+                    c.notice = Some(text);
+                }
+            }
             Reply::Refused(r) => {
                 let why = match r {
                     Refusal::Full => KickReason::Full,
@@ -436,6 +473,22 @@ impl Link for NetLink {
 
     fn send(&mut self, snap: &Arc<Snapshot>) {
         self.tick = snap.tick;
+        // The vehicles players brought. Theirs start from their own parts.
+        for l in snap.loadouts.iter().skip(self.loadouts) {
+            if let Some(r) = snap.replicas.iter().find(|r| driver(r) == Some(l.slot)) {
+                self.parts.remove(&r.id.0);
+            }
+        }
+        self.loadouts = snap.loadouts.len();
+        let playing: Vec<u64> = self
+            .conns
+            .iter()
+            .filter(|(_, c)| c.slot.is_some() && c.loadouts < snap.loadouts.len())
+            .map(|(id, _)| *id)
+            .collect();
+        for id in playing {
+            self.send_loadouts(id, &snap.loadouts);
+        }
         // Accept the joins waiting for their vehicle's id.
         let pending: Vec<(u64, crate::session::Joined)> = self
             .conns
@@ -444,6 +497,7 @@ impl Link for NetLink {
             .collect();
         for (id, j) in pending {
             if let Some(r) = snap.replicas.iter().find(|r| driver(r) == Some(j.slot)) {
+                self.send_loadouts(id, &snap.loadouts);
                 self.accept(id, j, NetId(r.id.0));
                 if snap.phase.playing()
                     && let Some(c) = self.conns.get_mut(&id)
@@ -697,6 +751,7 @@ mod tests {
             hits: Vec::new(),
             wrecked: Vec::new(),
             world: None,
+            loadouts: Default::default(),
             activity: Arc::default(),
         }));
         assert_eq!(link.traffic().snapshots_skipped, 1);

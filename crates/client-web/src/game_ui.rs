@@ -840,6 +840,12 @@ impl GameUi {
         cinema.skip_button = if self.input.using_pad { "X" } else { "E" }.into();
         let show_hud = self.show_hud && self.playing() && cinema.letterbox < 0.05;
         let show_cinema = self.show_hud && self.playing();
+        // What the activity server tells this player (FATE-60).
+        if let Some(net) = demo.net.as_mut() {
+            for text in net.play.take_notices() {
+                self.notice(&text);
+            }
+        }
         #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
         let mut replay_events = Vec::new();
         let mut out = ctx.run_pass(raw, |ctx| {

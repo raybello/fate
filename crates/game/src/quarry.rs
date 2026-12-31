@@ -79,6 +79,8 @@ pub struct QuarryWaves {
     pub wasp_share: f32,
     /// The ring around a nest the wave spawns on, m.
     pub spawn_radius_m: f32,
+    /// The HUD warns of a wave this long before it, s (FATE-63).
+    pub warn_s: f32,
 }
 
 /// The pickup's mining tool.
@@ -232,6 +234,9 @@ impl QuarryDef {
         }
         if !(0.0..=1.0).contains(&self.waves.wasp_share) {
             return Err("quarry: wasp_share must be in 0..=1".into());
+        }
+        if !(0.0..=self.waves.every_s).contains(&self.waves.warn_s) {
+            return Err("quarry: warn_s must be in 0..=every_s".into());
         }
         if self.tool.every_ticks == 0 || self.edits_per_tick == 0 {
             return Err("quarry: tool.every_ticks and edits_per_tick must be 1 or more".into());
