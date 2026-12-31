@@ -399,6 +399,7 @@ pub fn vehicle_pressers(app: &fate_core::App) -> Vec<fate_render::press::Presser
             out.push(Presser {
                 pos: t.pos - Vec3::Y * w.radius,
                 radius: w.radius * p.wheel_scale,
+                trail: true,
             });
             wheels.push((t.pos, w.left));
         }
@@ -415,6 +416,7 @@ pub fn vehicle_pressers(app: &fate_core::App) -> Vec<fate_render::press::Presser
             out.push(Presser {
                 pos: centre,
                 radius: 0.5 * (l - r).length() * p.body_scale,
+                trail: false,
             });
         }
     }

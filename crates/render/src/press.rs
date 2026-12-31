@@ -12,7 +12,7 @@ use glam::{Vec2, Vec3};
 use serde::Deserialize;
 
 /// Most circles the shader reads.
-pub const MAX_PRESS: usize = 32;
+pub const MAX_PRESS: usize = 48;
 
 /// Most remembered circles kept (older ones go first).
 const MAX_HISTORY: usize = 512;
@@ -24,6 +24,10 @@ pub struct Presser {
     pub pos: Vec3,
     /// Radius, m.
     pub radius: f32,
+    /// Remembered behind a moving vehicle (wheels); `false` presses only
+    /// while it is there (the body, which rides over what its wheels
+    /// already pressed).
+    pub trail: bool,
 }
 
 /// `data/motion.ron`'s `press`.
@@ -94,6 +98,8 @@ impl MotionParams {
 /// ones.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct PressState {
+    /// Off: nothing reaches the shader (captures and frame-time A/B).
+    pub off: bool,
     live: Vec<Presser>,
     /// (circle, renderer time it was remembered).
     history: std::collections::VecDeque<(Presser, f32)>,
@@ -120,8 +126,20 @@ impl PressState {
             .is_none_or(|t| time - t >= p.sample_s || time < t)
         {
             self.last_sample = Some(time);
-            for c in circles {
-                self.history.push_back((*c, time));
+            let recent = self.history.len().saturating_sub(4 * circles.len().max(1));
+            for c in circles.iter().filter(|c| c.trail) {
+                // A wheel that has not moved refreshes where it was instead
+                // of stacking copies, which would crowd the trail out of the
+                // shader's slots.
+                let same = self
+                    .history
+                    .range_mut(recent..)
+                    .rev()
+                    .find(|(h, _)| (h.pos - c.pos).length() < 0.3 * c.radius.max(h.radius));
+                match same {
+                    Some(h) => h.1 = time,
+                    None => self.history.push_back((*c, time)),
+                }
             }
         }
         while self
@@ -150,7 +168,9 @@ impl PressState {
                     .filter(|(_, t)| time - t >= 0.5 * p.sample_s)
                     .map(|(c, t)| (1.0 - (time - t) / p.recover_s, *c)),
             )
-            .filter(|(s, c)| *s > 0.0 && (flat(c.pos) - e).length() < p.reach_m + c.radius)
+            .filter(|(s, c)| {
+                !self.off && *s > 0.0 && (flat(c.pos) - e).length() < p.reach_m + c.radius
+            })
             .map(|(s, c)| ((flat(c.pos) - e).length_squared(), c, s))
             .collect();
         all.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -185,6 +205,7 @@ mod tests {
         Presser {
             pos: Vec3::new(x, 0.0, z),
             radius: 0.5,
+            trail: true,
         }
     }
 
@@ -223,6 +244,18 @@ mod tests {
         // Stopped pressing: everything is gone after recover_s.
         s.set(&[], t + p.recover_s + 0.1);
         assert_eq!(s.raw(Vec3::ZERO, t + p.recover_s + 0.1).params[3], 0.0);
+    }
+
+    #[test]
+    fn a_parked_wheel_does_not_stack_copies() {
+        let mut s = PressState::default();
+        let mut t = 0.0;
+        for _ in 0..600 {
+            s.set(&[at(3.0, 0.0), at(4.0, 2.0)], t);
+            t += 1.0 / 60.0;
+        }
+        assert_eq!(s.history.len(), 2);
+        assert!(s.history.iter().all(|(_, h)| t - h < 0.5));
     }
 
     #[test]

@@ -133,7 +133,7 @@ fn lit_vs(v: Vertex, i: Instance) -> VsOut {
 
 // How far a plant's vertex at world `p`, `h` m above the plant's base, is
 // pushed by the vehicles pressing the foliage (FATE-128 motion): down and
-// out from the nearest circles, full inside half a circle's radius and
+// out from the nearest circles, full inside 70 % of a circle's radius and
 // fading to nothing half the vertex's height outside it (so a tall bush
 // leans away before the wheel reaches it). w: how pressed (0..1).
 fn press_offset(p: vec3<f32>, h: f32) -> vec4<f32> {
@@ -149,7 +149,7 @@ fn press_offset(p: vec3<f32>, h: f32) -> vec4<f32> {
         let c = g.press[j];
         let v = p.xz - c.xy;
         let d = length(v);
-        let a = c.w * (1.0 - smoothstep(c.z * 0.5, c.z + h * 0.5, d));
+        let a = c.w * (1.0 - smoothstep(c.z * 0.7, c.z + h * 0.5, d));
         if a > 0.0 {
             k = max(k, a);
             if d > 1e-3 {

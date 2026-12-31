@@ -1025,6 +1025,13 @@ impl Renderer {
         self.press.set(circles, self.time);
     }
 
+    /// Turns the vehicles' pressing of the foliage on or off (on by
+    /// default), for captures and frame-time comparisons. Read when a frame
+    /// renders.
+    pub fn set_foliage_press(&mut self, on: bool) {
+        self.press.off = !on;
+    }
+
     /// Emits a burst of particles now.
     pub fn emit_particles(&mut self, b: &ParticleBurst) {
         let i = match b.blend {

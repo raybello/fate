@@ -200,7 +200,7 @@ pub fn run(out: &Path) -> Result<()> {
     let start = [11.0f32, -11.0, 8.0, -8.0, 14.0, -14.0]
         .into_iter()
         .map(|o| car + sd * o - fwd * 12.0)
-        .find(|a| path_clear(&g, fp, Vec2::new(a.x, a.z), dir, 30.0))
+        .find(|a| path_clear(&g, fp, Vec2::new(a.x, a.z), dir, 45.0))
         .context("a clear path through the grass")?;
     let start = Vec3::new(start.x, g.column(start.x, start.z).height, start.z);
     settle(&mut r, &mut d, start, dir, 120)?;
@@ -209,9 +209,9 @@ pub fn run(out: &Path) -> Result<()> {
         car: start,
         heading: dir,
         target: start,
-        from: (-side + dir * 0.5).normalize(),
-        distance: 9.0,
-        pitch: 0.3,
+        from: (-side * 0.9 - dir * 0.35).normalize(),
+        distance: 11.0,
+        pitch: 0.55,
     };
     aim(&mut d, &drive);
     for _ in 0..30 {
@@ -222,20 +222,83 @@ pub fn run(out: &Path) -> Result<()> {
     // grass is seen bending at the wheels and standing up behind.
     record(&mut r, &mut d, &out.join("press-drive.gif"), 300, |d, k| {
         let s = d.app.world.resource::<Physics>().world.body_state(root);
-        d.orbit.target = s.pos + fwd * 2.5;
+        d.orbit.target = s.pos - fwd * 2.0;
         if k % 60 == 0 {
             println!("press: frame {k} pickup at {:.1?}", s.pos);
         }
         d.app.world.insert_resource(LiveInput(InputFrame {
-            throttle: InputFrame::axis(if k < 210 { 0.4 } else { 0.0 }),
-            brake: if k < 210 { 0 } else { 255 },
+            throttle: InputFrame::axis(0.75),
+
             ..Default::default()
         }));
     })?;
+    // The same frame with and without the press.
     let f = d.frame(&mut r, fate_core::DT_F64, "");
     let img = r.capture(f);
     let png = out.join("press-drive.png");
     crate::save_png(&png, &img)?;
     println!("wrote {}", png.display());
+    r.set_foliage_press(false);
+    let f = d.frame(&mut r, fate_core::DT_F64, "");
+    let off = r.capture(f);
+    r.set_foliage_press(true);
+    let png = out.join("press-off.png");
+    crate::save_png(&png, &off)?;
+    let moved = img
+        .rgba
+        .chunks(4)
+        .zip(off.rgba.chunks(4))
+        .filter(|(a, b)| a.iter().zip(*b).any(|(x, y)| x.abs_diff(*y) > 24))
+        .count();
+    println!(
+        "wrote {}: {moved} pixels differ from the pressed frame",
+        png.display()
+    );
+    // What pressing costs at its worst, a pickup driving through grass with
+    // its trail: the GPU time of frames rendered with and without it,
+    // alternating in blocks, so both see the same load.
+    settle(&mut r, &mut d, start, dir, 60)?;
+    let (mut on, mut off) = (Vec::new(), Vec::new());
+    for k in 0..720u32 {
+        d.app.world.insert_resource(LiveInput(InputFrame {
+            throttle: InputFrame::axis(0.75),
+            ..Default::default()
+        }));
+        let s = d.app.world.resource::<Physics>().world.body_state(root);
+        d.orbit.target = s.pos - fwd * 2.0;
+        // Blocks of ten frames each way: the GPU timer reports a frame or
+        // two late, so the first three of each block are left out.
+        let pressed = (k / 10) % 2 == 0;
+        r.set_foliage_press(pressed);
+        let f = d.frame(&mut r, fate_core::DT_F64, "");
+        r.render_offscreen(f);
+        r.wait_idle();
+        if k >= 120
+            && k % 10 >= 3
+            && let Some(ms) = r.stats().gpu_total_ms()
+        {
+            if pressed {
+                on.push(ms);
+            } else {
+                off.push(ms);
+            }
+        }
+    }
+    r.set_foliage_press(true);
+    let med = |v: &mut Vec<f32>| {
+        v.sort_by(f32::total_cmp);
+        v.get(v.len() / 2).copied().unwrap_or(0.0)
+    };
+    let p99 = |v: &Vec<f32>| v.get(v.len() * 99 / 100).copied().unwrap_or(0.0);
+    let (m_on, m_off) = (med(&mut on), med(&mut off));
+    let json = format!(
+        "{{\"frames\":{},\"gpu_p50_on_ms\":{m_on:.3},\"gpu_p50_off_ms\":{m_off:.3},\"gpu_p99_on_ms\":{:.3},\"gpu_p99_off_ms\":{:.3},\"adapter\":\"{}\"}}",
+        on.len() + off.len(),
+        p99(&on),
+        p99(&off),
+        r.adapter_name().replace('"', "'"),
+    );
+    std::fs::write(out.join("press-gpu.json"), &json)?;
+    println!("press gpu: {json}");
     Ok(())
 }
