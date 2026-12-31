@@ -685,10 +685,10 @@ out:
   there: a free-rolling prop (the bus chassis) on springs no longer has a
   sphere sunk into the ground to stop its last creep.
 - **Throttle against the travel brakes** (playtest finding 11): above 1 m/s
-  backwards, W brakes to a stop and then the gearbox engages first (and S
+  backwards, W puts the gearbox in first and brakes to a stop (and reverse
   likewise going forward). Before, W kept reverse and sped the truck up
   backwards. `tests/direction_change.rs` reverses for 3 s, then holds W:
-  from −10.1 m/s it stops in 1 s, is in first at 4.5 s and does 16.5 m/s
+  from −10.1 m/s it is in first at once, stops in 1.2 s and does 16.9 m/s
   at 9.75 s. The mission autoplay's three-point turns hit exactly this.
 - The mission autoplay's driver judges speed by ground speed, and keeps a
   skirting waypoint until it passes it: in a slide the forward component
@@ -722,8 +722,8 @@ out:
       rear, from 3,000 at the front only), so the skidpad holds 0.83 g on the
       physical load.
     - **Throttle against the travel brakes** (playtest finding 11, in the
-      same code): W while rolling backwards stops the truck, then engages
-      first.
+      same code): W while rolling backwards takes first and stops the
+      truck.
     - **The semi's drive axles are rated for the kingpin load.**
 
 ## Drivetrain
@@ -794,7 +794,15 @@ not one it would leave again at once, or when the engine would lug below
 $1.1\times$ idle; never into a gear above $0.92\times$ redline. It reads the
 slowest wheel, so a spinning wheel does not shift it, and it holds a gear
 for at least 1 s. In manual mode the shift buttons move one gear per press.
-Asking for reverse below a walking pace selects reverse.
+The pedal held decides the direction at any speed: the throttle means first,
+the reverse pedal means reverse. While the vehicle rolls against the pedal
+faster than 1 m/s, the brakes help. The box used to wait for the wheels to
+slow down. Pinned against a wall with its wheels spinning, a truck kept first
+and the reverse pedal drove it into the wall. Rolled back on a 20° slope at
+full throttle, it hunted between reverse and first and crept down at 1 m/s;
+now it goes uphill after 1.5 s (`tests/direction_change.rs`). The S key is one
+pedal for both: the client sends it as the brake, or as reverse below 0.8 m/s
+when W is not held ([UI](ui.md)).
 
 *Worked example:* the pickup (redline 6,500 rpm) at 20% throttle shifts up
 at $6{,}500\,(0.30 + 0.62 \times 0.2) = 2{,}756$ rpm. First gear reaches that

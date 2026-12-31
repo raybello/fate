@@ -293,17 +293,45 @@ pub fn part_turn(part: &CachePart, open: f32) -> Quat {
     Quat::from_axis_angle(axis, (part.open_deg * open).to_radians())
 }
 
-/// The server's or the world store's clock (ms since the epoch), which a
-/// player world's host inserts: the server's own clock, or the store's
-/// (`fate_meta::rules::Clock`). Never the client's wall clock. Activity
-/// maps and headless scenes have none, so nothing refills there.
-#[derive(Resource, Clone)]
-pub struct StoreClock(pub std::sync::Arc<dyn fate_meta::rules::Clock>);
+/// The server's or the world store's time (ms since the epoch), read when
+/// the player world attaches its store ([`crate::terrain::attach_world_store`]
+/// asks [`fate_world::persist::WorldStore::now_ms`]) and again at each
+/// flush, and carried forward by the simulation's own ticks between reads:
+/// never the client's wall clock, and the same on every machine replaying
+/// the world. Activity maps and headless scenes have none, so nothing
+/// refills there.
+#[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StoreClock {
+    /// The store's time at `anchor_tick`, ms since the epoch.
+    pub anchor_ms: u64,
+    /// The tick the store's time was read.
+    pub anchor_tick: u32,
+}
 
 impl StoreClock {
-    /// Now, ms since the epoch.
-    pub fn now_ms(&self) -> u64 {
-        self.0.now_ms()
+    /// The store said `ms` at tick `tick`.
+    pub fn at(ms: u64, tick: u32) -> Self {
+        Self {
+            anchor_ms: ms,
+            anchor_tick: tick,
+        }
+    }
+
+    /// The store's time at tick `tick`: the last reading plus the ticks
+    /// since (60 a second).
+    pub fn now_ms(&self, tick: u32) -> u64 {
+        let ticks = u64::from(tick.saturating_sub(self.anchor_tick));
+        self.anchor_ms + ticks * 1000 / u64::from(fate_core::TICK_HZ)
+    }
+}
+
+/// Reads the store's time into [`StoreClock`] (a player world, on attach
+/// and on each flush). A store without a clock (a local file store) leaves
+/// it as it was.
+pub fn read_store_clock(world: &mut World, store: &mut dyn fate_world::persist::WorldStore) {
+    if let Some(ms) = store.now_ms() {
+        let tick = world.get_resource::<fate_core::Tick>().map_or(0, |t| t.0);
+        world.insert_resource(StoreClock::at(ms, tick));
     }
 }
 
@@ -381,7 +409,8 @@ fn refill_ms(refill_s: f32) -> u64 {
 /// clock's time (then it is forgotten and spawns full).
 pub fn install(world: &mut World, f: &AreasFile, caches: &[CachePlacement]) {
     world.init_resource::<LootedCaches>();
-    let now = world.get_resource::<StoreClock>().map(StoreClock::now_ms);
+    let tick = world.get_resource::<fate_core::Tick>().map_or(0, |t| t.0);
+    let now = world.get_resource::<StoreClock>().map(|c| c.now_ms(tick));
     if let Some(now) = now {
         world
             .resource_mut::<LootedCaches>()
@@ -411,13 +440,14 @@ pub fn install(world: &mut World, f: &AreasFile, caches: &[CachePlacement]) {
 /// Notes every newly emptied cache in [`LootedCaches`] with the store
 /// clock's time (0 without one: an activity map, which never refills).
 pub fn note_looted(
+    tick: Res<fate_core::Tick>,
     q: Query<(&Cache, &SalvageNode)>,
     clock: Option<Res<StoreClock>>,
     mut looted: ResMut<LootedCaches>,
 ) {
     for (c, n) in &q {
         if n.left() == 0 && !looted.emptied.contains_key(&c.id) {
-            let at = clock.as_ref().map_or(0, |k| k.now_ms());
+            let at = clock.as_ref().map_or(0, |k| k.now_ms(tick.0));
             looted.emptied.insert(c.id, at);
         }
     }
@@ -436,7 +466,7 @@ pub fn refill_caches(
     if !looted.persist || looted.emptied.is_empty() || !tick.0.is_multiple_of(60) {
         return;
     }
-    let due = looted.refill(clock.now_ms(), caches().refill_s);
+    let due = looted.refill(clock.now_ms(tick.0), caches().refill_s);
     if due.is_empty() {
         return;
     }

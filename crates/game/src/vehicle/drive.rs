@@ -3,26 +3,18 @@
 
 use super::*;
 
-/// Speed along the frame's forward axis above which the throttle asked for
-/// the other way brakes instead of driving, m/s: the drivetrain changes
-/// between reverse and first only below it (playtest finding 11).
+/// Rolling against the pedal held faster than this along the frame's
+/// forward axis, the vehicle brakes as well, m/s.
 const AGAINST_TRAVEL_MPS: f32 = 1.0;
 
-/// The controls for a vehicle moving at `forward_mps` along its nose: a
-/// throttle for the other direction brakes to a stop first, then the
-/// gearbox changes direction (forward throttle while rolling backwards used
-/// to keep reverse and speed the truck up backwards).
+/// The controls for a vehicle moving at `forward_mps` along its nose:
+/// rolling against the pedal held, the brakes help the drive torque to stop
+/// it (playtest finding 11). The gearbox is in the pedal's direction all the
+/// while, so it pulls away as soon as the brakes let go.
 fn against_travel(mut c: VehicleController, forward_mps: f32) -> VehicleController {
-    let opposed = if c.reverse {
-        forward_mps > AGAINST_TRAVEL_MPS
-    } else {
-        forward_mps < -AGAINST_TRAVEL_MPS
-    };
-    if opposed && c.throttle > 0.0 {
+    let along = if c.reverse { -forward_mps } else { forward_mps };
+    if along < -AGAINST_TRAVEL_MPS {
         c.brake = c.brake.max(c.throttle);
-        c.throttle = 0.0;
-        // Keep the gear the vehicle is rolling in until it is slow.
-        c.reverse = forward_mps < 0.0;
     }
     c
 }
@@ -60,7 +52,8 @@ fn step_drivetrain(
         }
     }
     let fx = entry.effects;
-    let speed_kmh = forward_speed(world, entry).abs() * 3.6;
+    let forward_mps = forward_speed(world, entry);
+    let speed_kmh = forward_mps.abs() * 3.6;
     if let Some((def, dt_state)) = &mut entry.drivetrain {
         let throttle = if fx.engine_dead {
             0.0
@@ -76,6 +69,7 @@ fn step_drivetrain(
             } else {
                 c.reverse
             },
+            forward_mps,
             manual: c.manual || fx.gear_stuck,
             shift_up: c.shift_up && !fx.gear_stuck,
             shift_down: c.shift_down && !fx.gear_stuck,
@@ -460,10 +454,7 @@ pub fn apply_vehicle_controls(
             );
         }
         if p.world.body_exists(entry.assembly.root) {
-            let controls = against_travel(
-                q.get(entry.entity).map(|(c, _, _)| *c).unwrap_or_default(),
-                forward_speed(&p.world, entry),
-            );
+            let controls = q.get(entry.entity).map(|(c, _, _)| *c).unwrap_or_default();
             step_drivetrain(&mut p.world, entry, controls, dt);
             // The power cell: grid-point charging and the readout (FATE-97).
             if let Some(ps) = power.as_deref_mut() {

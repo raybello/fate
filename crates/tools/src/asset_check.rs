@@ -304,10 +304,8 @@ pub fn check_meshes(root: &Path, budgets: &AssetBudgets) -> Vec<(String, MeshRev
                 .to_string_lossy()
                 .to_string();
             let lods = ModelLods::builtin();
-            (
-                rel,
-                review(&glb, &budgets.class(class), lods.class(class), lods),
-            )
+            let steps = lods.steps(&rel);
+            (rel, review(&glb, &budgets.class(class), &steps, lods))
         })
         .collect()
 }

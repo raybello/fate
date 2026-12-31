@@ -44,14 +44,16 @@ pub struct GlbModel {
 
 impl GlbModel {
     /// Gives every mesh's LODs their switch distances: `steps` is the
-    /// asset class's list (`fate_core::lods`). Without this call the full
+    /// asset class's list (`fate_core::lods`), and `far` the level number of
+    /// a structure's far version, if it has one. Without this call the full
     /// meshes draw at any distance.
-    pub fn set_lod_distances(&mut self, steps: &[fate_core::lods::LodStep]) {
+    pub fn set_lod_distances(&mut self, steps: &[fate_core::lods::LodStep], far: Option<u8>) {
         for (m, _) in self.nodes.values_mut().flat_map(|n| &mut n.primitives) {
             for l in &mut m.lods {
                 l.distance_m = steps
                     .get(usize::from(l.level) - 1)
                     .map_or(f32::INFINITY, |s| s.distance_m);
+                l.far = far == Some(l.level);
             }
         }
     }
@@ -242,6 +244,7 @@ fn read_lods(
             indices,
             deviation_m: l.deviation_m,
             distance_m: f32::INFINITY,
+            far: false,
         });
     }
     Ok(())
@@ -521,7 +524,7 @@ mod tests {
             assert!(l.iter().all(|l| l.distance_m == f32::INFINITY), "{n}");
         }
         let steps = fate_core::lods::ModelLods::builtin().for_path(rel);
-        m.set_lod_distances(steps);
+        m.set_lod_distances(steps, None);
         for (name, node) in &m.nodes {
             for (p, _) in &node.primitives {
                 assert_eq!(p.normals.len(), p.positions.len(), "{name}");

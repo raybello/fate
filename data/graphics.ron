@@ -20,12 +20,17 @@
 //   them that is (they have no colliders).
 // - grass_distance_m, grass_density: how far grass tufts are drawn (0: off)
 //   and the share of them that is; they fade out over the last 30 %.
+// - structure_far_m: from how far a placed structure (the camp, garage, pump
+//   stations, tunnel portals, large props: `far_models` in
+//   data/model_lods.ron) draws as its far version (FATE-128).
+// - structure_draw_m: how far those structures are drawn; never past the far
+//   ground (LOD 3 reaches 1,024 m, data/residency.ron).
 (
     version: 1,
     presets: [
-        (id: Low,    shadow_size: 1024, cascades: 1, shadow_distance: 60.0,  terrain_texture: 256, particles: 2048,  decals: 16, bloom: false, fxaa: false, msaa: 1, part_lod_distance: 40.0, lod_distance_scale: 0.6, vfx_density: 0.4, foliage_distance_m: 170.0, bush_distance_m: 50.0, bush_density: 0.4, grass_distance_m: 0.0, grass_density: 0.0),
-        (id: Medium, shadow_size: 2048, cascades: 3, shadow_distance: 150.0, terrain_texture: 512, particles: 8192,  decals: 64, bloom: true,  fxaa: true,  msaa: 4, part_lod_distance: 60.0, lod_distance_scale: 1.0, vfx_density: 0.65, foliage_distance_m: 260.0, bush_distance_m: 90.0, bush_density: 0.7, grass_distance_m: 40.0, grass_density: 0.5),
-        (id: High,   shadow_size: 2048, cascades: 4, shadow_distance: 220.0, terrain_texture: 512, particles: 16384, decals: 64, bloom: true,  fxaa: true,  msaa: 4, part_lod_distance: 90.0, lod_distance_scale: 1.5, vfx_density: 1.0, foliage_distance_m: 400.0, bush_distance_m: 140.0, bush_density: 1.0, grass_distance_m: 75.0, grass_density: 1.0),
+        (id: Low,    shadow_size: 1024, cascades: 1, shadow_distance: 60.0,  terrain_texture: 256, particles: 2048,  decals: 16, bloom: false, fxaa: false, msaa: 1, part_lod_distance: 40.0, lod_distance_scale: 0.6, vfx_density: 0.4, foliage_distance_m: 170.0, bush_distance_m: 50.0, bush_density: 0.4, grass_distance_m: 0.0, grass_density: 0.0, structure_far_m: 220.0, structure_draw_m: 700.0),
+        (id: Medium, shadow_size: 2048, cascades: 3, shadow_distance: 150.0, terrain_texture: 512, particles: 8192,  decals: 64, bloom: true,  fxaa: true,  msaa: 4, part_lod_distance: 60.0, lod_distance_scale: 1.0, vfx_density: 0.65, foliage_distance_m: 260.0, bush_distance_m: 90.0, bush_density: 0.7, grass_distance_m: 40.0, grass_density: 0.5, structure_far_m: 320.0, structure_draw_m: 1000.0),
+        (id: High,   shadow_size: 2048, cascades: 4, shadow_distance: 220.0, terrain_texture: 512, particles: 16384, decals: 64, bloom: true,  fxaa: true,  msaa: 4, part_lod_distance: 90.0, lod_distance_scale: 1.5, vfx_density: 1.0, foliage_distance_m: 400.0, bush_distance_m: 140.0, bush_density: 1.0, grass_distance_m: 75.0, grass_density: 1.0, structure_far_m: 450.0, structure_draw_m: 1000.0),
     ],
     // Practical split scheme: 0 is uniform, 1 is logarithmic.
     cascade_lambda: 0.8,
@@ -66,4 +71,8 @@
     // the ground view under the draw and triangle targets and the web held
     // 60 fps (ADR 0015). The web client takes `far=off` to compare.
     far_terrain: true,
+    // A placed structure dithers from one version to its far version across
+    // this share of `structure_far_m`, centred on it, and out across this
+    // share before `structure_draw_m` (FATE-128).
+    structure_fade: 0.1,
 )
