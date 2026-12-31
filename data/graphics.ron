@@ -40,11 +40,11 @@
     cascade_lambda: 0.8,
     webgl2_max_cascades: 2,
     webgl2_max_particles: 4096,
-    // Bloom: luminance above `threshold` (linear, after exposure) glows;
-    // `knee` softens the threshold; `intensity` scales the glow added back.
-    bloom_threshold: 1.0,
+    // Physically-based bloom: threshold-free (`threshold: 0.0`) on HDR with
+    // Karis-average firefly suppression and energy-conserving scatter mix.
+    bloom_threshold: 0.0,
     bloom_knee: 0.5,
-    bloom_intensity: 0.35,
+    bloom_intensity: 0.12,
     // Panel dents (FATE-31): each dent pushes the panel in along its normal by
     // the dent's depth at the centre, easing to nothing at `dent_radius_m`
     // (smoothstep); overlapping dents add up to at most `dent_max_m`.

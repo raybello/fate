@@ -18,6 +18,7 @@ nav:
   - Navigation (navmesh): navigation.md
   - net: net.md
   - render: render.md
+  - "Rendering: post-processing and camera optics": postfx.md
   - Water: water.md
   - VFX: vfx.md
   - Threading: threading.md
