@@ -407,6 +407,58 @@ merged mesh per texture ([instancing and LOD](../architecture/render.md#instanci
 That mesh gets a chain too, joined from its parts' levels. A dented part
 draws its dent mesh, without LODs, until the vehicle merges.
 
+### Far versions of placed structures
+
+The ground draws out to 1,024 m ([render](../architecture/render.md#terrain)),
+and placed structures had nothing to match it: every one drew its usual
+levels at any distance, with a hard switch between them, and kept drawing
+past the end of the ground, where nothing stands under it. FATE-128 gives
+the camp, the garage, the pump stations, the settlement buildings, the
+tunnel portals and the large props (`far_models` in `data/model_lods.ron`)
+a far version, and a draw distance.
+
+- **The far version is one more level from `mesh-opt`**, after the prop
+  levels: 2 % of the triangles, or wherever it would stray 0.5 m, whichever
+  comes first (the `far` row in the table above). It is built, stamped and
+  checked like the others; `asset-check` fails a listed model without it.
+  The 18 models gained 1 to 8 KB each.
+- **It switches at the preset's `structure_far_m`** (`data/graphics.ron`:
+  Low 220 m, Medium 320 m, High 450 m), never before its deviation covers
+  under a pixel, the same rule as every level. A far version that strays
+  1.26 m (the power pylon's lattice) waits until 1,176 m at 1080 pixels,
+  past the draw distance, so the pylon keeps its usual level.
+- **Structures stop at the preset's `structure_draw_m`**: Medium and High
+  1,000 m, where the far ground ends; Low 700 m.
+- **No pops: both switches are dithered.** Across 10 % of the switch
+  distance (`structure_fade`), centred on it, both versions draw with a
+  screen-door dither that splits the pixels between them, and across the
+  10 % before the draw distance the far version dithers out. The dither is
+  interleaved gradient noise on the pixel grid; the two versions use
+  complementary thresholds, so every pixel draws exactly once. The amount
+  rides in the instance's `emissive.w` (−1 − a going out, −2 − a coming in),
+  so the instance stays 112 bytes. Only the version going out casts a
+  shadow.
+- **Instanced as before.** The far version is a range of the same index
+  buffer, so instances of a structure at the same level batch into one
+  draw.
+
+```mermaid
+flowchart LR
+  N["usual levels<br/>(prop chain)"] -->|"structure_far_m ± 5 %<br/>dither"| F["far version"]
+  F -->|"structure_draw_m − 10 %<br/>dither out"| G["not drawn"]
+```
+
+`fate-client-native --structures-capture <dir>` stands 30 m over a hill in
+the world sandbox and looks back over the valley, with one of each listed
+structure on the ground from 150 m to 950 m away. It alternates the far
+versions off and on every frame, so load falls on both alike.
+
+| Far versions off | On |
+| --- | --- |
+| ![Structures with their usual levels](../assets/img/world/fate-128-structures-off.jpg) | ![Structures with their far versions](../assets/img/world/fate-128-structures-on.jpg) |
+
+STRUCTURES_TABLE
+
 ### Results: LOD chains
 
 All 33 models have a chain of three levels. Triangles summed per class (how
