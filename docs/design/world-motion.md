@@ -79,7 +79,33 @@ and a tuft is half a metre tall). Rocks and roadside props are 0: still.
 
 ### Cost
 
-PERF_TABLE
+The wind is a few dozen more ALU instructions per foliage vertex (noise
+for the gust, the bend, the flutter) in the lit and shadow passes, and
+three `vec4`s of uniforms. No CPU work beyond moving the gust offset.
+Measured as five interleaved pairs, main against the wind, on the same
+machine under the same load (an M1 Pro, Medium preset, 1800 frames each);
+the difference is the median of the paired differences, since absolute
+times on a shared machine are not comparable across days.
+
+**Desktop** (`fate-client-native --perf-capture`, 1920 × 1080, Metal):
+
+| Scene | GPU p50 main → wind | GPU p99 | Paired Δ GPU p50 | Paired Δ CPU p50 |
+| --- | --- | --- | --- | --- |
+| World sandbox, day | 6.62 → 6.72 ms | 10.59 → 10.94 ms | +0.09 ms | +0.14 ms (noise: no CPU change) |
+| World sandbox, night | 5.16 → 4.55 ms | 9.92 → 9.45 ms | −0.60 ms (noise) | +0.02 ms |
+| Scrapyard Brawl | 2.89 → 3.93 ms | 7.27 → 7.75 ms | +0.12 ms | −0.08 ms |
+
+**Web** (`scripts/perf-web.mjs`, WebGPU in headless Chromium, 1920 × 1080):
+
+| Scene | Main-thread p50 main → wind | p99 | Frame interval p99 | Missed vsyncs (of 1,680) |
+| --- | --- | --- | --- | --- |
+| World sandbox, day | 10.6 → 10.8 ms | 13.9 → 14.0 ms | 16.7 → 16.7 ms | 1 → 1 |
+| World sandbox, night | 9.7 → 9.7 ms | 13.4 → 13.2 ms | 16.7 → 16.7 ms | 1 → 1 |
+| Scrapyard Brawl | 4.7 → 4.6 ms | 6.5 → 6.5 ms | 16.7 → 16.7 ms | 0 → 0 |
+
+About 0.1 ms of GPU time where the trees and grass are (the sandbox by
+day), inside the 16.7 ms frame on both clients; Brawl has no foliage and
+moves only within noise. The wasm grows by 0.003 MB gzip (7.006 of 7.2).
 
 ### Capturing
 
