@@ -1697,7 +1697,7 @@ fn join_server(renderer: &mut Renderer, args: &Args, addr: &str, token: &[u8]) -
         for i in early {
             match i {
                 fate_transport::Incoming::Event(e) => net.play.on_event(&mut demo.app, &e),
-                fate_transport::Incoming::Datagram(d) => net.play.on_datagram(&mut demo.app, &d, 0),
+                fate_transport::Incoming::Datagram(d) => net.play.on_datagram(&d, 0),
                 fate_transport::Incoming::Closed(c) => net.closed = Some(c),
             }
         }

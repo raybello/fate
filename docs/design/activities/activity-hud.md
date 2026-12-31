@@ -113,11 +113,16 @@ The web row runs the same wasm in V8, the browser's engine, through Node's WASI.
 The worst case, with the scoreboard held on the web, costs under 0.1 ms of a 16.7 ms frame.
 
 The whole browser frame, in the `wasm-release` build over the `activity.scrapyard_brawl` scene at
-1920 × 1080 (headless Chromium, WebGPU, Apple M1, load average about 12). Each value is the median
+1920 × 1080 (headless Chromium, WebGPU, Apple M1, load average about 9), on the
+finished yard with its props (about 2.0 million triangles). Each value is the median
 of three runs of 7 seconds; the HUDs use representative values (`?hud=`).
 
 | HUD | Frame interval ms | Main-thread median ms | Main-thread 95th percentile ms |
 | --- | --- | --- | --- |
-| Driving HUD only (`game`) | 16.7 | 3.6 | 4.6 |
-| + Brawl (`activity_brawl`) | 16.7 | 3.6 | 5.3 |
-| + Brawl end screen (`activity_end`) | 16.7 | 3.8 | 5.4 |
+| Driving HUD only (`game`) | 16.7 | 5.9 | 8.2 |
+| + Brawl (`activity_brawl`) | 16.7 | 5.9 | 8.3 |
+| + Brawl end screen (`activity_end`) | 16.7 | 6.1 | 8.4 |
+
+On the test layout that the yard replaced, the main thread took 3.6 to 3.8 ms (95th percentile 4.6 to
+5.4 ms), in an older build, so the rise is the yard plus what main added since (the day and night
+cycle). The HUD's own share stays within 0.2 ms.
