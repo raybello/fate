@@ -33,7 +33,8 @@ struct Instance {
     // Linear RGB albedo and alpha.
     @location(8) albedo: vec4<f32>,
     // x: roughness, y: metallic, z: checker cell size in metres (0 = off),
-    // w: dent tag (dent slot + 1; 0 = no dents).
+    // w: dent tag (dent slot + 1; 0 = no dents), or minus the wind sway of
+    // foliage in metres at 10 m up (FATE-128).
     @location(9) params: vec4<f32>,
     // rgb: emitted radiance; w: how far the colour is still the loading
     // primer (FATE-119; 0 = the part's own).
@@ -96,6 +97,21 @@ fn lit_vs(v: Vertex, i: Instance) -> VsOut {
         n_out = normalize(n + gt);
         // The floor of a dent sees less sky: darken with the push.
         occl = dents.info.z * min(push / cap, 1.0);
+    }
+    // Foliage (FATE-128): sway sideways, growing with the square of the
+    // height above the base, phased by where the plant stands.
+    if i.params.w < -0.0005 {
+        let sway = -i.params.w;
+        let up = max(v.pos.y, 0.0) * length(i.m1.xyz) * 0.1;
+        let phase = dot(i.m3.xz, vec2<f32>(0.37, 0.71));
+        let t = g.eye.w;
+        let bend = sway * up * up;
+        world = vec4<f32>(
+            world.x + bend * (sin(t * 1.3 + phase) + 0.35 * sin(t * 2.9 + phase * 1.7)),
+            world.y,
+            world.z + bend * 0.6 * cos(t * 1.1 + phase * 1.3),
+            1.0,
+        );
     }
     var out: VsOut;
     out.clip = g.view_proj * world;

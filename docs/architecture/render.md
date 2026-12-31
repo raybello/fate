@@ -560,6 +560,8 @@ does. `Renderer::set_model_lods(false)` turns them off to compare
 [LOD chains](../specs/mesh-optimisation.md#lod-chains) has the method, the
 numbers and the charts.
 
+**Foliage (FATE-128).** `Frame::draw_foliage(mesh, material, transform, sway_m)` draws a mesh like `draw`, instanced the same way, but its instance tag (`params.w`, a dent slot when positive) carries minus the wind sway. The lit vertex shader then moves a vertex $y$ m above the model's base sideways by about $s\,(y/10)^2$, in two sines phased by the instance's position, so neighbouring trees do not sway in step. The shadow pass leaves them still. The open world's trees and bushes use it ([Foliage and props](world.md#foliage-and-props-fate-128)), with `foliage_distance_m`, `bush_distance_m` and `bush_density` per preset in `data/graphics.ron`.
+
 ## Decals
 
 `add_decal` takes a box: a world transform of the unit cube, with local −Y
