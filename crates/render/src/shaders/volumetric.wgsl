@@ -57,28 +57,15 @@ fn temporal_jitter(pixel: vec2<f32>, t: f32) -> f32 {
     return fract(52.9829189 * fract(dot(p, vec2<f32>(0.06711056, 0.00583715))));
 }
 
-// Fast 1-tap shadow cascade test for volumetric ray-marching.
-fn shadow_fast(world: vec3<f32>, view_depth: f32) -> f32 {
-    let count = i32(g.shadow.x);
-    if count == 0 {
+// Fast 1-tap shadow test in pre-projected light clip space for a single
+// uniform cascade slice (avoids per-step matrix multiplies and divergent
+// cascade indexing inside the volumetric ray-march loop).
+fn shadow_clip(lp: vec3<f32>, c: i32) -> f32 {
+    let uv = lp.xy * vec2<f32>(0.5, -0.5) + vec2<f32>(0.5, 0.5);
+    if any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0)) || lp.z > 1.0 {
         return 1.0;
     }
-    var c = count;
-    for (var i = 0; i < count; i = i + 1) {
-        if view_depth < g.splits[i] {
-            c = i;
-            break;
-        }
-    }
-    if c >= count {
-        return 1.0;
-    }
-    let p = g.cascade_vp[c] * vec4<f32>(world, 1.0);
-    let uv = p.xy * vec2<f32>(0.5, -0.5) + vec2<f32>(0.5, 0.5);
-    if any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0)) || p.z > 1.0 {
-        return 1.0;
-    }
-    return textureSampleCompareLevel(shadow_map, shadow_samp, uv, c, p.z - 0.0015);
+    return textureSampleCompareLevel(shadow_map, shadow_samp, uv, c, lp.z - 0.0015);
 }
 
 // Volumetric headlight / night lamp spotlight contribution at world point `wp`.
@@ -123,9 +110,24 @@ fn fs_march(in: VsOut) -> @location(0) vec4<f32> {
 
     let step_len = ray_max / f32(steps);
     let jitter = temporal_jitter(in.clip.xy, time_s);
+    let shadow_count = i32(g.shadow.x);
     let sun_up = g.sun_dir.y > 0.01;
-    let sun_phase = hg_phase(dot(ray_dir, g.sun_dir.xyz), g_aniso);
+    let use_shadow = sun_up && shadow_count > 0;
+    let vol_cascade = max(shadow_count - 1, 0);
+    let sun_term = g.sun_color.rgb * (hg_phase(dot(ray_dir, g.sun_dir.xyz), g_aniso) * intensity);
+    let has_hl = hl_str > 0.001 && g.headlight[0].w > 0.0;
+    let hl_scale = hl_str * 1.4;
     let hf = g.height_fog;
+    let inv_hf_z = 1.0 / max(hf.z, 0.5);
+
+    // Pre-project ray start and step into light clip space once (orthographic).
+    var lp = vec3<f32>(0.0);
+    var lp_step = vec3<f32>(0.0);
+    if use_shadow {
+        let vp = g.cascade_vp[vol_cascade];
+        lp = (vp * vec4<f32>(g.eye.xyz + ray_dir * (jitter * step_len), 1.0)).xyz;
+        lp_step = (vp * vec4<f32>(ray_dir * step_len, 0.0)).xyz;
+    }
 
     var accum = vec3<f32>(0.0);
     var transmittance = 1.0;
@@ -136,24 +138,24 @@ fn fs_march(in: VsOut) -> @location(0) vec4<f32> {
         }
         let d = (f32(i) + jitter) * step_len;
         let wp = g.eye.xyz + ray_dir * d;
-        let view_d = d * cos_view;
 
         // Atmospheric dust + height fog scattering density.
-        let h_exp = exp(clamp(-(wp.y - hf.y) / max(hf.z, 0.5), -12.0, 4.0));
+        let h_exp = exp(clamp(-(wp.y - hf.y) * inv_hf_z, -12.0, 4.0));
         let density = max(g.horizon.w + hf.x * h_exp, 0.0012);
         let seg_scatter = density * step_len;
 
         var inscatter = vec3<f32>(0.0);
         if sun_up {
-            let lit = shadow_fast(wp, view_d);
-            inscatter = inscatter + g.sun_color.rgb * (lit * sun_phase * intensity);
+            let lit = select(1.0, shadow_clip(lp, vol_cascade), use_shadow);
+            inscatter = inscatter + sun_term * lit;
+            lp = lp + lp_step;
         }
-        if hl_str > 0.001 && d < 50.0 {
-            inscatter = inscatter + headlight_scatter(wp, ray_dir) * (hl_str * 1.4);
+        if has_hl && d < 50.0 {
+            inscatter = inscatter + headlight_scatter(wp, ray_dir) * hl_scale;
         }
 
         accum = accum + inscatter * (seg_scatter * transmittance);
-        transmittance = transmittance * exp(-seg_scatter * 0.5);
+        transmittance = transmittance * max(1.0 - seg_scatter * 0.5, 0.0);
     }
 
     // Clamp peak scattering so bright sun shafts remain balanced.

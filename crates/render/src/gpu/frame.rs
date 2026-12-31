@@ -821,8 +821,8 @@ impl Renderer {
             && (vol_cfg.intensity > 1e-4 || vol_cfg.headlight_intensity > 1e-4)
             && self.pipes.formats.hdr == wgpu::TextureFormat::Rgba16Float;
         if vol_active {
-            let qw = (w / 4).max(1);
-            let qh = (h / 4).max(1);
+            let qw = (w / 6).max(1);
+            let qh = (h / 6).max(1);
             let qt = tex_size(qw, qh);
             let prev_idx = self.volumetric_idx;
             let next_idx = 1 - prev_idx;
