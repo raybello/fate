@@ -23,6 +23,8 @@ use fate_render::{
 };
 use fate_sim::{BodyKind, Isometry, Shape};
 
+#[path = "activity_view.rs"]
+pub mod activity_view;
 #[path = "assets.rs"]
 pub mod assets;
 #[path = "cue_view.rs"]
@@ -453,39 +455,66 @@ pub fn aim_chase_camera() -> ChaseCamera {
     c
 }
 
-/// The orbit view's aim framing from `data/aim.ron` (FATE-158).
-pub fn aim_orbit_framing() -> fate_render::OrbitFraming {
-    let cfg = fate_game::aim::AimConfig::builtin();
-    fate_render::OrbitFraming {
-        look_up: cfg.orbit_look_up_m,
-        look_ahead: cfg.orbit_look_ahead_m,
-        clear: cfg.orbit_clear_m,
-        clear_radius: cfg.orbit_clear_radius_m,
-        min_distance: cfg.orbit_min_distance_m,
-        min_pitch: cfg.orbit_min_pitch_rad,
-        max_pitch: cfg.orbit_max_pitch_rad,
-        min_eye: cfg.orbit_min_eye_m,
+/// The orbit view's aim rig, `data/orbit_camera.ron` (FATE-158).
+pub fn orbit_rig() -> &'static fate_render::OrbitRig {
+    fate_render::OrbitRig::builtin()
+}
+
+/// A collider's box in its own frame: (centre, half extents). Height
+/// fields and empty hulls have none.
+fn shape_box(s: &Shape) -> Option<(fate_core::Vec3, fate_core::Vec3)> {
+    use fate_core::Vec3;
+    let hull = |pts: &[Vec3]| {
+        let lo = pts.iter().copied().reduce(Vec3::min)?;
+        let hi = pts.iter().copied().reduce(Vec3::max)?;
+        Some(((lo + hi) * 0.5, (hi - lo) * 0.5))
+    };
+    match s {
+        Shape::Ball(r) => Some((Vec3::ZERO, Vec3::splat(*r))),
+        Shape::Cuboid(h) => Some((Vec3::ZERO, *h)),
+        Shape::Capsule { half_h, r } => Some((Vec3::ZERO, Vec3::new(*r, half_h + r, *r))),
+        Shape::Cylinder { half_h, r } => Some((Vec3::ZERO, Vec3::new(*r, *half_h, *r))),
+        Shape::ConvexHull(p) => hull(p),
+        Shape::TriMesh { verts, .. } => hull(verts),
+        Shape::HeightField { .. } => None,
     }
 }
 
-/// The player's camera in `mode` following a vehicle at `pos`, `rot` (the
-/// camera key's views, with their aim framing), without the chase view's
-/// wall sweep: what [`Demo::frame`] draws in play on open ground.
+/// The boxes of a body at pose `t` with collider `shapes`, world space.
+pub fn rig_boxes(shapes: &BodyShapes, t: &Transform) -> Vec<fate_render::RigBox> {
+    shapes
+        .shapes
+        .iter()
+        .filter_map(|(s, iso)| {
+            let (c, half) = shape_box(s)?;
+            Some(fate_render::RigBox {
+                centre: t.pos + t.rot * (iso.pos + iso.rot * c),
+                rot: t.rot * iso.rot,
+                half,
+            })
+        })
+        .collect()
+}
+
+/// The player's camera in `mode` following the vehicle `body` (its root
+/// at `body.root`) facing `rot` (the camera key's views, with their aim
+/// framing), on flat ground under the vehicle and without the views' wall
+/// sweeps: what [`Demo::frame`] draws in play on open ground.
 pub fn play_camera(
     mode: CameraMode,
     chase: &mut ChaseCamera,
     orbit: &OrbitCamera,
-    pos: fate_core::Vec3,
+    body: &fate_render::RigBody,
     rot: fate_core::Quat,
     dt: f32,
 ) -> Camera {
     match mode {
-        CameraMode::Chase => chase.update(pos, rot, dt),
-        CameraMode::Orbit => OrbitCamera {
-            target: pos,
-            ..*orbit
+        CameraMode::Chase => chase.update(body.root, rot, dt),
+        CameraMode::Orbit => {
+            let floor = body.floor();
+            let pose = fate_render::rig_pose(orbit_rig(), orbit, body, None, |_| Some(floor));
+            pose.camera(pose.boom)
         }
-        .framed(&aim_orbit_framing()),
     }
 }
 
@@ -792,6 +821,12 @@ pub struct Demo {
     /// it keeps the chase view's aim framing (FATE-158). Scenes and
     /// captures that set the orbit themselves leave it off.
     pub orbit_framed: bool,
+    /// The share of the orbit rig's boom shown (FATE-158): cut in at once
+    /// when the world or the ground comes in, let back out smoothly.
+    orbit_boom: Option<f32>,
+    /// How far the own vehicle is faded round the reticle and round the
+    /// locked target, 0..1 (FATE-158, eased).
+    see_through: [f32; 2],
     pub(crate) focus: Option<Entity>,
     /// Draw tread meshes (FATE-135); off, they are left out as before the
     /// tread nodes were drawn (for the tread capture's cost comparison).
@@ -1582,6 +1617,8 @@ impl SceneLoad {
             chase_collision: true,
             chase_scene: None,
             orbit_framed: false,
+            orbit_boom: None,
+            see_through: [0.0; 2],
             garage_cache: Default::default(),
             art_groups: Vec::new(),
             audio: None,
@@ -1663,6 +1700,8 @@ impl Demo {
             chase_collision: true,
             chase_scene: None,
             orbit_framed: false,
+            orbit_boom: None,
+            see_through: [0.0; 2],
             garage_cache: Default::default(),
             art_groups: Vec::new(),
             audio: None,
@@ -1752,6 +1791,8 @@ impl Demo {
                 chase_collision: true,
                 chase_scene: None,
                 orbit_framed: false,
+                orbit_boom: None,
+                see_through: [0.0; 2],
                 garage_cache: Default::default(),
                 art_groups: Vec::new(),
                 audio: None,
@@ -1890,6 +1931,8 @@ impl Demo {
             chase_collision: true,
             chase_scene: None,
             orbit_framed: false,
+            orbit_boom: None,
+            see_through: [0.0; 2],
             garage_cache: Default::default(),
             art_groups: Vec::new(),
             audio: None,
@@ -2189,6 +2232,233 @@ impl Demo {
         out
     }
 
+    /// The orbit rig's change for the possessed host (FATE-158), looked up
+    /// as [`Self::host_camera`] does.
+    fn rig_host(&self) -> Option<fate_core::orbit_rig::RigHost> {
+        let w = &self.app.world;
+        let host = w.get_resource::<fate_game::possess::Possession>()?.host;
+        let table = &orbit_rig().hosts;
+        let by_def = w
+            .get::<fate_game::possess::Possessable>(host)
+            .and_then(|p| table.get(&p.def));
+        let by_vehicle = || {
+            w.get_resource::<fate_game::vehicle::Vehicles>()
+                .and_then(|v| v.0.iter().find(|x| x.entity == host))
+                .and_then(|x| table.get(&x.assembly.id))
+        };
+        by_def.or_else(by_vehicle).copied()
+    }
+
+    /// The vehicle the camera follows as the orbit rig's boxes (FATE-158),
+    /// at interpolation `alpha`, rooted at `root`: the focus vehicle's
+    /// attached parts and any vehicle coupled to it (a trailer, its
+    /// tractor), or the possessed machine's bodies. Also the entities that
+    /// draw see-through.
+    pub(crate) fn own_body(
+        &self,
+        root: fate_core::Vec3,
+        alpha: f32,
+    ) -> (fate_render::RigBody, Vec<Entity>) {
+        let w = &self.app.world;
+        let shown = |e: Entity| {
+            let cur = w.get::<Transform>(e)?;
+            let prev = w.get::<PrevTransform>(e)?;
+            Some(interp(&prev.0, cur, alpha))
+        };
+        let mut ents: Vec<Entity> = Vec::new();
+        if let (Some(vs), Some(focus)) =
+            (w.get_resource::<fate_game::vehicle::Vehicles>(), self.focus)
+            && let Some(v) = vs.0.iter().find(|v| v.parts.contains(&focus))
+        {
+            let mut own = vec![v.entity];
+            if let Some(c) = w.get_resource::<fate_game::tow::Couplings>() {
+                for k in &c.0 {
+                    if k.tractor == v.entity {
+                        own.push(k.trailer);
+                    } else if k.trailer == v.entity {
+                        own.push(k.tractor);
+                    }
+                }
+            }
+            for x in vs.0.iter().filter(|x| own.contains(&x.entity)) {
+                ents.extend(
+                    x.parts
+                        .iter()
+                        .copied()
+                        .filter(|p| w.get::<fate_game::vehicle::DebrisOf>(*p).is_none()),
+                );
+            }
+        } else {
+            let bodies = self.host_bodies();
+            if !bodies.is_empty() {
+                let mut q = self
+                    .app
+                    .world
+                    .try_query::<(Entity, &fate_game::physics::SimBody)>();
+                if let Some(q) = q.as_mut() {
+                    ents.extend(
+                        q.iter(w)
+                            .filter(|(_, b)| bodies.contains(&b.0))
+                            .map(|(e, _)| e),
+                    );
+                }
+            }
+        }
+        let mut boxes = Vec::new();
+        for e in &ents {
+            if let (Some(s), Some(t)) = (w.get::<BodyShapes>(*e), shown(*e)) {
+                boxes.extend(rig_boxes(s, &t));
+            }
+        }
+        (fate_render::RigBody { root, boxes }, ents)
+    }
+
+    /// The player's orbit view (FATE-158): the aim rig round the followed
+    /// vehicle, kept above the ground and out of walls, its boom cut in at
+    /// once and let back out smoothly.
+    fn orbit_rig_camera(&mut self, body: &fate_render::RigBody, dt: f32) -> Camera {
+        use fate_sim::PhysicsWorld as _;
+        let rig = orbit_rig();
+        let (lo, hi) = rig.orbit_pitch_range();
+        self.orbit.pitch = self.orbit.pitch.clamp(lo, hi);
+        self.orbit.target = body.root;
+        let host = self.rig_host();
+        let host_bodies = self.host_bodies();
+        let physics = self.app.world.get_resource::<fate_game::physics::Physics>();
+        let filter = fate_sim::QueryFilter {
+            groups: fate_sim::CollisionGroups::new(
+                fate_sim::groups::ALL,
+                fate_sim::groups::TERRAIN,
+            ),
+            exclude_body: None,
+            exclude_sensors: true,
+            exclude_fixed: false,
+        };
+        let floor = body.floor();
+        let ground = |p: fate_core::Vec3| {
+            let from = fate_core::Vec3::new(p.x, p.y.max(floor) + 2.0, p.z);
+            let hit = physics.and_then(|ph| {
+                ph.world
+                    .raycast(from, fate_core::Vec3::NEG_Y, 200.0, filter)
+                    .filter(|h| !host_bodies.contains(&h.body))
+            });
+            Some(hit.map_or(floor, |h| from.y - h.toi))
+        };
+        let pose = fate_render::rig_pose(rig, &self.orbit, body, host.as_ref(), ground);
+        // Walls and roofs between the pivot and the eye (the chase view's
+        // sweep, from the rig's pivot).
+        let mut allowed = pose.boom;
+        if self.chase_collision
+            && let Some(ph) = physics
+            && pose.boom > 0.0
+        {
+            let ball = fate_sim::Shape::Ball(CHASE_CLEARANCE_M);
+            let back = -pose.dir;
+            let mut start = 0.0;
+            for _ in 0..HOST_SWEEP_STEPS {
+                let Some(hit) = ph.world.shape_cast(
+                    &ball,
+                    pose.pivot + back * start,
+                    fate_core::Quat::IDENTITY,
+                    back,
+                    pose.boom - start,
+                    filter,
+                ) else {
+                    break;
+                };
+                if !host_bodies.contains(&hit.body) {
+                    allowed = allowed.min(start + hit.toi);
+                    break;
+                }
+                start += hit.toi + HOST_SWEEP_STEP_M;
+                if start >= pose.boom {
+                    break;
+                }
+            }
+        }
+        // Ease the cut, not the boom: the curves change it smoothly by
+        // themselves, a wall or the ground cuts it at once and lets it back
+        // out at the chase view's rate.
+        let free = pose.boom_free.max(1e-3);
+        let share = (allowed / free).clamp(0.0, 1.0);
+        let k = 1.0 - (-fate_render::camera::CHASE_RELEASE_PER_S * dt.max(0.0)).exp();
+        let shown = match self.orbit_boom {
+            Some(s) if s < share => s + (share - s) * k,
+            _ => share,
+        };
+        self.orbit_boom = Some(shown);
+        pose.camera(shown * free)
+    }
+
+    /// Eases the own vehicle's fade round the reticle and the locked
+    /// target (FATE-158): a circle fades in while the vehicle's boxes come
+    /// between the eye and the aimed point anywhere inside it.
+    fn update_see_through(
+        &mut self,
+        cam: &Camera,
+        body: &fate_render::RigBody,
+        aspect: f32,
+        h_px: f32,
+        dt: f32,
+    ) -> [fate_render::SeeThrough; 2] {
+        let def = orbit_rig().see_through;
+        let vp = cam.view_proj(aspect);
+        let inv = vp.inverse();
+        let ndc_r = |frac: f32| 2.0 * frac;
+        // Whether the boxes cover any of five rays through a screen
+        // circle (NDC centre, NDC radius) before `depth` m.
+        let covered = |c: fate_core::Vec2, r: f32, depth: f32| {
+            [(0.0, 0.0), (0.6, 0.0), (-0.6, 0.0), (0.0, 0.6), (0.0, -0.6)]
+                .into_iter()
+                .any(|(dx, dy)| {
+                    let n = c + fate_core::Vec2::new(dx * r / aspect, dy * r);
+                    let far = inv.project_point3(fate_core::Vec3::new(n.x, n.y, 1.0));
+                    let Some(dir) = (far - cam.eye).try_normalize() else {
+                        return false;
+                    };
+                    body.first_hit(cam.eye, dir, depth, 0.0).is_some()
+                })
+        };
+        let aim_depth = (self.aim_hud.aim_point - cam.eye).length().max(1.0);
+        let reticle = covered(fate_core::Vec2::ZERO, ndc_r(def.reticle_radius), aim_depth);
+        let target = match self.aim_hud.aim_target {
+            Some(fate_game::aim::AimTarget::Enemy(e)) => self
+                .app
+                .world
+                .get::<fate_game::weapons::Hitbox>(e)
+                .map(|h| h.pos),
+            _ => None,
+        };
+        let target_ndc = target.and_then(|p| {
+            let c = vp * p.extend(1.0);
+            (c.w > 1e-3).then(|| (c.truncate().truncate() / c.w, (p - cam.eye).length()))
+        });
+        let on_target = target_ndc.is_some_and(|(n, d)| covered(n, ndc_r(def.target_radius), d));
+        for (amt, on) in self.see_through.iter_mut().zip([reticle, on_target]) {
+            let rate = if on {
+                1.0 / def.fade_in_s.max(1e-3)
+            } else {
+                -1.0 / def.fade_out_s.max(1e-3)
+            };
+            *amt = (*amt + rate * dt).clamp(0.0, 1.0);
+        }
+        let w_px = h_px * aspect;
+        let px = |n: fate_core::Vec2| [(n.x * 0.5 + 0.5) * w_px, (0.5 - n.y * 0.5) * h_px];
+        let ease = |a: f32| a * a * (3.0 - 2.0 * a);
+        [
+            fate_render::SeeThrough {
+                centre_px: px(fate_core::Vec2::ZERO),
+                radius_px: def.reticle_radius * h_px,
+                strength: def.strength * ease(self.see_through[0]),
+            },
+            fate_render::SeeThrough {
+                centre_px: target_ndc.map_or([0.0; 2], |(n, _)| px(n)),
+                radius_px: def.target_radius * h_px,
+                strength: def.strength * ease(self.see_through[1]),
+            },
+        ]
+    }
+
     /// Whether the alien is in a machine rather than a vehicle: the host is
     /// not its home vehicle and not in `Vehicles`.
     fn in_machine(&self) -> bool {
@@ -2290,6 +2560,24 @@ impl Demo {
             objective,
             ..Default::default()
         }
+    }
+
+    /// The activity HUD for this frame (FATE-62, FATE-63), in a networked
+    /// match once the server has sent its activity record.
+    pub fn activity_hud(
+        &self,
+        time: f32,
+        board_open: bool,
+    ) -> Option<fate_ui::activity::ActivityHud> {
+        let net = self.net.as_ref()?;
+        let state = net.play.activity().state()?;
+        Some(activity_view::activity_hud(
+            state,
+            net.play.overlay().slot,
+            net.play.overlay().server_tick,
+            time,
+            board_open,
+        ))
     }
 
     /// The HUD for this frame (FATE-38): vehicle readouts and part health
@@ -3589,8 +3877,9 @@ impl Demo {
     }
 
     /// Switches between chase and orbit. The orbit view the player switches
-    /// to keeps the aim framing (FATE-158) and starts behind the vehicle,
-    /// where the chase view was looking.
+    /// to is the aim rig (FATE-158, `data/orbit_camera.ron`) and starts
+    /// behind the vehicle, where the chase view was looking, at the rig's
+    /// start pitch and reference zoom.
     pub fn toggle_camera(&mut self) {
         self.mode = match self.mode {
             CameraMode::Chase => CameraMode::Orbit,
@@ -3598,6 +3887,10 @@ impl Demo {
         };
         if self.mode == CameraMode::Orbit && self.focus.is_some() {
             self.orbit_framed = true;
+            let rig = orbit_rig();
+            self.orbit.pitch = -rig.start_pitch_deg.to_radians();
+            self.orbit.distance = rig.zoom_ref_m;
+            self.orbit_boom = None;
             if let Some(yaw) = self.chase.heading() {
                 // The chase heading faces (sin y, 0, −cos y); the orbit's eye
                 // sits along (sin yaw, 0, cos yaw) from its target.
@@ -3906,6 +4199,22 @@ impl Demo {
         // and the sweep skips its own bodies (FATE-53 QA, finding 2).
         self.apply_host_camera();
         let host_bodies = self.host_bodies();
+        // The followed vehicle's boxes, for the orbit rig and the
+        // see-through fade (FATE-158): only the player's orbit view uses
+        // them, so the other views cost what they did.
+        let focus_pos = focus.map_or(fate_core::Vec3::ZERO, |t| t.pos);
+        let rig_on = self.mode == CameraMode::Orbit && self.orbit_framed && turntable.is_none();
+        let own = if rig_on {
+            self.own_body(focus_pos, alpha)
+        } else {
+            (
+                fate_render::RigBody {
+                    root: focus_pos,
+                    boxes: Vec::new(),
+                },
+                Vec::new(),
+            )
+        };
         let mut cam: Camera = match (self.mode, focus) {
             _ if turntable.is_some() => turntable.expect("checked"),
             (CameraMode::Chase, Some(t)) => {
@@ -3955,15 +4264,11 @@ impl Demo {
                         None
                     })
             }
-            (CameraMode::Orbit, Some(t)) if self.orbit_framed => {
-                // The player's orbit view aims like the chase view: the
-                // reticle above the roofline, the horizon in view (FATE-158).
-                // Its pitch stays in the framing's range.
-                let f = aim_orbit_framing();
-                let (lo, hi) = f.pitch_range(self.orbit.distance.max(f.min_distance));
-                self.orbit.pitch = self.orbit.pitch.clamp(lo, hi);
-                self.orbit.target = t.pos;
-                self.orbit.framed(&f)
+            (CameraMode::Orbit, Some(_)) if self.orbit_framed => {
+                // The player's orbit view is the aim rig (FATE-158): the
+                // player turns the line of fire and the camera moves round
+                // the reticle, never with the own vehicle in the way.
+                self.orbit_rig_camera(&own.0, dt as f32)
             }
             (_, f) => {
                 if let Some(t) = f {
@@ -4009,10 +4314,19 @@ impl Demo {
             self.aim_hud
                 .update(&self.app.world, &cam, aspect, dt as f32, player_v);
         }
+        let cuts = if own.1.is_empty() {
+            self.see_through = [0.0; 2];
+            [fate_render::SeeThrough::default(); 2]
+        } else {
+            let (w, h) = r.size();
+            let aspect = w as f32 / h.max(1) as f32;
+            self.update_see_through(&cam, &own.0, aspect, h as f32, dt as f32)
+        };
 
         drop(p);
         let _p = phase("draw_list");
         let mut f = r.begin_frame(&cam);
+        f.see_through_circles(cuts);
         if let Some(probes) = &mut self.irradiance
             && let Some(physics) = self.app.world.get_resource::<fate_game::physics::Physics>()
         {
@@ -4066,6 +4380,7 @@ impl Demo {
         }
         let look = &fate_game::excavator::ExcavatorRules::builtin().treads;
         let mut q = self.app.world.query_filtered::<(
+            Entity,
             &Transform,
             &PrevTransform,
             &Visual,
@@ -4073,10 +4388,12 @@ impl Demo {
             Has<HiddenWhileAttached>,
             Has<fate_game::vehicle::PartOf>,
         ), Without<GroupMember>>();
-        for (cur, prev, vis, treads, hidden, attached) in q.iter(&self.app.world) {
+        for (e, cur, prev, vis, treads, hidden, attached) in q.iter(&self.app.world) {
             if hidden && attached {
                 continue;
             }
+            // The own vehicle draws see-through (FATE-158).
+            f.see_through(own.1.contains(&e));
             let t = interp(&prev.0, cur, alpha);
             let body = Mat4::from_rotation_translation(t.rot, t.pos);
             for (k, (mesh, mat, local)) in vis.0.iter().enumerate() {
@@ -4134,8 +4451,12 @@ impl Demo {
                 }
             }
         }
+        f.see_through(false);
         let mut gq = self.app.world.query::<&VehicleGroup>();
         for g in gq.iter(&self.app.world) {
+            f.see_through(
+                own.1.contains(&g.frame) || g.members.iter().any(|(e, ..)| own.1.contains(e)),
+            );
             let body = |e: Entity| {
                 shown(&self.app.world, e).map(|t| Mat4::from_rotation_translation(t.rot, t.pos))
             };
@@ -4204,6 +4525,7 @@ impl Demo {
                 }
             }
         }
+        f.see_through(false);
         self.draw_cranes(r, &mut f);
         {
             let _c = phase("objective_cues");

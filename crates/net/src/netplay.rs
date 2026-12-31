@@ -25,6 +25,7 @@ use fate_game::rewind::{self, RemotePartOffset, RewindState};
 use fate_game::vehicle::Vehicles;
 use fate_sim::{BodyState, PhysicsWorld};
 
+use crate::activity::ActivityView;
 use crate::config::NetConfig;
 use crate::entity::NetId;
 use crate::events::{Event, build_hash};
@@ -164,6 +165,8 @@ pub struct NetPlay {
     near: std::collections::BTreeSet<NetId>,
     world_pieces: Vec<Option<Vec<u8>>>,
     world_loaded: Option<u32>,
+    notices: Vec<String>,
+    activity: ActivityView,
 }
 
 impl NetPlay {
@@ -202,6 +205,8 @@ impl NetPlay {
             near: Default::default(),
             world_pieces: Vec::new(),
             world_loaded: None,
+            notices: Vec::new(),
+            activity: ActivityView::default(),
         }
     }
 
@@ -280,6 +285,11 @@ impl NetPlay {
         self.playing_from
     }
 
+    /// The activity's state, read-only: what its HUD shows (FATE-63).
+    pub fn activity(&self) -> &ActivityView {
+        &self.activity
+    }
+
     /// Why the server dropped this client, if it did.
     pub fn kicked(&self) -> Option<&str> {
         self.kicked.as_deref()
@@ -289,6 +299,45 @@ impl NetPlay {
     /// ring still holds it (tests compare it with the server's).
     pub fn predicted(&self, tick: u32) -> Option<Chassis> {
         self.ring.get(tick).map(|s| s.chassis)
+    }
+
+    /// What the server has told this player since the last call.
+    pub fn take_notices(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.notices)
+    }
+
+    /// Puts the vehicle a player brought in their slot, as the server did.
+    fn on_loadout(&mut self, app: &mut App, slot: usize, loadout: &[u8]) {
+        let world = &mut app.world;
+        let old = fate_game::match_vehicle::vehicle_of(world, slot)
+            .map(|v| world.resource::<Vehicles>().0[v].entity);
+        let new = fate_game::match_vehicle::decode(loadout).and_then(|l| {
+            fate_game::match_vehicle::bring(world, slot, &l).map_err(|e| e.to_string())
+        });
+        let new = match new {
+            Ok(e) => e,
+            Err(e) => {
+                self.kicked = Some(format!("cannot build the vehicle of slot {slot}: {e}"));
+                return;
+            }
+        };
+        // Before JoinAccepted nothing refers to the vehicles yet.
+        let Some((&id, _)) = self.ids.iter().find(|(_, e)| Some(**e) == old) else {
+            return;
+        };
+        self.ids.insert(id, new);
+        if self.own != Some(id) {
+            if let Some(old) = old {
+                self.remote_parts.remove(&old);
+            }
+            let parts = rewind::freeze_vehicle(world, new);
+            self.remote_parts.insert(new, parts);
+            if self.near.contains(&id) {
+                rewind::set_vehicle_proxy_enabled(world, new, true);
+            }
+        }
+        // The saved states hold the vehicle that is gone.
+        self.ring = PredictionRing::new(self.pcfg.ring_ticks);
     }
 
     /// A reliable event from the server.
@@ -324,6 +373,10 @@ impl NetPlay {
                 self.playing_from = Some(*playing_from);
                 self.playing_until = *playing_until;
             }
+            Event::ActivityState(state) => {
+                let at = self.overlay.server_tick.max(0.0) as u32;
+                self.activity.receive((**state).clone(), at);
+            }
             Event::Kick { reason } => self.kicked = Some(format!("{reason:?}")),
             Event::Damage {
                 target,
@@ -345,6 +398,8 @@ impl NetPlay {
             Event::WorldState {
                 part, parts, bytes, ..
             } => self.on_world_piece(app, usize::from(*part), usize::from(*parts), bytes),
+            Event::Loadout { slot, loadout } => self.on_loadout(app, usize::from(*slot), loadout),
+            Event::Notice { text } => self.notices.push(text.clone()),
             Event::HitConfirm { .. } => self.overlay.hits_confirmed += 1,
             _ => {}
         }

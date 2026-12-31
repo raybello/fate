@@ -1,5 +1,7 @@
 //! Checks the join tokens matchmaking hands out (07b §7, FATE-60).
 
+use std::sync::Arc;
+
 use ed25519_dalek::{Signature, VerifyingKey};
 use fate_meta::{SignedToken, signing, wire};
 
@@ -54,6 +56,7 @@ impl Door {
         Ok(Pass {
             token: Token(token.account),
             vehicle: Some(token.vehicle),
+            brought: token.brought.map(Arc::new),
             team: self.teams.then_some(token.team),
             fresh: now_ms <= token.exp_ms,
         })
@@ -88,15 +91,17 @@ mod tests {
             vehicle: 9,
             team: 1,
             exp_ms: 60_000,
+            brought: None,
         };
-        let good = signed(&key, token);
+        let good = signed(&key, token.clone());
         let pass = Pass {
             token: Token(42),
             vehicle: Some(9),
+            brought: None,
             team: Some(1),
             fresh: true,
         };
-        assert_eq!(door.check(&good, 60_000), Ok(pass));
+        assert_eq!(door.check(&good, 60_000), Ok(pass.clone()));
         let late = Pass {
             fresh: false,
             ..pass
@@ -104,7 +109,7 @@ mod tests {
         assert_eq!(door.check(&good, 60_001), Ok(late));
 
         assert_eq!(door.check(&good[..8], 0), Err(BadToken::Garbled));
-        let other = signed(&SigningKey::from_bytes(&[8; 32]), token);
+        let other = signed(&SigningKey::from_bytes(&[8; 32]), token.clone());
         assert_eq!(door.check(&other, 0), Err(BadToken::Forged));
         let mut edited: SignedToken = wire::decode(&good).expect("decodes");
         edited.token.account = 43;

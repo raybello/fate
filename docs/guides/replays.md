@@ -19,6 +19,7 @@ Rush does). It holds:
 - every tick's applied inputs for all players, and the terrain events;
 - joins and leaves (slot, account, tick);
 - when play started, with how many players, and when it ended (version 6);
+- the garage vehicles players brought (version 7);
 - a checkpoint every 60 ticks: the state hash, and one hash per replicated
   object;
 - version 5 and 6: each tick's [lag-compensation](../architecture/lag-compensation.md)

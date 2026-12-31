@@ -7,6 +7,8 @@
 //!   join token the [`Door`] turns away (FATE-60); otherwise the server hears
 //!   [`LinkEvent::Join`]. With no door, for development, any bytes are good
 //!   and name the player.
+//! - **Vehicles**: the vehicles players brought go to every client in order,
+//!   before anything else about them ([`Event::Loadout`]).
 //! - **Inputs**: each `Input` datagram becomes an [`InputPacket`] with the
 //!   client's view tick and the link's RTT (lag compensation, FATE-59).
 //!   Pings are answered with `TimeSync` at once.
@@ -15,10 +17,13 @@
 //!   writes theirs in a job of its own (priority, detail by distance, deltas
 //!   against what it acked). Every fourth tick each player also gets its own
 //!   vehicle's chassis, exact (`OwnVehicleState`), and the match phase goes
-//!   reliably when it changes (`MatchPhase`).
+//!   reliably when it changes (`MatchPhase`), as does the activity's HUD
+//!   record (`ActivityState`, FATE-63), which also goes again to a client
+//!   that falls back to a full snapshot.
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -26,6 +31,7 @@ use fate_core::WorldPos;
 use fate_core::jobs::JobPool;
 use fate_game::replicate::{Detail, Replica};
 use fate_net::NetConfig;
+use fate_net::activity::ActivityState;
 use fate_net::entity::{EntityKind, EntityState, NetEntity, NetId, WheelState};
 use fate_net::events::{Event, KickReason, check_join};
 use fate_net::messages::{BodyState, OwnVehicleState, TimeSync};
@@ -34,7 +40,7 @@ use fate_transport::Incoming;
 use fate_transport::native::{Outbox, Server, ServerEvent, ServerOptions};
 
 use crate::door::Door;
-use crate::link::{ConnId, InputPacket, Link, LinkEvent, Reply, Snapshot, Traffic};
+use crate::link::{ConnId, InputPacket, Link, LinkEvent, Reply, SlotLoadout, Snapshot, Traffic};
 use crate::session::{Pass, Refusal};
 
 /// Datagrams kept for a connection whose snapshot is still being written.
@@ -59,6 +65,16 @@ struct Conn {
     own_vel: Option<fate_core::Vec3>,
     /// Joined after the match started, and still waiting for the world.
     needs_world: bool,
+    /// How many of the snapshot's loadouts it has been sent.
+    loadouts: usize,
+    /// For its player, once it is in.
+    notice: Option<String>,
+    /// The activity record generation this client holds (0: none).
+    activity_sent: u64,
+    /// The last snapshot this client got was full.
+    was_full: Arc<AtomicBool>,
+    /// A snapshot job has just sent a full snapshot after a delta one.
+    full_sent: Arc<AtomicBool>,
 }
 
 impl Conn {
@@ -74,6 +90,8 @@ struct SnapshotJob {
     net: Arc<Mutex<ServerConn>>,
     outbox: Outbox,
     slot: usize,
+    was_full: Arc<AtomicBool>,
+    full_sent: Arc<AtomicBool>,
     /// Their own vehicle's state goes with this snapshot.
     own_due: bool,
 }
@@ -93,7 +111,13 @@ impl SnapshotJob {
             target: None,
         });
         let mut out = Vec::new();
-        net.write_snapshot(snap.tick, world, &obs, cfg, &mut out);
+        let built = net.write_snapshot(snap.tick, world, &obs, cfg, &mut out);
+        let full = built.baseline_tick.is_none();
+        if full && !self.was_full.swap(full, Ordering::Relaxed) {
+            self.full_sent.store(true, Ordering::Relaxed);
+        } else if !full {
+            self.was_full.store(false, Ordering::Relaxed);
+        }
         if let Some(i) = own
             && self.own_due
         {
@@ -138,12 +162,16 @@ pub struct NetLink {
     /// A test clock, µs: when set, the server's time in `TimeSync` comes
     /// from it rather than the wall, so a test can run in simulated time.
     pub clock: Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,
+    /// The latest activity record and its generation.
+    activity_state: (Arc<ActivityState>, u64),
     /// The activity's config id, for `JoinAccepted`.
     pub activity: String,
     /// The world seed, for `JoinAccepted`.
     pub seed: u64,
     /// Each vehicle's parts as last sent: (attached, health share).
     parts: BTreeMap<u32, Vec<(bool, f32)>>,
+    /// How many of the snapshot's loadouts `parts` knows of.
+    loadouts: usize,
 }
 
 impl NetLink {
@@ -168,9 +196,11 @@ impl NetLink {
             started: std::time::Instant::now(),
             skipped: 0,
             clock: None,
+            activity_state: (Arc::default(), 0),
             activity: String::new(),
             seed: 0,
             parts: BTreeMap::new(),
+            loadouts: 0,
         })
     }
 
@@ -265,6 +295,24 @@ impl NetLink {
         }
     }
 
+    /// Sends client `id` the players' vehicles it has not been told of. They
+    /// go before anything about those vehicles, `JoinAccepted` included.
+    fn send_loadouts(&mut self, id: u64, all: &[SlotLoadout]) {
+        let Some(c) = self.conns.get_mut(&id) else {
+            return;
+        };
+        for l in all.iter().skip(c.loadouts) {
+            self.server.send_reliable(
+                id,
+                &Event::Loadout {
+                    slot: l.slot as u8,
+                    loadout: fate_game::match_vehicle::encode(&l.loadout),
+                },
+            );
+        }
+        c.loadouts = all.len();
+    }
+
     fn accept(&mut self, id: u64, joined: crate::session::Joined, own: NetId) {
         if let Some(c) = self.conns.get_mut(&id) {
             c.slot = Some(joined.slot);
@@ -280,6 +328,9 @@ impl NetLink {
                 activity_cfg: self.activity.clone(),
             },
         );
+        if let Some(text) = self.conns.get_mut(&id).and_then(|c| c.notice.take()) {
+            self.server.send_reliable(id, &Event::Notice { text });
+        }
     }
 }
 
@@ -359,6 +410,11 @@ impl Link for NetLink {
                             phase_sent: None,
                             own_vel: None,
                             needs_world: false,
+                            loadouts: 0,
+                            notice: None,
+                            activity_sent: 0,
+                            was_full: Arc::default(),
+                            full_sent: Arc::default(),
                         },
                     );
                 }
@@ -394,6 +450,11 @@ impl Link for NetLink {
                     c.pending = Some(j);
                 }
             }
+            Reply::Notice(text) => {
+                if let Some(c) = self.conns.get_mut(&conn.0) {
+                    c.notice = Some(text);
+                }
+            }
             Reply::Refused(r) => {
                 let why = match r {
                     Refusal::Full => KickReason::Full,
@@ -407,6 +468,22 @@ impl Link for NetLink {
 
     fn send(&mut self, snap: &Arc<Snapshot>) {
         self.tick = snap.tick;
+        // The vehicles players brought. Theirs start from their own parts.
+        for l in snap.loadouts.iter().skip(self.loadouts) {
+            if let Some(r) = snap.replicas.iter().find(|r| driver(r) == Some(l.slot)) {
+                self.parts.remove(&r.id.0);
+            }
+        }
+        self.loadouts = snap.loadouts.len();
+        let playing: Vec<u64> = self
+            .conns
+            .iter()
+            .filter(|(_, c)| c.slot.is_some() && c.loadouts < snap.loadouts.len())
+            .map(|(id, _)| *id)
+            .collect();
+        for id in playing {
+            self.send_loadouts(id, &snap.loadouts);
+        }
         // Accept the joins waiting for their vehicle's id.
         let pending: Vec<(u64, crate::session::Joined)> = self
             .conns
@@ -415,6 +492,7 @@ impl Link for NetLink {
             .collect();
         for (id, j) in pending {
             if let Some(r) = snap.replicas.iter().find(|r| driver(r) == Some(j.slot)) {
+                self.send_loadouts(id, &snap.loadouts);
                 self.accept(id, j, NetId(r.id.0));
                 if snap.phase.playing()
                     && let Some(c) = self.conns.get_mut(&id)
@@ -422,6 +500,9 @@ impl Link for NetLink {
                     c.needs_world = true;
                 }
             }
+        }
+        if self.activity_state.1 == 0 || *self.activity_state.0 != *snap.activity {
+            self.activity_state = (snap.activity.clone(), self.activity_state.1 + 1);
         }
         // The world for those who joined after the start (FATE-57), in pieces.
         if let Some(w) = &snap.world {
@@ -529,6 +610,16 @@ impl Link for NetLink {
                     },
                 );
             }
+            // The activity record (FATE-63) goes reliably when it changes, and
+            // again once this client has fallen back to a full snapshot. A
+            // snapshot job says so, so that is one snapshot later.
+            let full = c.full_sent.swap(false, Ordering::Relaxed);
+            let (state, generation) = &self.activity_state;
+            if c.activity_sent != *generation || full {
+                c.activity_sent = *generation;
+                self.server
+                    .send_reliable(*id, &Event::ActivityState(Box::new((**state).clone())));
+            }
             // Two ticks later its last one is still being written: this
             // machine is overloaded, and the next snapshot covers this one.
             if c.net().is_none() {
@@ -547,6 +638,8 @@ impl Link for NetLink {
                 net: c.net.clone(),
                 outbox: c.outbox.clone(),
                 slot,
+                was_full: c.was_full.clone(),
+                full_sent: c.full_sent.clone(),
                 own_due,
             });
         }
@@ -631,6 +724,8 @@ mod tests {
             hits: Vec::new(),
             wrecked: Vec::new(),
             world: None,
+            loadouts: Default::default(),
+            activity: Arc::default(),
         }));
         assert_eq!(link.traffic().snapshots_skipped, 1);
 

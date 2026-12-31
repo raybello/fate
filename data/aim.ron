@@ -10,23 +10,7 @@
     chase_side_m: 0.6,
     look_up_m: 2.25,
     look_ahead_m: 14.0,
-    // Orbit view aim framing (FATE-158): the view C switches to circles the
-    // vehicle (drag to turn, scroll to zoom) and keeps the same reticle
-    // placement as the chase view. It looks past the vehicle along the view's
-    // heading, at least orbit_look_up_m up, raised until the line of sight
-    // clears orbit_clear_m above the vehicle root across
-    // orbit_clear_radius_m either side of it. The pitch stays inside
-    // orbit_min/max_pitch_rad (higher, the vehicle leaves the frame), the
-    // eye at least orbit_min_distance_m out and orbit_min_eye_m up (lower,
-    // no line of sight clears the roof with the horizon in view).
-    orbit_look_up_m: 2.25,
-    orbit_look_ahead_m: 14.0,
-    orbit_clear_m: 2.6,
-    orbit_clear_radius_m: 3.0,
-    orbit_min_distance_m: 6.0,
-    orbit_min_pitch_rad: 0.05,
-    orbit_max_pitch_rad: 0.6,
-    orbit_min_eye_m: 2.9,
+    // The orbit view's aim rig is data/orbit_camera.ron (FATE-158).
     // Fixed vehicle-local reference eye the sim uses to reconstruct the aim
     // point from (aim_yaw, aim_pitch, aim_range) without reading the camera.
     reference_eye_local: (0.0, 2.5, 0.0),

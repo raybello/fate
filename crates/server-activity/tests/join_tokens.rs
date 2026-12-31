@@ -365,6 +365,7 @@ fn token(signer: &ServerKey, match_id: u64, account: u64, exp_ms: u64) -> Vec<u8
         vehicle: 1,
         team: 0,
         exp_ms,
+        brought: None,
     };
     let auth = signer.sign(&signing::join_token(&token));
     wire::encode(&SignedToken { token, auth })
@@ -442,8 +443,11 @@ fn the_door_says_why_and_the_end_of_a_match_reaches_the_client() {
     });
     assert_eq!(most, 1);
     assert!(matches!(got[0], Event::JoinAccepted { player_id: 0, .. }));
-    let spans: Vec<_> = got[1..]
+    // The token names a vehicle the store did not vouch for.
+    assert!(matches!(&got[1], Event::Notice { text } if text.contains("stock vehicle")));
+    let spans: Vec<_> = got[2..]
         .iter()
+        .filter(|e| !matches!(e, Event::ActivityState(_)))
         .map(|e| match e {
             Event::MatchPhase {
                 playing_from,

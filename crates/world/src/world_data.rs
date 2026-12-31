@@ -44,6 +44,13 @@ pub trait ChunkSource: Send + Sync {
         false
     }
 
+    /// Which terrain this is (FATE-128), recorded in a new world's header
+    /// ([`crate::persist::WorldMeta::profile`]). Sources other than the
+    /// open-world generator are mission terrain.
+    fn profile(&self) -> crate::persist::WorldProfile {
+        crate::persist::WorldProfile::Mission
+    }
+
     /// The water grid [`ChunkSource::chunk`] gives chunk `c` (FATE-137), for
     /// a chunk built from a saved snapshot, which keeps no water. Sources
     /// with no water give none.

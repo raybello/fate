@@ -200,6 +200,18 @@ proptest! {
             Event::Kick { reason: KickReason::VersionMismatch { server_protocol: 1, server_build: n } },
             Event::Kick { reason: KickReason::Other(text.clone()) },
             Event::TerrainEdit { seq: id, edit: bytes.clone() },
+            Event::MatchPhase { playing_from: id, playing_until: Some(id / 2) },
+            Event::ActivityState(Box::new(fate_net::activity::ActivityState {
+                activity: text.clone(),
+                phase_until: Some(id),
+                teams: vec![fate_net::activity::TeamScore { team: p, score: id as i32 }],
+                players: vec![fate_net::activity::PlayerLine { slot: p, role: Some(text.clone()), contribution: -(id as i32 / 2), ..Default::default() }],
+                quota: Some(fate_net::activity::Quota { done: id / 3, target: id }),
+                feed: vec![fate_net::activity::FeedLine { tick: id, by: Some(p), victim: p / 2 }],
+                ..Default::default()
+            })),
+            Event::Loadout { slot: p, loadout: bytes.clone() },
+            Event::Notice { text: text.clone() },
         ];
         for e in all {
             prop_assert_eq!(decode_event(&encode_event(&e)).unwrap(), e);

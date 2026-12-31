@@ -18,7 +18,8 @@ builds snapshots with it, and the client decodes them for prediction
 | `messages` | The 9-byte header, `Input`, `Ping`, `TimeSync`, `OwnVehicleState`, the `NetMessage` trait. |
 | `snapshot` | `Snapshot` parts and views. |
 | `session` | `ServerConn` (per client: baseline ring, priority accumulator, input queue) and `ClientConn`. |
-| `events` | Reliable events, the build hash and the `Join` check. Protocol version 3 added `WorldState`: the world, in pieces, for a player who joins after the start (FATE-57). |
+| `events` | Reliable events, the build hash and the `Join` check. Protocol version 3 added `WorldState`: the world, in pieces, for a player who joins after the start (FATE-57); version 4 appended `ActivityState` (FATE-63). Version 5 appended `Loadout`, the [vehicle a player brings](matchmaking.md#the-vehicle-a-player-brings), and `Notice`, a line for one player to read (FATE-60). |
+| `activity` | `ActivityState`, the activity HUD's record, and the client's read-only `ActivityView` (FATE-63). |
 | `sim_link` | A seeded link with latency, jitter, loss and duplicates. |
 | `synth` | The synthetic 30-vehicle match for the benchmark, the size tests and the charts. |
 
@@ -156,6 +157,53 @@ The integration test `deltas_converge_under_the_ci_link` runs 30 vehicles
 for 20 s over `sim_link` at 100 ms ± 20 ms with 2 % loss each way. Every
 snapshot the client completes is identical to the view the server
 recorded, and the server's newest acked baseline stays within 30 ticks.
+
+## Activity state (protocol 4)
+
+An activity's HUD reads one generic record, `ActivityState`, which the
+activity server builds from its `ActivityRules` on every snapshot tick
+(FATE-63). It goes reliably, as `Event::ActivityState`, when it differs
+from the last one sent, and again to a client whose snapshot falls back to
+a full one, so a client that joins or loses its baseline always has it.
+
+| Field | What it holds |
+| --- | --- |
+| `activity` | The activity's config id |
+| `phase`, `phase_until` | Lobby, Countdown, Running, Ended or Closed, and the tick it ends |
+| `teams` | `{team, score}` for every team a player is on |
+| `players` | Per slot: team, role (a data id), contribution, kills, deaths, connected |
+| `quota` | `{done, target}`, if the activity has a shared quota |
+| `wave` | `{started, next_at, warn_from, alive}`, if it has enemy waves |
+| `feed` | The latest six wrecks: `{tick, by, victim}` |
+| `fields` | Activity-specific `{key, value}` pairs |
+| `winner_team`, `outcome` | Once the match is decided |
+
+Every time in it is a deadline in server ticks, never seconds left, so the
+record changes only when something happens: a wreck, a delivery, a wave or
+a phase change. The client counts down against its own estimate of the
+server tick. A server builds it in the rules' `hud_state`, which is
+defaulted, so an activity adds only what it shows.
+
+```mermaid
+sequenceDiagram
+  participant R as ActivityRules
+  participant S as ActivityServer
+  participant L as NetLink
+  participant C as Client (NetPlay)
+  S->>R: hud_state(&mut state)
+  S->>L: Snapshot { activity }
+  L-->>C: Event::ActivityState (changed, or full snapshot)
+  C->>C: ActivityView (read-only) → HUD
+```
+
+A 12-player record with roles, a quota, a wave clock and a full feed is
+261 bytes (`a_twelve_player_record_is_small`). Brawl sends one
+per wreck, Quarry Rush one per delivery or wave, so it costs far less than
+a snapshot a second.
+
+`Event::ActivityState` is appended to the event enum, so every older event
+keeps its bytes (the variant index is the first byte; a test pins them).
+A protocol 1 or 2 client is kicked at `Join` with `VersionMismatch`.
 
 ## Performance
 
