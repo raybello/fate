@@ -2306,7 +2306,7 @@ impl Demo {
         Some(activity_view::activity_hud(
             state,
             net.play.overlay().slot,
-            net.play.server_tick(),
+            net.play.overlay().server_tick,
             time,
             board_open,
         ))

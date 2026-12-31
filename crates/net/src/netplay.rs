@@ -288,11 +288,6 @@ impl NetPlay {
         &self.activity
     }
 
-    /// The server tick this client estimates now, for HUD countdowns.
-    pub fn server_tick(&self) -> f64 {
-        self.overlay.server_tick
-    }
-
     /// Why the server dropped this client, if it did.
     pub fn kicked(&self) -> Option<&str> {
         self.kicked.as_deref()
