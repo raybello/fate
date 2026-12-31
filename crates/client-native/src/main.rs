@@ -51,6 +51,7 @@ mod aim_capture;
 mod audio_out;
 mod camp_capture;
 mod cue_capture;
+mod cull_capture;
 mod dent_capture;
 mod excavator_capture;
 mod far_capture;
@@ -178,6 +179,14 @@ struct Args {
     /// numbers to this JSON file, then exit (FATE-137).
     #[arg(long, value_name = "JSON")]
     water_gpu: Option<PathBuf>,
+    /// Time GPU-driven culling on `world.sandbox` (5x scatter density, noon and
+    /// night) and write the numbers to this JSON file, then exit.
+    #[arg(long, value_name = "JSON")]
+    cull_gpu: Option<PathBuf>,
+    /// Capture before/after GPU-culling stills (5x scatter density, noon and
+    /// night) headless into this folder, then exit.
+    #[arg(long, value_name = "DIR")]
+    cull_capture: Option<PathBuf>,
     /// Time the post-processing stack across the busiest scenes and write the
     /// numbers to this JSON file, then exit.
     #[arg(long, value_name = "JSON")]
@@ -1625,6 +1634,26 @@ fn main() -> Result<()> {
             .and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?)))
             .context("--size must be WIDTHxHEIGHT")?;
         return water_capture::gpu(p, size, args.frames.unwrap_or(60));
+    }
+    if let Some(p) = &args.cull_gpu {
+        let size = args
+            .size
+            .split_once('x')
+            .and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?)))
+            .context("--size must be WIDTHxHEIGHT")?;
+        let preset =
+            PresetId::parse(&args.preset).context("--preset must be low, medium or high")?;
+        return cull_capture::gpu(p, size, preset, args.frames.unwrap_or(20));
+    }
+    if let Some(dir) = &args.cull_capture {
+        let size = args
+            .size
+            .split_once('x')
+            .and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?)))
+            .context("--size must be WIDTHxHEIGHT")?;
+        let preset =
+            PresetId::parse(&args.preset).context("--preset must be low, medium or high")?;
+        return cull_capture::run(dir, size, preset);
     }
     if let Some(p) = &args.postfx_gpu {
         let size = args

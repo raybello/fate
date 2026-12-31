@@ -216,6 +216,13 @@ water_draws = 60
 # test.m1.autoplay. Desktop reference budget is 1.5 ms; web budget is 2.5 ms.
 post_ms_metal = 1.5
 post_ms_web = { value = 2.5, enforce = false }
+# GPU-driven culling stress scene (1080p, Medium preset): `fate-client-native
+# --cull-gpu` on world.sandbox with 5x scatter density at noon (12:00) and
+# night (22:00). Measured 10.27 ms (noon) and 7.39 ms (night) on Apple Metal;
+# budget is the 60 fps frame ceiling (16.7 ms) on desktop and WebGPU.
+cull_stress_noon_ms_metal = 16.7
+cull_stress_night_ms_metal = 16.7
+cull_stress_web_ms = { value = 16.7, enforce = false }
 
 [web]
 # Browser client, gzip -9 of the wasm-bindgen output. scripts/ci/wasm-size.sh
