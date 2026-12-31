@@ -23,7 +23,7 @@
 //! can link it. `scripts/web-build.sh` produces `dist/web`.
 
 #[cfg(feature = "render")]
-pub mod demo;
+pub use fate_client::demo;
 
 #[cfg(target_arch = "wasm32")]
 mod account;

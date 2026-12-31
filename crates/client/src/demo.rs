@@ -149,12 +149,15 @@ pub struct Demo {
     /// How far the own vehicle is faded round the reticle and round the
     /// locked target, 0..1 (FATE-158, eased).
     see_through: [f32; 2],
-    pub(crate) focus: Option<Entity>,
+    /// The body the camera follows (the native captures repoint it).
+    pub focus: Option<Entity>,
     /// Draw tread meshes (FATE-135); off, they are left out as before the
     /// tread nodes were drawn (for the tread capture's cost comparison).
-    pub(crate) draw_treads: bool,
+    pub draw_treads: bool,
     scenario: String,
-    pub(crate) lighting_clock: Option<fate_render::day_night::Clock>,
+    /// The day and night clock, if the hour runs (the native client keeps
+    /// it across a scene reload).
+    pub lighting_clock: Option<fate_render::day_night::Clock>,
     irradiance: Option<fate_render::irradiance::Grid>,
     /// The save, the solo store and the world store (FATE-136).
     persist: persist::ClientPersist,
