@@ -184,6 +184,18 @@ pub fn run(out: &Path, size: (u32, u32), preset: PresetId) -> Result<()> {
             let f_spike = d.frame(&mut r, 0.0, "");
             crate::save_png(&out.join("lens-ca-spike.png"), &r.capture(f_spike))?;
             r.post_mut().ca.spike = 0.0;
+
+            // Camera optics DoF captures: focus on the foreground pickup (~10 m).
+            r.optics_mut().snap_focus(10.0);
+            for (label, mode) in [
+                ("dof-dialogue.png", fate_render::OpticsMode::Dialogue),
+                ("dof-cutscene.png", fate_render::OpticsMode::Cutscene),
+            ] {
+                r.optics_mut().snap_mode(mode);
+                let f_dof = d.frame(&mut r, 0.0, "");
+                crate::save_png(&out.join(label), &r.capture(f_dof))?;
+            }
+            r.optics_mut().snap_mode(fate_render::OpticsMode::Gameplay);
         }
     }
     println!("wrote postfx captures to {}", out.display());

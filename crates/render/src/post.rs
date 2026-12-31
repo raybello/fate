@@ -305,6 +305,8 @@ impl Default for AutoExposureSettings {
 /// A stage in the post-processing frame graph.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum PostStage {
+    /// Gather-based half-resolution bokeh Depth of Field (skipped in gameplay).
+    DepthOfField,
     /// Physically-based bloom downsample/upsample chain.
     Bloom,
     /// 1×1 GPU temporal exposure adaptation from the smallest bloom mip.
@@ -321,6 +323,7 @@ impl PostStage {
     /// GPU timestamp label used in [`crate::RenderStats::gpu_ms`].
     pub fn timer_label(self) -> &'static str {
         match self {
+            Self::DepthOfField => "dof",
             Self::Bloom => "bloom",
             Self::AutoExposure => "exposure",
             Self::ToneMap => "tonemap",

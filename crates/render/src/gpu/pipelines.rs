@@ -26,6 +26,7 @@ pub(crate) fn sources() -> Vec<(&'static str, String)> {
         ("overlay", scene(include_str!("../shaders/overlay.wgsl"))),
         ("shadow", include_str!("../shaders/shadow.wgsl").to_string()),
         ("bloom", full(include_str!("../shaders/bloom.wgsl"))),
+        ("dof", full(include_str!("../shaders/dof.wgsl"))),
         ("exposure", full(include_str!("../shaders/exposure.wgsl"))),
         ("tonemap", full(include_str!("../shaders/tonemap.wgsl"))),
         ("present", full(include_str!("../shaders/present.wgsl"))),
@@ -195,6 +196,9 @@ pub(super) struct Pipelines {
     pub bloom_prefilter: wgpu::RenderPipeline,
     pub bloom_down: wgpu::RenderPipeline,
     pub bloom_up: wgpu::RenderPipeline,
+    pub dof_coc_down: wgpu::RenderPipeline,
+    pub dof_bokeh: wgpu::RenderPipeline,
+    pub dof_composite: wgpu::RenderPipeline,
     pub exposure: wgpu::RenderPipeline,
     pub tonemap: wgpu::RenderPipeline,
     pub present: wgpu::RenderPipeline,
@@ -349,8 +353,13 @@ impl Pipelines {
             m("overlay"),
             m("shadow"),
         );
-        let (bloom_m, exposure_m, tonemap_m, present_m) =
-            (m("bloom"), m("exposure"), m("tonemap"), m("present"));
+        let (bloom_m, dof_m, exposure_m, tonemap_m, present_m) = (
+            m("bloom"),
+            m("dof"),
+            m("exposure"),
+            m("tonemap"),
+            m("present"),
+        );
         let water_m = m("water");
 
         let inst = wgpu::VertexStepMode::Instance;
@@ -568,7 +577,15 @@ impl Pipelines {
         let particles_alpha = particles(
             "particles alpha",
             "fs_alpha",
-            wgpu::BlendState::ALPHA_BLENDING,
+            wgpu::BlendState {
+                color: wgpu::BlendState::ALPHA_BLENDING.color,
+                // Preserve opaque linear depth stored in HDR alpha.
+                alpha: wgpu::BlendComponent {
+                    src_factor: wgpu::BlendFactor::Zero,
+                    dst_factor: wgpu::BlendFactor::One,
+                    operation: wgpu::BlendOperation::Add,
+                },
+            },
         );
         let shadow = |label, vs, buffers| {
             build(
@@ -619,6 +636,9 @@ impl Pipelines {
         );
         let bloom_down = full("bloom down", &bloom_m, "fs_down", formats.hdr, None);
         let bloom_up = full("bloom up", &bloom_m, "fs_up", formats.hdr, Some(ADDITIVE));
+        let dof_coc_down = full("dof coc down", &dof_m, "fs_coc_down", formats.hdr, None);
+        let dof_bokeh = full("dof bokeh", &dof_m, "fs_bokeh", formats.hdr, None);
+        let dof_composite = full("dof composite", &dof_m, "fs_composite", formats.hdr, None);
         let exposure = full("exposure", &exposure_m, "fs_main", formats.hdr, None);
         let tonemap = full("tonemap", &tonemap_m, "fs_main", LDR, None);
         let present = full("present", &present_m, "fs_main", formats.surface, None);
@@ -657,6 +677,9 @@ impl Pipelines {
             bloom_prefilter,
             bloom_down,
             bloom_up,
+            dof_coc_down,
+            dof_bokeh,
+            dof_composite,
             exposure,
             tonemap,
             present,
