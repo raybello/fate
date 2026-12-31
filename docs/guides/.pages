@@ -19,6 +19,7 @@ nav:
   - Load testing: load-testing.md
   - CI: ci.md
   - Dev backend (SpacetimeDB): dev-backend.md
+  - "Sign-in provider (Auth0)": sign-in-provider.md
   - Admin tools: admin-tools.md
   - Assets and Blender: assets-and-blender.md
   - Tuning vehicles: tuning-vehicles.md
