@@ -13,6 +13,9 @@ use crate::scenarios;
 /// Errors starting a run.
 #[derive(Debug, thiserror::Error)]
 pub enum RunError {
+    /// A vehicle in the replay does not build here (FATE-60).
+    #[error(transparent)]
+    Replay(#[from] fate_replay::ReplayError),
     /// No scenario with that id.
     #[error("unknown scenario {0:?} (try --list)")]
     UnknownScenario(String),
@@ -225,6 +228,7 @@ pub fn run_with(
         if let Some(r) = &opts.replay {
             fate_game::terrain::feed_replay(&mut host.app, &swaps, &r.events_at(t));
             r.apply_clock(&mut host.app.world, t);
+            r.apply_loadouts(&mut host.app.world, t)?;
         }
         // A match replay's lag-compensation rewinds (FATE-64 part 2), set
         // before the tick as the server set them, with the history the

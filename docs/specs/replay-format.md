@@ -1,4 +1,4 @@
-# Replay format (`.fatereplay`, versions 1 to 6)
+# Replay format (`.fatereplay`, versions 1 to 7)
 
 !!! info "Source"
     Spec 06a §6, implemented in FATE-16, in the `fate-replay` crate since FATE-157 (also `fate_tools::replay`).
@@ -128,7 +128,7 @@ checkpoints, and at the first one that differs it names the objects whose
 hashes changed.
 
 Only match replays are version 4 or later. Every other recording keeps its
-version and its bytes, and readers accept versions 1 to 6. See
+version and its bytes, and readers accept versions 1 to 7. See
 [ADR 0017](../adr/0017-match-replays.md).
 
 ## Version 5: lag-compensation rewinds (FATE-64)
@@ -186,6 +186,19 @@ the scene leaves the clock alone, as it does on the server. Without it, the scen
 starts the match by itself at its offline tick: a Quarry Rush replay then
 stopped matching at the first wave. A match in a scene with no `MatchClock`
 (`activity.yard_skirmish`) stays version 4, byte for byte.
+
+## Version 7: the players' vehicles (FATE-60)
+
+When a player [brought their own vehicle](../architecture/matchmaking.md#the-vehicle-a-player-brings),
+the replay is version 7: version 6 (with no clock changes if the scene has no
+clock), followed by:
+
+| Offset | Field | Encoding |
+| --- | --- | --- |
+| after the clock | the vehicles | bincode 2, standard config: `Vec<(u32, u8, Loadout)>`, (tick, slot, the vehicle and the item at each mount) |
+
+Playback builds each one before its tick runs, in this order. A match in which
+nobody brought a vehicle keeps its version and its bytes.
 
 ## Playback rules
 

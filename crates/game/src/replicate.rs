@@ -112,6 +112,17 @@ impl NetIds {
         NetChanges { spawned, despawned }
     }
 
+    /// Gives `new` the id of `old`, which it replaces: a vehicle rebuilt as
+    /// another ([`crate::match_vehicle`]) stays the same object to clients.
+    pub fn rehome(&mut self, old: Entity, new: Entity) {
+        if let Some(id) = self.by_entity.remove(&old) {
+            self.by_entity.insert(new, id);
+            if let Some(l) = self.live.get_mut(&id) {
+                l.0 = new;
+            }
+        }
+    }
+
     /// The id of `entity`.
     pub fn id(&self, entity: Entity) -> Option<NetId> {
         self.by_entity.get(&entity).copied()

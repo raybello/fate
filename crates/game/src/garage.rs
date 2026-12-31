@@ -605,7 +605,8 @@ pub fn rebuild(
             if *b == root {
                 *b = new_root;
             } else if let Some(k) = old_wheels.iter().position(|w| w == b) {
-                *b = new_wheels[k];
+                // Another class may have fewer wheels.
+                *b = new_wheels.get(k).copied().unwrap_or(new_root);
             }
         }
     }
@@ -665,7 +666,7 @@ pub fn debug_assert_one_live_each(world: &mut World) {
 }
 
 /// Sets each part of vehicle `v` to the condition of its item in `loadout`.
-fn apply_condition(world: &mut World, v: usize, loadout: &Loadout) {
+pub(crate) fn apply_condition(world: &mut World, v: usize, loadout: &Loadout) {
     let parts: Vec<(usize, Entity, f32)> = {
         let entry = &world.resource::<Vehicles>().0[v];
         entry

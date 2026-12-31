@@ -435,6 +435,28 @@ fn fitted(db: &dyn Db, v: VehicleId) -> Vec<(MountSlot, ItemId)> {
     f
 }
 
+fn vehicle_view(db: &dyn Db, id: VehicleId, v: VehicleRow) -> VehicleView {
+    VehicleView {
+        id,
+        class: v.class,
+        name: v.name,
+        frame_item: v.frame_item,
+        state: v.state,
+        loaner: v.loaner,
+        fitted: fitted(db, id),
+        wreck_damage: v.wreck_damage,
+    }
+}
+
+/// Vehicle `id` with its fitted items, if `acc` owns it and it drives.
+fn brought(db: &dyn Db, acc: AccountId, id: VehicleId) -> Option<BroughtVehicle> {
+    let row = owned_vehicle(db, acc, id).ok()?;
+    (row.state == VehicleState::Ok).then(|| BroughtVehicle {
+        vehicle: vehicle_view(db, id, row),
+        items: db.items_on(id).iter().map(|(i, r)| view(*i, r)).collect(),
+    })
+}
+
 fn add_mat(db: &mut dyn Db, tx: &mut Tx, acc: AccountId, m: MaterialId, delta: i64) {
     if delta == 0 {
         return;
@@ -984,16 +1006,7 @@ impl Engine {
             .any(|(_, v)| !v.loaner && v.state == VehicleState::Ok);
         mine.into_iter()
             .filter(|(_, v)| !v.loaner || !drivable)
-            .map(|(id, v)| VehicleView {
-                id,
-                class: v.class,
-                name: v.name,
-                frame_item: v.frame_item,
-                state: v.state,
-                loaner: v.loaner,
-                fitted: fitted(db, id),
-                wreck_damage: v.wreck_damage,
-            })
+            .map(|(id, v)| vehicle_view(db, id, v))
             .collect()
     }
 
@@ -2638,6 +2651,7 @@ impl Engine {
                 account,
                 vehicle: entry.vehicle,
                 team,
+                brought: brought(db, account, entry.vehicle),
             });
         }
         db.put_match(

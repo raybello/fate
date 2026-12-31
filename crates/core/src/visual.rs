@@ -93,6 +93,15 @@ pub struct GraphicsPreset {
     /// Share of grass tufts drawn, 0 to 1.
     #[serde(default)]
     pub grass_density: f32,
+    /// How far the open world's roadside and landmark props are drawn, m
+    /// (FATE-128: pylons, signs, rails, outposts; and the power cables).
+    /// Never less than `foliage_distance_m`.
+    #[serde(default = "default_prop_distance")]
+    pub prop_distance_m: f32,
+    /// How much ambient life the client shows, 0 to 1 (FATE-128: dust,
+    /// leaves, birds and night glow, `data/ambient.ron`); 0 turns it off.
+    #[serde(default = "default_ambient_density")]
+    pub ambient_density: f32,
     /// From how far a placed structure draws as its far version, m
     /// (FATE-128; `far` in `data/model_lods.ron`).
     #[serde(default = "default_structure_far")]
@@ -101,6 +110,14 @@ pub struct GraphicsPreset {
     /// further than the far ground reaches (`data/residency.ron`).
     #[serde(default = "default_structure_draw")]
     pub structure_draw_m: f32,
+}
+
+fn default_prop_distance() -> f32 {
+    420.0
+}
+
+fn default_ambient_density() -> f32 {
+    0.7
 }
 
 fn default_structure_far() -> f32 {
