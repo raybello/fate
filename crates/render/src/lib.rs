@@ -34,6 +34,7 @@ pub mod irradiance;
 pub mod lod;
 pub mod particles;
 pub mod post;
+pub mod press;
 pub mod text;
 pub mod textures;
 pub mod vfx;
@@ -483,6 +484,26 @@ impl Frame {
             *a *= t;
         }
         self.draws.push((mesh, tex, i));
+    }
+
+    /// Draws `mesh` as [`Self::draw_foliage`], and also bends it under and
+    /// around the vehicles pressing the foliage (FATE-128 motion,
+    /// [`crate::Renderer::press_foliage`]): for grass and bushes, never for
+    /// trees, whose trunks would kink.
+    pub fn draw_pressable_foliage(
+        &mut self,
+        mesh: MeshId,
+        material: MaterialId,
+        transform: Mat4,
+        sway_m: f32,
+        tint: [f32; 3],
+    ) {
+        self.draw_foliage(mesh, material, transform, sway_m, tint);
+        if let Some(d) = self.draws.last_mut() {
+            // A negative checker cell marks it pressable (foliage has no
+            // checker).
+            d.2.params[2] = -1.0;
+        }
     }
 
     /// Draws `mesh` once per transform. Draws of the same mesh and texture

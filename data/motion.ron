@@ -1,0 +1,29 @@
+// The world's moving parts beside the wind (FATE-128 motion; the wind is
+// data/wind.ron). Cosmetic only: nothing here reaches the simulation, so no
+// golden replay moves. Source of truth for docs/design/world-motion.md.
+//
+// press: grass and bushes bend under and around vehicles, then stand back up.
+// - circles: each wheel presses a circle of its rolling radius times
+//   `wheel_scale`, and the body one of half its track times `body_scale`,
+//   centred between the wheels.
+// - sample_s: every this many seconds each circle is remembered where it is,
+//   so the trail behind a vehicle stays pressed and recovers; recover_s is how
+//   long a remembered circle takes to fade (the plants stand back up).
+// - reach_m: only circles this close to the camera count (grass is drawn
+//   to 75 m at most). At most 32 circles reach the shader, nearest first.
+// - flatten, push: how far a pressed plant's vertex at height h goes down
+//   (flatten · h) and out from the circle's centre (push · h) at full press.
+// - max_height_m: vertices above this are not pressed (tree crowns).
+(
+    version: 1,
+    press: (
+        wheel_scale: 1.4,
+        body_scale: 0.9,
+        sample_s: 0.15,
+        recover_s: 2.5,
+        reach_m: 60.0,
+        flatten: 0.7,
+        push: 0.6,
+        max_height_m: 2.5,
+    ),
+)

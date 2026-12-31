@@ -486,6 +486,7 @@ impl Renderer {
             );
         }
         let wind = self.wind.raw(self.time);
+        let press = self.press.raw(cam.eye, self.time);
         let mut cascade_vp = [[[0f32; 4]; 4]; 4];
         let mut splits = [0f32; 4];
         for (i, c) in casc.iter().take(4).enumerate() {
@@ -545,6 +546,9 @@ impl Renderer {
             ],
             cut: f.cuts,
             wind,
+            press: press.circles,
+            press_box: press.bounds,
+            press_params: press.params,
         };
         self.queue
             .write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));

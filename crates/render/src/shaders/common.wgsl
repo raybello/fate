@@ -45,6 +45,12 @@ struct Globals {
     cut1: vec4<f32>,
     // The wind field (FATE-128 motion), as `wind.wgsl` reads it.
     wind: array<vec4<f32>, 3>,
+    // Foliage pressed by vehicles (FATE-128 motion, `press.rs`): circles of
+    // (x, z, radius, strength), the box around them (min x, z, max x, z) and
+    // (flatten, push, max height m, count).
+    press: array<vec4<f32>, 32>,
+    press_box: vec4<f32>,
+    press_params: vec4<f32>,
 };
 
 struct DecalRaw {

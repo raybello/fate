@@ -1634,6 +1634,8 @@ impl Demo {
             }
             let _p = fate_core::prof::span("grass gather");
             self.grass.frame(r, &self.app, eye);
+            // Grass and bushes bend under the vehicles (FATE-128 motion).
+            r.press_foliage(&foliage_view::vehicle_pressers(&self.app));
             drop(_p);
             let _p = fate_core::prof::span("roadside and ambient gather");
             self.roadside.frame(r, &self.app, eye);

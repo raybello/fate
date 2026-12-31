@@ -5,7 +5,10 @@
 //!   roadside with the most trees, from the road, in no wind, the default
 //!   breeze (`data/wind.ron`) and a 16 m/s gale with strong gusts;
 //! - `wind-grass-<breeze|gale>.gif`: low over the grass beside the road;
-//! - `wind-<calm|breeze|gale>.png` (1280 × 720): a still of each.
+//! - `wind-<calm|breeze|gale>.png` (1280 × 720): a still of each;
+//! - `press-drive.gif`: the pickup driving through the grass beside the
+//!   road, from the side, the grass bending under it and standing back up
+//!   behind it, and `press-drive.png`, a still with the pickup in the grass.
 //!
 //! Frames advance by exactly 1/60 s, so the captures repeat.
 
@@ -129,6 +132,7 @@ pub fn run(out: &Path) -> Result<()> {
         pitch: 0.22,
     };
     settle(&mut r, &mut d, trees.car, trees.heading, 120)?;
+    let calm_breeze = WindParams::builtin().default;
     for (name, wind) in winds() {
         r.set_wind(wind);
         aim(&mut d, &trees);
@@ -161,5 +165,38 @@ pub fn run(out: &Path) -> Result<()> {
             )?;
         }
     }
+    // The pickup through the grass: off the road on the woodland side,
+    // driving along it past a camera low on the road side.
+    r.set_wind(calm_breeze);
+    let sd = Vec3::new(side.x, 0.0, side.y);
+    let fwd = Vec3::new(dir.x, 0.0, dir.y);
+    let start = car + sd * 11.0 - fwd * 12.0;
+    let start = Vec3::new(start.x, g.column(start.x, start.z).height, start.z);
+    settle(&mut r, &mut d, start, dir, 120)?;
+    let drive = View {
+        name: "press".into(),
+        car: start,
+        heading: dir,
+        target: car + sd * 11.0 + fwd * 6.0 + Vec3::Y * 0.6,
+        from: (-side + dir * 0.25).normalize(),
+        distance: 11.0,
+        pitch: 0.28,
+    };
+    aim(&mut d, &drive);
+    for _ in 0..30 {
+        let _ = d.frame(&mut r, fate_core::DT_F64, "");
+    }
+    record(&mut r, &mut d, &out.join("press-drive.gif"), 300, |d, k| {
+        d.app.world.insert_resource(LiveInput(InputFrame {
+            throttle: InputFrame::axis(if k < 150 { 0.45 } else { 0.0 }),
+            brake: if k < 150 { 0 } else { 255 },
+            ..Default::default()
+        }));
+    })?;
+    let f = d.frame(&mut r, fate_core::DT_F64, "");
+    let img = r.capture(f);
+    let png = out.join("press-drive.png");
+    crate::save_png(&png, &img)?;
+    println!("wrote {}", png.display());
     Ok(())
 }
