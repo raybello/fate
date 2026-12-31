@@ -31,8 +31,9 @@ kill).
 - **Containers on props** are the small, frequent finds of a drive: one
   roll an open, mostly materials, with a part in about one open of three to
   five. None gives more parts an open than a crate of its tier. A trunk or
-  a locker is there from T1; luggage starts at T2, and a crash site's six
-  bags sit beside a nest.
+  a locker is there from T1; luggage starts at T2, and a crash site's bags
+  (two by the cabin, one by about half of its luggage piles) sit beside a
+  nest.
 - **A Hollow kill** drops less than an open, but a nest holds many drones.
   [World enemy areas](world-areas.md#drops) has the per-hour view.
 - Every cache and container refills 24 hours of the store's time after it

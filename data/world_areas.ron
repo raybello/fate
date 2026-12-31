@@ -135,13 +135,15 @@
             // A locker against the front wall of an outpost's shack (half
             // 3.2 x 2.5 x 3.0 m).
             (species: "shack_abandoned", kind: Locker, chance: 0.8, spots: [(1.6, 0.0, 3.3)]),
-            // The landmarks (fate-128 landmarks lane), skipped until they land:
-            // lockers in a demolished building's rubble, luggage strewn round
-            // a crashed airliner's fuselage.
-            (species: "building_demolished", kind: Locker, chance: 0.9, spots: [(4.0, 0.0, 5.5), (-4.5, 0.0, -5.0)]),
-            (species: "airliner_crashed", kind: Luggage, chance: 1.0, spots: [
-                (6.0, 0.0, 9.0), (-6.5, 0.0, 4.0), (7.0, 0.0, -3.0), (-5.0, 0.0, -11.0), (3.0, 0.0, 16.0), (-8.0, 0.0, 12.0),
-            ], yaw_deg: 25.0),
+            // The landmarks (PR 352's species and collider extents). A
+            // demolished apartment block (solid core half 6.0 x 7.0 x 5.6 m):
+            // a locker against its front wall and one by its side wall.
+            (species: "building_demolished", kind: Locker, chance: 0.9, spots: [(3.0, 0.0, 6.3), (-6.7, 0.0, -2.0)]),
+            // A crashed airliner's cabin section (half 4.5 x 2.0 x 1.95 m):
+            // two bags by its torn doors; and a suitcase beside each of the
+            // luggage piles strewn round the crash (half 0.75 x 0.45 x 0.75 m).
+            (species: "airliner_crashed", kind: Luggage, chance: 1.0, spots: [(-2.0, 0.0, 2.6), (2.5, 0.0, -2.6)], yaw_deg: 25.0),
+            (species: "lm_luggage", kind: Luggage, chance: 0.5, spots: [(1.25, 0.0, 0.2)], yaw_deg: 60.0),
             // A burnt-out gas station's back room, a pile-up under a collapsed
             // overpass, and a derailed train's freight and passenger cars. A
             // species may have several lists.
