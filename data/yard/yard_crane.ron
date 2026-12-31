@@ -1,0 +1,14 @@
+// Scrapyard Brawl prop (FATE-62): A scrapyard crane: 5 x 5 m base, 14 m tall, the jib only above 6 m. The model is
+// assets/props/yard_crane/yard_crane.glb (Codex/GenCraft + TRELLIS.2, fitted to the Brawl
+// map's footprint, origin at ground centre); these boxes are its collision,
+// inside the footprint, the cover a vehicle hides behind.
+(
+    version: 1,
+    id: "yard.crane",
+    mesh: "assets/props/yard_crane/yard_crane.glb#yard_crane",
+    model: Some(("assets/props/yard_crane/yard_crane.glb", "yard_crane")),
+    salvage: None,
+    pieces: [
+        (name: "base", half: (2.5, 3.0, 2.5), offset: (0, 3.0, 0), mass: 5000.0, break_impulse: None, colour: (0.75, 0.6, 0.15)),
+    ],
+)
