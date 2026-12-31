@@ -42,6 +42,14 @@ of the top row.
 | `tree_willow` | 9.96 m | 10.46 m | 0.024 |
 | `tree_dead` | 7.98 m | 8.30 m | 0.019 |
 | `tree_juniper` | 4.96 m | 5.16 m | 0.019 |
+| `tree_birch_young` | 6.77 m | 7.04 m | 0.016 |
+| `tree_juniper_low` | 2.70 m | 8.47 m | 0.311 |
+| `tree_oak` | 11.99 m | 13.97 m | 0.071 |
+| `tree_pinyon` | 5.89 m | 6.32 m | 0.017 |
+| `tree_spruce` | 15.44 m | 16.06 m | 0.015 |
+
+A view is square, so a low, wide tree (`tree_juniper_low`) sits low in a
+cell with sky above it (`base_v` says where its base is).
 
 The renderer has no alpha cutout yet; the foliage work adds it for
 impostors and grass. Trees that land later get their atlases from the same
