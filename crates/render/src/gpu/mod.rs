@@ -300,6 +300,8 @@ struct Targets {
     bloom: Vec<(wgpu::TextureView, u32, u32)>,
     /// Half-resolution HDR ping-pong pair for gather-based bokeh DoF.
     dof: [wgpu::TextureView; 2],
+    /// Quarter-resolution HDR ping-pong pair for volumetric lighting + temporal history.
+    volumetric: [wgpu::TextureView; 2],
     /// 1×1 HDR ping-pong pair for temporal auto-exposure adaptation.
     exposure: [wgpu::TextureView; 2],
 }
@@ -428,6 +430,8 @@ pub struct Renderer {
     last_dt: f32,
     exposure_idx: usize,
     exposure_ready: bool,
+    volumetric_idx: usize,
+    volumetric_ready: bool,
     stats: RenderStats,
     /// Scene lighting, read every frame.
     pub lighting: Lighting,
@@ -819,6 +823,8 @@ impl Renderer {
             last_dt: 0.0,
             exposure_idx: 0,
             exposure_ready: false,
+            volumetric_idx: 0,
+            volumetric_ready: false,
             stats: RenderStats::default(),
             lighting: Lighting::default(),
             post: PostConfig::for_preset(cfg.preset, eff.bloom),
@@ -2212,6 +2218,24 @@ fn targets(
         dof: [
             make("dof a", (w / 2).max(1), (h / 2).max(1), hdr, 1, rt_tex),
             make("dof b", (w / 2).max(1), (h / 2).max(1), hdr, 1, rt_tex),
+        ],
+        volumetric: [
+            make(
+                "volumetric a",
+                (w / 4).max(1),
+                (h / 4).max(1),
+                hdr,
+                1,
+                rt_tex,
+            ),
+            make(
+                "volumetric b",
+                (w / 4).max(1),
+                (h / 4).max(1),
+                hdr,
+                1,
+                rt_tex,
+            ),
         ],
         exposure: [
             make("exposure a", 1, 1, hdr, 1, rt_tex),

@@ -5,9 +5,9 @@
 // `fullscreen.wgsl` is prepended.
 //
 // src: the HDR scene; src2: the top bloom level (sum of N mip levels);
-// src3: 1x1 adapted exposure texture (`.r`).
+// src3: 1x1 adapted exposure texture (`.r`); src4: quarter-res volumetric buffer.
 // p[0]: base exposure, bloom scatter (0..1), 1 / active_bloom_mips (0 when off), lens dirt intensity.
-// p[1]: rgb = linear color grade, w = auto-exposure enabled (1 or 0).
+// p[1]: rgb = linear color grade, w = bitflags (bit 0 = auto-exposure, bit 1 = volumetric).
 // p[2]: x = radial CA strength, y = vignette intensity, z = vignette smoothness, w = aspect.
 // p[3]: x = grain intensity, y = grain shadow response, z = time (s), w = vignette roundness.
 
@@ -45,7 +45,10 @@ fn film_noise(pixel: vec2<f32>, t: f32) -> f32 {
 
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
-    let auto_exp = select(1.0, textureSampleLevel(src3, samp, vec2<f32>(0.5, 0.5), 0.0).r, post.p[1].w > 0.5);
+    let flags = u32(post.p[1].w + 0.5);
+    let auto_exp_on = (flags & 1u) != 0u;
+    let vol_on = (flags & 2u) != 0u;
+    let auto_exp = select(1.0, textureSampleLevel(src3, samp, vec2<f32>(0.5, 0.5), 0.0).r, auto_exp_on);
     let exposure = post.p[0].x * auto_exp;
     let scatter = post.p[0].y;
     let inv_mips = post.p[0].z;
@@ -62,6 +65,9 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let uv_b = clamp(in.uv - shift, vec2<f32>(0.0), vec2<f32>(1.0));
         c.r = textureSampleLevel(src, samp, uv_r, 0.0).r;
         c.b = textureSampleLevel(src, samp, uv_b, 0.0).b;
+    }
+    if vol_on {
+        c = c + textureSampleLevel(src4, samp, in.uv, 0.0).rgb;
     }
     c = c * exposure;
 

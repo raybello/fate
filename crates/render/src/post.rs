@@ -302,9 +302,77 @@ impl Default for AutoExposureSettings {
     }
 }
 
+/// Volumetric lighting settings (quarter-res ray-marched sun shafts + night
+/// headlight/lamp cones with temporal reprojection, plus screen-space fallback).
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct VolumetricSettings {
+    /// Whether volumetric lighting is active.
+    pub enabled: bool,
+    /// Sun shaft scattering intensity (0..1.5, default `0.35`).
+    pub intensity: f32,
+    /// Henyey-Greenstein forward scattering anisotropy `g` (`0.0..0.92`).
+    pub anisotropy: f32,
+    /// Ray-march steps per quarter-res pixel (8 Low, 12 Medium, 16 High).
+    pub steps: u32,
+    /// Maximum ray-march distance from the camera, metres.
+    pub max_distance_m: f32,
+    /// Volumetric headlight / night lamp cone scattering intensity.
+    pub headlight_intensity: f32,
+    /// Temporal history blend factor (`0.05..1.0`, lower = smoother).
+    pub temporal_blend: f32,
+    /// Use the cheap 8-tap screen-space god-rays fallback instead of 3D ray-marching.
+    pub screen_space_fallback: bool,
+}
+
+impl VolumetricSettings {
+    /// Default volumetric settings for `quality`.
+    pub fn for_quality(quality: PostQuality) -> Self {
+        match quality {
+            PostQuality::Low => Self {
+                enabled: true,
+                intensity: 0.25,
+                anisotropy: 0.65,
+                steps: 8,
+                max_distance_m: 80.0,
+                headlight_intensity: 0.35,
+                temporal_blend: 0.35,
+                screen_space_fallback: true,
+            },
+            PostQuality::Medium => Self {
+                enabled: true,
+                intensity: 0.35,
+                anisotropy: 0.65,
+                steps: 12,
+                max_distance_m: 110.0,
+                headlight_intensity: 0.55,
+                temporal_blend: 0.25,
+                screen_space_fallback: false,
+            },
+            PostQuality::High => Self {
+                enabled: true,
+                intensity: 0.42,
+                anisotropy: 0.68,
+                steps: 16,
+                max_distance_m: 140.0,
+                headlight_intensity: 0.65,
+                temporal_blend: 0.20,
+                screen_space_fallback: false,
+            },
+        }
+    }
+}
+
+impl Default for VolumetricSettings {
+    fn default() -> Self {
+        Self::for_quality(PostQuality::Medium)
+    }
+}
+
 /// A stage in the post-processing frame graph.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum PostStage {
+    /// Quarter-resolution volumetric lighting (ray-marched shafts + night cones).
+    Volumetric,
     /// Gather-based half-resolution bokeh Depth of Field (skipped in gameplay).
     DepthOfField,
     /// Physically-based bloom downsample/upsample chain.
@@ -323,6 +391,7 @@ impl PostStage {
     /// GPU timestamp label used in [`crate::RenderStats::gpu_ms`].
     pub fn timer_label(self) -> &'static str {
         match self {
+            Self::Volumetric => "volumetric",
             Self::DepthOfField => "dof",
             Self::Bloom => "bloom",
             Self::AutoExposure => "exposure",
@@ -353,6 +422,8 @@ pub struct PostConfig {
     pub grain: FilmGrainSettings,
     /// Temporal GPU auto-exposure settings.
     pub exposure: AutoExposureSettings,
+    /// Quarter-resolution volumetric lighting settings.
+    pub volumetric: VolumetricSettings,
 }
 
 impl PostConfig {
@@ -368,6 +439,7 @@ impl PostConfig {
             vignette: VignetteSettings::for_quality(quality),
             grain: FilmGrainSettings::for_quality(quality),
             exposure: AutoExposureSettings::for_quality(quality),
+            volumetric: VolumetricSettings::for_quality(quality),
         }
     }
 
@@ -388,11 +460,15 @@ impl PostConfig {
         self.ca.enabled = rich;
         self.grain.enabled = rich;
         self.exposure.enabled = rich;
+        self.volumetric = VolumetricSettings::for_quality(quality);
     }
 
     /// Ordered list of stages that will execute this frame.
     pub fn active_stages(&self, has_custom_post: bool) -> Vec<PostStage> {
-        let mut stages = Vec::with_capacity(5);
+        let mut stages = Vec::with_capacity(6);
+        if self.enabled && self.volumetric.enabled {
+            stages.push(PostStage::Volumetric);
+        }
         if self.enabled && self.bloom.enabled {
             stages.push(PostStage::Bloom);
             if self.exposure.enabled {
@@ -558,6 +634,7 @@ mod tests {
         assert_eq!(
             cfg.active_stages(false),
             vec![
+                PostStage::Volumetric,
                 PostStage::Bloom,
                 PostStage::AutoExposure,
                 PostStage::ToneMap,
@@ -567,6 +644,7 @@ mod tests {
         assert_eq!(
             cfg.active_stages(true),
             vec![
+                PostStage::Volumetric,
                 PostStage::Bloom,
                 PostStage::AutoExposure,
                 PostStage::ToneMap,

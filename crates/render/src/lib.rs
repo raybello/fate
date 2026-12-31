@@ -55,7 +55,7 @@ pub use particles::{Blend, FeedMode, ParticleBurst, ParticleShape};
 pub use post::{
     AutoExposureSettings, BloomSettings, ChromaticAberrationSettings, DESKTOP_POST_BUDGET_MS,
     FilmGrainSettings, PostConfig, PostQuality, PostStage, QualityGovernor, VignetteSettings,
-    WEB_POST_BUDGET_MS,
+    VolumetricSettings, WEB_POST_BUDGET_MS,
 };
 pub use textures::TextureData;
 pub use wgpu::SurfaceTarget;

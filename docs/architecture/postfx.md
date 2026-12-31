@@ -11,10 +11,12 @@ desktop reference GPU and **2.5 ms** on web (WebGPU) at 1080p so Fate holds
 ```mermaid
 flowchart LR
   hdr["HDR scene (Rgba16Float, linear depth in .a)"] --> impact["Impact frame (optional)"]
+  impact --> vol["Volumetric: quarter-res ray-march + temporal history (god rays on Low)"]
   impact --> dof["DoF: half-res CoC + Vogel bokeh + composite (skipped in gameplay)"]
   dof --> bloom["Bloom: Karis prefilter + 13-tap down ×n + 9-tap tent up ×n"]
   bloom --> exp["Auto-exposure: 1×1 GPU temporal log-average"]
-  exp --> tm["Tone map + lens: exposure, radial CA, bloom mix, ACES, vignette, sRGB, grain"]
+  vol --> tm["Tone map + lens: volumetric add, exposure, radial CA, bloom mix, ACES, vignette, sRGB, grain"]
+  exp --> tm
   tm --> slot["Custom post slot (LDR ping-pong)"]
   slot --> present["Present: FXAA + overlay + egui"]
 ```
@@ -155,15 +157,31 @@ In gameplay mode, DoF is skipped completely (**0.00 ms**).
 | --- | --- | --- |
 | ![Gameplay](../assets/img/postfx/showcase-dusk-on.png) | ![Dialogue DoF](../assets/img/postfx/dof-dialogue.png) | ![Cutscene DoF](../assets/img/postfx/dof-cutscene.png) |
 
+## Volumetric lighting
+
+`shaders/volumetric.wgsl` runs at **quarter resolution** (`480 × 270` at 1080p)
+with temporal interleaved-gradient jitter and a quarter-res history buffer
+(`volumetric: [TextureView; 2]`), then composites directly inside
+`shaders/tonemap.wgsl` (zero extra full-resolution HDR passes):
+
+- **Day / dusk sun shafts:** 12 ray-march steps on Medium (16 on High), 1-tap
+  cascaded shadow map lookup per step, Henyey-Greenstein forward scattering
+  (`g = 0.65`), and height-fog atmospheric dust density.
+- **Night headlights / lamps:** evaluates the active spotlight cone and
+  inverse-square attenuation along the ray so headlights carve volumetric beams
+  through night mist (`sandbox-night-on.png` above).
+- **Low tier fallback (`fs_godrays`):** cheap 8-tap radial screen-space god
+  rays sampling sky pixels (`depth > 10000 m`).
+
 ## Performance (1080p, Metal, Medium)
 
 Measured with `fate-client-native --postfx-gpu postfx-gpu.json --size 1920x1080 --frames 15`:
 
-| Scene | PR 1 bloom (ms) | PR 2 bloom + lens + auto-exposure (ms) | Added cost (ms) | Budget (ms) |
-| --- | --- | --- | --- | --- |
-| `world.sandbox` (night 22:00) | 0.42 | 0.56 | +0.14 | 1.50 |
-| `activity.scrapyard_brawl` (12 vehicles) | 0.57 | 0.66 | +0.09 | 1.50 |
-| `test.m1.autoplay` (Mission 1) | 0.41 | 0.53 | +0.12 | 1.50 |
+| Scene | PR 1 bloom (ms) | PR 2 + lens/exposure (ms) | PR 4 + quarter-res volumetric (ms) | Delta vs off (ms) | Budget (ms) |
+| --- | --- | --- | --- | --- | --- |
+| `world.sandbox` (night 22:00) | 0.42 | 0.56 | 0.63 | 0.00 | 1.50 |
+| `activity.scrapyard_brawl` (12 vehicles) | 0.57 | 0.66 | 1.44 | 1.03 | 1.50 |
+| `test.m1.autoplay` (Mission 1) | 0.41 | 0.53 | 0.58 | 0.14 | 1.50 |
 
 Budgets are enforced in `perf-budgets.toml` (`gpu.post_ms_metal = 1.5`,
 `gpu.post_ms_web = 2.5`) and checked in `.github/workflows/macos.yml`.

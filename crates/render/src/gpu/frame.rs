@@ -111,15 +111,16 @@ impl Renderer {
         src2: &wgpu::TextureView,
         params: [[f32; 4]; 4],
     ) -> wgpu::BindGroup {
-        self.fullscreen_bind3(slot, src, src2, src2, params)
+        self.fullscreen_bind4(slot, src, src2, src2, src2, params)
     }
 
-    fn fullscreen_bind3(
+    fn fullscreen_bind4(
         &self,
         slot: usize,
         src: &wgpu::TextureView,
         src2: &wgpu::TextureView,
         src3: &wgpu::TextureView,
+        src4: &wgpu::TextureView,
         params: [[f32; 4]; 4],
     ) -> wgpu::BindGroup {
         let buf = &self.post_bufs[slot.min(self.post_bufs.len() - 1)];
@@ -148,6 +149,10 @@ impl Renderer {
                 wgpu::BindGroupEntry {
                     binding: 4,
                     resource: wgpu::BindingResource::TextureView(src3),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(src4),
                 },
             ],
         })
@@ -805,11 +810,95 @@ impl Renderer {
             (hdr_a, hdr_b)
         };
 
+        // Volumetric lighting (quarter-res ray-marched sun shafts + night
+        // headlight cones with temporal history, or screen-space god rays on Low).
+        let tex_size = |w: u32, h: u32| [1.0 / w as f32, 1.0 / h as f32];
+        let post_cfg = self.post;
+        let mut slot = 0usize;
+        let vol_cfg = post_cfg.volumetric;
+        let vol_active = post_cfg.enabled
+            && vol_cfg.enabled
+            && (vol_cfg.intensity > 1e-4 || vol_cfg.headlight_intensity > 1e-4)
+            && self.pipes.formats.hdr == wgpu::TextureFormat::Rgba16Float;
+        if vol_active {
+            let qw = (w / 4).max(1);
+            let qh = (h / 4).max(1);
+            let qt = tex_size(qw, qh);
+            let prev_idx = self.volumetric_idx;
+            let next_idx = 1 - prev_idx;
+            let prev_vol = self.targets.volumetric[prev_idx].clone();
+            let next_vol = self.targets.volumetric[next_idx].clone();
+
+            // Project sun direction to screen UV for the screen-space god-rays fallback.
+            let sun_clip = view_proj * (cam.eye + sun * 500.0).extend(1.0);
+            let sun_in_front = sun_clip.w > 0.0 && sun.y > 0.01;
+            let sun_uv = if sun_in_front {
+                let ndc = sun_clip.truncate() / sun_clip.w;
+                [ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5]
+            } else {
+                [0.5, 0.5]
+            };
+
+            let vol_bind = self.fullscreen_bind(
+                slot,
+                &scene_view,
+                &prev_vol,
+                [
+                    [
+                        vol_cfg.intensity,
+                        vol_cfg.anisotropy,
+                        vol_cfg.steps as f32,
+                        vol_cfg.max_distance_m,
+                    ],
+                    [
+                        vol_cfg.headlight_intensity,
+                        vol_cfg.temporal_blend,
+                        f32::from(u8::from(self.volumetric_ready)),
+                        self.time,
+                    ],
+                    [qt[0], qt[1], sun_uv[0], sun_uv[1]],
+                    [f32::from(u8::from(sun_in_front)), 0.0, 0.0, 0.0],
+                ],
+            );
+            slot += 1;
+            let pipe = if vol_cfg.screen_space_fallback {
+                self.pipes.volumetric_godrays.clone()
+            } else {
+                self.pipes.volumetric_march.clone()
+            };
+            {
+                let ts = self.timer.as_mut().and_then(|t| t.pass("volumetric"));
+                let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("volumetric"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &next_vol,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: ts,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                pass.set_pipeline(&pipe);
+                pass.set_bind_group(0, &self.scene_bind, &[]);
+                pass.set_bind_group(1, &vol_bind, &[]);
+                pass.draw(0..3, 0..1);
+                draw_calls += 1;
+            }
+
+            self.volumetric_idx = next_idx;
+            self.volumetric_ready = true;
+        }
+        let vol_view = self.targets.volumetric[self.volumetric_idx].clone();
+
         // Gather-based half-resolution bokeh Depth of Field.
         // Skipped completely in Gameplay (0.00 ms) when DoF is off or max CoC
         // is sub-threshold, and on non-float HDR fallbacks.
-        let tex_size = |w: u32, h: u32| [1.0 / w as f32, 1.0 / h as f32];
-        let post_cfg = self.post;
         let optics_preset = self.optics.current();
         let max_coc_px = optics_preset.max_coc_px(w);
         let dof_active = post_cfg.enabled
@@ -817,7 +906,6 @@ impl Renderer {
             && optics_preset.dof_enabled
             && max_coc_px >= 2.5
             && self.pipes.formats.hdr == wgpu::TextureFormat::Rgba16Float;
-        let mut slot = 0usize;
         if dof_active {
             let full_t = tex_size(w, h);
             let hw = (w / 2).max(1);
@@ -1055,11 +1143,13 @@ impl Renderer {
         } else {
             0.0
         };
-        let bind = self.fullscreen_bind3(
+        let flags = u32::from(auto_exp_on) | (u32::from(vol_active) << 1);
+        let bind = self.fullscreen_bind4(
             slot,
             &hdr,
             &b0,
             &exp_view,
+            &vol_view,
             [
                 [
                     l.exposure,
@@ -1067,12 +1157,7 @@ impl Renderer {
                     inv_mips,
                     post_cfg.bloom.dirt_intensity,
                 ],
-                [
-                    l.grade.x,
-                    l.grade.y,
-                    l.grade.z,
-                    f32::from(u8::from(auto_exp_on)),
-                ],
+                [l.grade.x, l.grade.y, l.grade.z, flags as f32],
                 [ca_str, vig_str, post_cfg.vignette.smoothness, aspect],
                 [
                     grain_str,

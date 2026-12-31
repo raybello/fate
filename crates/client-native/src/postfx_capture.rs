@@ -176,6 +176,11 @@ pub fn run(out: &Path, size: (u32, u32), preset: PresetId) -> Result<()> {
         crate::save_png(&out.join(format!("{stem}-off.png")), &r.capture(f_off))?;
 
         r.post_mut().enabled = true;
+        // Let temporal volumetric history settle over a few frames.
+        for _ in 0..6 {
+            let f_warm = d.frame(&mut r, 0.0, "");
+            let _ = r.capture(f_warm);
+        }
         let f_on = d.frame(&mut r, 0.0, "");
         crate::save_png(&out.join(format!("{stem}-on.png")), &r.capture(f_on))?;
 
