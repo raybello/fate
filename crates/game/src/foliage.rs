@@ -128,14 +128,20 @@ fn collider_shape(c: FoliageCollider, scale: f32) -> (Shape, Vec3) {
 
 /// Applies new edits, then keeps colliders on the foliage near the focus
 /// bodies: cells coming near get theirs, cells moving away lose them.
-fn foliage_step(
-    mut foliage: ResMut<Foliage>,
-    terrain: Res<Terrain>,
-    mut physics: ResMut<Physics>,
-    origin: Res<WorldOrigin>,
-) {
+/// The step as an exclusive system: less scheduling machinery in the wasm
+/// build than a system with four parameters (FATE-128, wasm size).
+fn foliage_step(world: &mut World) {
+    world.resource_scope(|world, mut foliage: Mut<Foliage>| {
+        world.resource_scope(|world, mut physics: Mut<Physics>| {
+            let origin = *world.resource::<WorldOrigin>();
+            let terrain = world.resource::<Terrain>();
+            step(&mut foliage, terrain, &mut physics, &origin);
+        });
+    });
+}
+
+fn step(foliage: &mut Foliage, terrain: &Terrain, physics: &mut Physics, origin: &WorldOrigin) {
     let params = FoliageParams::builtin();
-    let foliage = &mut *foliage;
     // New edits: remove what they reach, in the cells near them.
     let edits = &terrain.world.edits;
     for e in &edits[foliage.edits_seen.min(edits.len())..] {
