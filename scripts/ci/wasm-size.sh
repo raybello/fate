@@ -3,10 +3,14 @@
 # summary. Once perf-budgets.toml exists (FATE-20), it fails when the gzip size
 # exceeds [web] wasm_gz_mb.
 #
-# Usage: scripts/ci/wasm-size.sh path/to/file.wasm
+# Usage: scripts/ci/wasm-size.sh [--report] path/to/file.wasm
+#   --report  no budget: for a module the page loads on demand, which is not
+#             part of the first download (fate_lobby_web, FATE-60)
 set -euo pipefail
 
-wasm=${1:?usage: wasm-size.sh <file.wasm>}
+report=0
+[ "${1:-}" = "--report" ] && { report=1; shift; }
+wasm=${1:?usage: wasm-size.sh [--report] <file.wasm>}
 [ -f "$wasm" ] || { echo "no such file: $wasm" >&2; exit 2; }
 
 raw=$(wc -c < "$wasm" | tr -d ' ')
@@ -19,7 +23,7 @@ mb() { awk -v b="$1" 'BEGIN { printf "%.3f", b / 1048576 }'; }
 budget=""
 enforce=1
 budgets_file="$(dirname "$0")/../../perf-budgets.toml"
-if [ -f "$budgets_file" ]; then
+if [ "$report" = 0 ] && [ -f "$budgets_file" ]; then
   # Either `wasm_gz_mb = N` or `wasm_gz_mb = { value = N, enforce = false }`.
   entry=$(awk '/^\[web\]/ { s = 1; next } /^\[/ { s = 0 } s && /^wasm_gz_mb/ { print; exit }' "$budgets_file")
   if [ -n "$entry" ]; then

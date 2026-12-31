@@ -34,6 +34,7 @@ cargo run --release -p fate-tools --bin fate-sim-run -- --replay yard.fatereplay
 | `FATE_S3_ENDPOINT`, `FATE_S3_BUCKET`, `FATE_S3_ACCESS_KEY`, `FATE_S3_SECRET_KEY` (environment) | With `--record` on an activity, upload the match replay to S3 at the end of the match (FATE-64; [Match replays](replays.md#upload)) |
 | `--spool DIR` | Where undelivered reports wait (default `/var/lib/fate/reports`, `data/match_reports.ron`) |
 | `--metrics ADDR` | Serve `http://ADDR/metrics` |
+| `--listen ADDR`, `--cert PEM`, `--cert-key PEM` | Host real players over WebTransport on ADDR (and the WebSocket fallback on the next port), with this TLS certificate and its key. A `--listen` server sends its match report when the match closes |
 
 The report is one JSON object on stdout. Logs go to stderr; `RUST_LOG=warn` keeps only warnings,
 which include aim snaps.
@@ -53,6 +54,7 @@ The page is updated once a second. It has no login, so keep it on a private addr
 | `fate_ticks_over_budget_total` | Ticks longer than 1/60 s |
 | `fate_players`, `fate_players_held` | Connected, and dropped with their slot kept |
 | `fate_bytes_in_total`, `fate_bytes_out_total` | Traffic; 0 while players are bots in the process |
+| `fate_snapshots_skipped_total` | Snapshots a player did not get because their last one was still being written. Growing means the machine is overloaded |
 | `fate_sim_cpu_ratio` | Simulation thread time as a share of one core |
 | `process_cpu_seconds_total` | CPU time of the whole process, on Linux |
 | `fate_inputs_late_total` | Input frames that came after their tick. Packets repeat old frames on purpose, so this always grows |
@@ -65,6 +67,8 @@ The page is updated once a second. It has no login, so keep it on a private addr
 With `--listen` the server hosts real clients (FATE-57): WebTransport on the address, the
 WebSocket fallback on the next port. `activity.net_duel` is the smallest real match: two
 players on the lag-compensation test ground, a 1 s countdown once both are in.
+The duel lasts 45 s, and with `--match-id`, `--server-id` and `--key` its report rolls Scrapyard
+Brawl drops. The server sends the report when the match closes, also with `--listen`.
 `activity.net_trio` (three pickups, `test.net.trio`) fits two desktop clients and a browser.
 `activity.net_open` starts as soon as one player is in, for trying late joins and reconnects.
 
@@ -118,3 +122,50 @@ the start. They get the server's world as it is (bodies, parts, terrain edits) a
 there. A player who drops comes back on the same token, in the same slot, within the activity's
 `reconnect_s`, by the same path. Damage is the server's: hits, parts coming off and wrecks show
 in every player's world.
+
+These clients join with any text as their token, because the server has no `--match-id`. It warns about
+that when it starts: anyone who reaches the address can play. A server the
+[orchestrator](../architecture/matchmaking.md) starts lets in only players with a signed token for its
+match.
+
+## Play the whole loop
+
+`fate-tools dev-match` runs the meta store, the orchestrator and the report delivery on this
+machine, so a client can go from the title screen to a match and its results (FATE-60, FATE-61).
+Every key it uses is a fixed dev key: never point it at anything real.
+
+```sh
+cargo build --release -p fate-tools -p fate-server-activity -p fate-client-native
+target/release/fate-tools dev-match --rival activity.net_duel
+# dev match: lobby on 127.0.0.1:7400, servers' certificate SHA-256 <hash>
+target/release/fate-client-native --menu --lobby 127.0.0.1:7400 --join-hash <hash> --join-token ada
+```
+
+On the title, **Play online** lists the activities. Pick **Net duel**, then a vehicle from your
+garage, and wait in the queue: with `--rival`, a headless player joins the queue too, so the
+match starts at once. After the 45 s match the server closes it, and the results show your
+placement, rating and drops. Without `--rival`, start a second client with another
+`--join-token`.
+
+| `fate-tools dev-match` option | Meaning |
+| --- | --- |
+| `--lobby ADDR` | Where clients sign in and queue (default 127.0.0.1:7400) |
+| `--rival ACTIVITY` | A headless player who queues for ACTIVITY whenever someone else waits |
+| `--server-bin PATH` | The `fate-server-activity` to start (default: next to `fate-tools`) |
+| `--dir DIR` | Where the certificate, the report key and the spool go (default: a temporary folder) |
+
+### On the real store
+
+The clients can play online on SpacetimeDB itself, where an orchestrator is running (see
+[Running one](../architecture/matchmaking.md#running-one)):
+
+```sh
+fate-client-native --menu --meta-url http://127.0.0.1:3010 --meta-db fate-meta --join-token ada
+# The web build: the same, as URL options
+http://127.0.0.1:8080/?menu=title&meta=http%3A%2F%2F127.0.0.1%3A3010&db=fate-meta
+```
+
+The first launch makes a new anonymous player named `--join-token` (`token=` on the web) and keeps
+its sign-in token (the save folder's `meta-token`, or `localStorage`); later launches sign in as
+the same player. `tools/dev/spacetime.sh match-loop` runs the whole loop on a local SpacetimeDB
+without windows.

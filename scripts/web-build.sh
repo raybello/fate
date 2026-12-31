@@ -5,7 +5,8 @@
 #      scripts/wasm-bindgen.sh (no name section; the named copy alongside);
 #   3. wasm-opt -Oz when it is installed (optional);
 #   4. copies crates/client-web/web/index.html;
-#   5. packs the streamed assets into fate.pak (scripts/build-pak.sh).
+#   5. builds the online lobby's own wasm module (scripts/lobby-build.sh);
+#   6. packs the streamed assets into fate.pak (scripts/build-pak.sh).
 #
 # Usage: scripts/web-build.sh [--dev | --threads]
 #   --dev     use the faster `release` profile instead of wasm-release
@@ -61,6 +62,7 @@ cp crates/client-web/web/index.html crates/client-web/web/coi.js crates/client-w
   crates/client-web/web/account.js "$out/"
 # The network worker for joining a server (FATE-55, FATE-57).
 cp crates/transport/web/ring.js crates/transport/web/net-worker.js "$out/"
+WASM_BINDGEN="$wb" scripts/lobby-build.sh "$out" "$profile"
 scripts/build-pak.sh web "$module_dir" "$out"
 
 raw=$(wc -c <"$wasm" | tr -d ' ')
