@@ -68,17 +68,47 @@ struct ResidencyFile {
     cap: usize,
     sync_m: f32,
     loads_per_update: usize,
+    #[serde(default)]
+    client_budget_ms: ClientBudget,
+}
+
+/// A client's streaming budget per platform, ms (FATE-128).
+#[derive(Copy, Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClientBudget {
+    /// Desktop clients.
+    pub native: f32,
+    /// The browser.
+    pub web: f32,
+}
+
+impl Default for ClientBudget {
+    fn default() -> Self {
+        Self {
+            native: 3.0,
+            web: 2.0,
+        }
+    }
+}
+
+/// The clients' streaming budgets from `data/residency.ron` (FATE-128).
+pub fn client_budget() -> ClientBudget {
+    residency_file().client_budget_ms
+}
+
+fn residency_file() -> &'static ResidencyFile {
+    static F: OnceLock<ResidencyFile> = OnceLock::new();
+    F.get_or_init(|| {
+        let f: ResidencyFile = ron::from_str(include_str!("../../../data/residency.ron"))
+            .expect("data/residency.ron is valid");
+        assert_eq!(f.version, 1, "data/residency.ron: unsupported version");
+        f
+    })
 }
 
 impl Default for ResidencyConfig {
     fn default() -> Self {
-        static F: OnceLock<ResidencyFile> = OnceLock::new();
-        let f = F.get_or_init(|| {
-            let f: ResidencyFile = ron::from_str(include_str!("../../../data/residency.ron"))
-                .expect("data/residency.ron is valid");
-            assert_eq!(f.version, 1, "data/residency.ron: unsupported version");
-            f
-        });
+        let f = residency_file();
         Self {
             rings: f.rings,
             lod3_from_m: f.lod3_from_m,
@@ -162,6 +192,12 @@ pub struct Residency {
     /// Its LOD 3 chunks: loaded for drawing only, on top of the cap, after
     /// the wanted set's loads, and never read by the simulation.
     extra: Vec<ChunkCoord>,
+    /// A budgeted refresh left some columns' layers for later (FATE-128):
+    /// the next update refreshes again.
+    layers_deferred: bool,
+    /// Where the client's camera looks, flat (FATE-128): far loads in view
+    /// go first. Rendering only; `None` loads nearest first.
+    pub view_dir: Option<fate_core::Vec2>,
 }
 
 /// How far [`Residency::update_sync_sliced`] has got.
@@ -195,8 +231,10 @@ impl Residency {
 
     /// The wanted chunks around `focus`, nearest first.
     pub fn wanted_set(&self, world: &WorldData, focus: WorldPos) -> Vec<ChunkCoord> {
-        self.wanted_columns(focus, |x, z, lod, near| layers_of(world, x, z, lod, near))
-            .0
+        self.wanted_columns(focus, |x, z, lod, near, _| {
+            Some(layers_of(world, x, z, lod, near))
+        })
+        .0
     }
 
     /// Most chunks kept loaded now: the cap, plus the cave layers under the
@@ -236,14 +274,37 @@ impl Residency {
     ) -> (Vec<ChunkCoord>, usize) {
         let mut cache = std::mem::take(&mut self.layers);
         let mut kept = BTreeMap::new();
-        let out = self.wanted_columns(focus, |x, z, lod, near| {
-            let v = cache
-                .remove(&(x, z, lod, near))
-                .unwrap_or_else(|| layers_of(world, x, z, lod, near));
-            kept.insert((x, z, lod, near), v);
-            v
+        // With a time budget (the clients, FATE-128), the layers of columns
+        // beyond the synchronous ring that are not cached yet are worked
+        // out only while the clock allows; the rest wait for the next
+        // refresh. Without one (headless, the server) every column is, as
+        // before.
+        let budget = self
+            .config
+            .far_budget
+            .map(|(clock, ms)| (clock, clock(), ms));
+        let sync = self.config.sync_m;
+        let mut deferred = false;
+        let out = self.wanted_columns(focus, |x, z, lod, near, d| {
+            let key = (x, z, lod, near);
+            let v = match cache.remove(&key) {
+                Some(v) => v,
+                None => {
+                    if let Some((clock, t0, ms)) = budget
+                        && d > sync
+                        && clock() - t0 >= f64::from(ms)
+                    {
+                        deferred = true;
+                        return None;
+                    }
+                    layers_of(world, x, z, lod, near)
+                }
+            };
+            kept.insert(key, v);
+            Some(v)
         });
         self.layers = kept;
+        self.layers_deferred = deferred;
         out
     }
 
@@ -255,7 +316,7 @@ impl Residency {
     fn wanted_columns(
         &self,
         focus: WorldPos,
-        mut layers: impl FnMut(i64, i64, u8, bool) -> (i64, i64),
+        mut layers: impl FnMut(i64, i64, u8, bool, f32) -> Option<(i64, i64)>,
     ) -> (Vec<ChunkCoord>, usize) {
         let cols = self.columns(focus, false);
         let sync = self.config.sync_m;
@@ -265,9 +326,13 @@ impl Residency {
             if surface == self.config.cap {
                 break;
             }
-            let (lo, hi) = layers(x, z, lod, false);
+            // A column whose layers are not known yet (a budgeted refresh,
+            // FATE-128) waits for a later refresh.
+            let Some((lo, hi)) = layers(x, z, lod, false, d) else {
+                continue;
+            };
             if lod == 0 && d <= sync {
-                let (dlo, _) = layers(x, z, lod, true);
+                let (dlo, _) = layers(x, z, lod, true, d).unwrap_or((lo, lo));
                 for y in dlo..lo {
                     out.push(ChunkCoord::at_lod(x, y, z, lod));
                     deep += 1;
@@ -370,6 +435,21 @@ impl Residency {
                     self.extra.push(c);
                 }
             }
+        }
+    }
+
+    /// Builds `picks` on the job pool and inserts them in order.
+    fn build_insert(&self, world: &mut WorldData, picks: &[ChunkCoord]) {
+        if picks.is_empty() {
+            return;
+        }
+        let built = {
+            let _p = fate_core::prof::span("residency build");
+            let w: &WorldData = world;
+            fate_core::JobPool::for_sync().scope_map(picks.len(), |i| w.build(picks[i]))
+        };
+        for (c, chunk) in picks.iter().zip(built) {
+            world.insert(*c, chunk);
         }
     }
 
@@ -517,7 +597,10 @@ impl Residency {
             None => (true, false),
             Some((at, pending)) => {
                 let d = (focus.chunk - at.chunk).as_vec3() * CHUNK_SIZE + focus.local - at.local;
-                (d.length() > REFRESH_M || self.over_cap(world), pending)
+                (
+                    d.length() > REFRESH_M || self.over_cap(world) || self.layers_deferred,
+                    pending,
+                )
             }
         };
         if !refresh && !pending {
@@ -590,31 +673,59 @@ impl Residency {
             stats.loaded += picks.len();
             return self.finish(world, at, stats, far, t0);
         }
-        // The synchronous ring first, whatever the budget.
-        for c in &self.wanted {
-            if near(c) && !world.is_loaded(*c) {
-                world.load(*c);
-                stats.loaded += 1;
-            }
-        }
-        // Then the rest, nearest first, within the count and time budgets.
+        // The synchronous ring first, whatever the budget, built on the
+        // job pool (FATE-128).
+        let ring: Vec<ChunkCoord> = self
+            .wanted
+            .iter()
+            .filter(|c| near(c) && !world.is_loaded(**c))
+            .copied()
+            .collect();
+        self.build_insert(world, &ring);
+        stats.loaded += ring.len();
+        // Then the rest within the count and time budgets: nearest first,
+        // those in the camera's view ahead of those behind it, a batch the
+        // job pool's size at a time.
+        let mut far_picks: Vec<(f32, ChunkCoord)> = self
+            .wanted
+            .iter()
+            .filter(|c| !world.is_loaded(**c))
+            .map(|c| {
+                let m = c.min_lod0() - I64Vec3::new(focus.chunk.x, 0, focus.chunk.z);
+                let half = c.size() * 0.5;
+                let to = fate_core::Vec2::new(
+                    m.x as f32 * CHUNK_SIZE + half - focus.local.x,
+                    m.z as f32 * CHUNK_SIZE + half - focus.local.z,
+                );
+                let d = to.length();
+                let facing = self
+                    .view_dir
+                    .map_or(0.0, |v| (v.dot(to) / d.max(1e-3)).max(0.0));
+                (d * (1.0 - 0.4 * facing), *c)
+            })
+            .collect();
+        far_picks.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        let batch = fate_core::JobPool::for_sync().threads().max(1);
         let mut far_loads = 0;
-        for c in &self.wanted {
-            if world.is_loaded(*c) {
-                continue;
-            }
+        let mut next = 0;
+        while next < far_picks.len() {
             let over_time = match (self.config.far_budget, t0) {
                 (Some((clock, ms)), Some(t0)) => clock() - t0 >= ms as f64,
                 _ => false,
             };
             if !far || far_loads >= self.config.loads_per_update || over_time {
-                stats.pending += 1;
-                continue;
+                break;
             }
-            world.load(*c);
-            stats.loaded += 1;
-            far_loads += 1;
+            let n = batch
+                .min(far_picks.len() - next)
+                .min(self.config.loads_per_update - far_loads);
+            let picks: Vec<ChunkCoord> = far_picks[next..next + n].iter().map(|p| p.1).collect();
+            self.build_insert(world, &picks);
+            next += n;
+            far_loads += n;
+            stats.loaded += n;
         }
+        stats.pending += far_picks.len() - next;
         self.finish(world, at, stats, far, t0)
     }
 
