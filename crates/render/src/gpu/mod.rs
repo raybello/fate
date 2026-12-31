@@ -406,6 +406,8 @@ pub struct Renderer {
     tread_instances: Stream,
     terrain_instances: Stream,
     water_instances: Stream,
+    /// Ground decal instances (FATE-161).
+    ground_decal_instances: Stream,
     rects: Stream,
     particle_bufs: [Stream; 2],
     pools: [ParticlePool; 2],
@@ -747,6 +749,7 @@ impl Renderer {
             tread_instances: Stream::new(&device, "tread instances", vertex),
             terrain_instances: Stream::new(&device, "terrain instances", vertex),
             water_instances: Stream::new(&device, "water instances", vertex),
+            ground_decal_instances: Stream::new(&device, "ground decal instances", vertex),
             rects: Stream::new(&device, "overlay", vertex),
             particle_bufs: [
                 Stream::new(&device, "particles additive", vertex),

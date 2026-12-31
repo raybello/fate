@@ -64,6 +64,9 @@ pub struct UrlOptions {
     /// Weather (`weather=`, FATE-160): `clear`, `dust`, `rain` or `off`;
     /// empty for the world's schedule.
     pub weather: String,
+    /// Ground decals off (`decals=off`, FATE-161), for before-and-after
+    /// frame times.
+    pub no_decals: bool,
     /// Local irradiance quality (`gi=off|low|high`).
     pub gi: Option<String>,
     /// Post-slot flash in the showcase (`flash=1`).
@@ -169,6 +172,7 @@ impl UrlOptions {
             preset: "medium".into(),
             time: String::new(),
             weather: String::new(),
+            no_decals: false,
             gi: None,
             flash: false,
             play: false,
@@ -202,6 +206,7 @@ impl UrlOptions {
                 "preset" if !v.is_empty() => o.preset = v.to_ascii_lowercase(),
                 "time" if !v.is_empty() => o.time = v.to_ascii_lowercase(),
                 "weather" if !v.is_empty() => o.weather = v.to_ascii_lowercase(),
+                "decals" => o.no_decals = v.eq_ignore_ascii_case("off"),
                 "gi" if !v.is_empty() => o.gi = Some(v.to_ascii_lowercase()),
                 "flash" => o.flash = v != "0",
                 "play" => o.play = v != "0",

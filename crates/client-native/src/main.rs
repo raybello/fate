@@ -51,6 +51,7 @@ mod aim_capture;
 mod audio_out;
 mod camp_capture;
 mod cue_capture;
+mod decals_capture;
 mod dent_capture;
 mod excavator_capture;
 mod far_capture;
@@ -205,6 +206,12 @@ struct Args {
     /// then exit (FATE-160). `--frames`: the timed frames each way (60).
     #[arg(long, value_name = "DIR")]
     weather_capture: Option<PathBuf>,
+    /// Capture the open world's ground decals (road paint, cracks,
+    /// potholes, oil, skid marks, scorch) without and with them, by day and
+    /// night, with their frame-time cost, headless into this folder, then
+    /// exit (FATE-161). `--frames`: the timed frames each way (60).
+    #[arg(long, value_name = "DIR")]
+    decals_capture: Option<PathBuf>,
     /// Capture placed structures at range from a height in the world
     /// sandbox and Mission 1, near and far versions, with their cost, into
     /// this folder, then exit (FATE-128).
@@ -242,6 +249,10 @@ struct Args {
     /// world's schedule when not given.
     #[arg(long, default_value = "")]
     weather: String,
+    /// Draw no ground decals (FATE-161), for before-and-after captures and
+    /// frame-time comparisons.
+    #[arg(long)]
+    no_decals: bool,
     /// Local irradiance quality override (off, low or high).
     #[arg(long)]
     gi: Option<String>,
@@ -675,6 +686,7 @@ impl Client {
             demo.set_time(time);
         }
         demo.weather.set_option(&self.args.weather);
+        demo.decals.hidden = self.args.no_decals;
         if let Some(tier) = self.args.irradiance()? {
             demo.set_irradiance(tier);
         }
@@ -1422,6 +1434,7 @@ impl Client {
             demo.set_time(time);
         }
         demo.weather.set_option(&self.args.weather);
+        demo.decals.hidden = self.args.no_decals;
         if let Some(tier) = irradiance {
             demo.set_irradiance(tier);
         }
@@ -1663,6 +1676,9 @@ fn main() -> Result<()> {
     }
     if let Some(dir) = &args.weather_capture {
         return weather_capture::run(dir, args.frames.unwrap_or(60));
+    }
+    if let Some(dir) = &args.decals_capture {
+        return decals_capture::run(dir, args.frames.unwrap_or(60));
     }
     if let Some(dir) = &args.structures_capture {
         return structures_capture::run(dir, args.frames.unwrap_or(60));
