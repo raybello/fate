@@ -230,33 +230,7 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
         loading: true,
         rehearsal: None,
         settling: 0,
-        lobby_match: opts.lobby_match.zip(opts.lobby_activity.clone()),
-        results: opts.results.zip(opts.lobby_activity.clone()),
     }));
-    // Online play (FATE-60): the lobby on the meta store, signed in with the
-    // token kept from last time. Not while playing a match: the page comes
-    // back here for the results.
-    if let (Some((url, db)), None) = (opts.meta.clone(), opts.lobby_match) {
-        let token = window
-            .local_storage()
-            .ok()
-            .flatten()
-            .and_then(|s| s.get_item(TOKEN_KEY).ok().flatten());
-        let name = opts.join_token.clone();
-        wasm_bindgen_futures::spawn_local(async move {
-            let keep = |t: &str| {
-                if let Ok(mut n) = NEW_TOKEN.lock() {
-                    *n = Some(t.to_string());
-                }
-            };
-            match fate_meta_spacetime::lobby::SpacetimeLobby::connect(&url, &db, token, &name, keep)
-                .await
-            {
-                Ok(l) => LOBBY.with(|c| *c.borrow_mut() = Some(l)),
-                Err(e) => tracing::warn!("meta store {url}: {e}"),
-            }
-        });
-    }
     listen(&window, &document, &canvas, &state)?;
     // Online play (FATE-60): the lobby on the meta store, a wasm module that
     // loads beside the start. Not while playing a match: the page comes back
