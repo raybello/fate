@@ -268,14 +268,29 @@ impl FoliageParams {
         Ok(p)
     }
 
-    /// The compiled-in file.
+    /// The compiled-in file: parsed at start natively, and on wasm32 built
+    /// by code `build.rs` generates from it, so the browser build carries
+    /// no deserializer for it (FATE-128, wasm size).
     pub fn builtin() -> &'static FoliageParams {
         static P: OnceLock<FoliageParams> = OnceLock::new();
         P.get_or_init(|| {
-            FoliageParams::parse(include_str!("../../../data/foliage.ron"))
-                .expect("data/foliage.ron is valid")
+            #[cfg(target_arch = "wasm32")]
+            {
+                generated()
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                FoliageParams::parse(include_str!("../../../data/foliage.ron"))
+                    .expect("data/foliage.ron is valid")
+            }
         })
     }
+}
+
+/// `data/foliage.ron` as code, from `build.rs`.
+#[allow(clippy::all)]
+pub fn generated() -> FoliageParams {
+    include!(concat!(env!("OUT_DIR"), "/foliage_data.rs"))
 }
 
 fn default_group_scale() -> f32 {
@@ -434,6 +449,11 @@ pub fn cell_of(p: &FoliageParams, x: f32, z: f32) -> FoliageCell {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_generated_data_matches_the_file() {
+        assert_eq!(&generated(), FoliageParams::builtin());
+    }
 
     #[test]
     fn the_data_file_loads() {
