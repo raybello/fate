@@ -81,6 +81,12 @@ flowchart LR
       spare items, 50 scrap steel, the all-terrain tyre pattern and the
       workbench. Before this it had all-terrain tyres and four spares. The
       conformance suite gets its spare tyres from a fixture source.
+    - **The starter pickup is armed** (FATE-62, owner-approved 2026-12-31):
+      `starter.weapons` fits a Common `weapon.mg_light_rapid`, the lightest
+      gun, to its light hood mount, at full condition, so it plays Scrapyard
+      Brawl as it is. An account made before that, whose starter pickup still
+      has no weapon, gets the gun on its next sign-in, once
+      (`Engine::arm_starter`, request `arm_req`).
     - **The rate limit** (FATE-48) is a token bucket in the engine, from
       `data/economy.ron`. The admin tools are `MetaAdmin` (`audit`,
       `revert`, `dupe_scan`), separate from `MetaStore`. `project_progress` reads a settlement project, loaded from

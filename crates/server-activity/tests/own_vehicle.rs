@@ -445,12 +445,12 @@ fn a_token_with_a_big_vehicle_fits_in_a_url() {
     }
 }
 
-/// A new account's own pickup and the loaner play where no weapon is asked
-/// for.
+/// A new account's own pickup plays anywhere: it comes with a gun. The
+/// loaner plays where no weapon is asked for.
 #[test]
 fn a_new_accounts_vehicles_may_play() {
     use fate_game::garage::store::Keys;
-    use fate_game::match_vehicle::{Refused, loadout_for};
+    use fate_game::match_vehicle::loadout_for;
     use fate_meta::{Credential, MetaStore};
     let dir = std::env::temp_dir().join(format!("fate-own-vehicle-{}", std::process::id()));
     let dev = fate_tools::dev_match::DevMatch::new(&dir).expect("the dev store");
@@ -469,7 +469,11 @@ fn a_new_accounts_vehicles_may_play() {
     let l = loadout_for(Keys::solo(), &b, false).expect("the starter plays");
     assert_eq!(l.vehicle, PICKUP);
     assert!((l.fitted["ANCHOR_wheel_fl"].health - 0.45).abs() < 1e-3);
-    assert_eq!(loadout_for(Keys::solo(), &b, true), Err(Refused::Unarmed));
+    // It comes with a gun (FATE-62), so it plays where one is asked for.
+    let armed = loadout_for(Keys::solo(), &b, true).expect("the starter is armed");
+    let gun = &armed.fitted["ANCHOR_mount_hood"];
+    assert_eq!(gun.archetype, "weapon.mg_light_rapid");
+    assert!((gun.health - 1.0).abs() < 1e-3, "a new gun");
 
     b.vehicle.loaner = true;
     b.vehicle.fitted.clear();
