@@ -81,11 +81,13 @@ impl FoliageView {
         let preset = GraphicsTable::builtin().preset(r.preset());
         let far = preset.foliage_distance_m;
         let (bush_far, bush_keep) = (preset.bush_distance_m, preset.bush_density);
+        // Roadside props (FATE-128) are drawn farther: pylons stand 18 m tall.
+        let prop_far = preset.prop_distance_m.max(far);
         let at = origin.to_world(eye);
         let at = at.chunk.as_vec3() * fate_core::CHUNK_SIZE + at.local;
         let (a, b) = (
-            cell_of(params, at.x - far, at.z - far),
-            cell_of(params, at.x + far, at.z + far),
+            cell_of(params, at.x - prop_far, at.z - prop_far),
+            cell_of(params, at.x + prop_far, at.z + prop_far),
         );
         if self.cells.len() > CELL_CACHE {
             self.cells.clear();
@@ -116,7 +118,7 @@ impl FoliageView {
                     cz as f32 * params.cell_m + half,
                 );
                 let dc = ((centre.x - at.x).powi(2) + (centre.z - at.z).powi(2)).sqrt();
-                if dc - reach > far {
+                if dc - reach > prop_far {
                     continue;
                 }
                 let removed = foliage.removed.get(&cell).map_or(0, |r| r.len());
@@ -145,7 +147,12 @@ impl FoliageView {
                             let (k1, k2) =
                                 (keep_value(cell, i + 7919), keep_value(cell, i + 104_729));
                             let br = 0.88 + 0.24 * k1;
-                            let tint = [br * (0.97 + 0.06 * k2), br, br * (1.03 - 0.06 * k2)];
+                            let tint =
+                                if params.species[f.species as usize].kind == FoliageKind::Prop {
+                                    [1.0; 3]
+                                } else {
+                                    [br * (0.97 + 0.06 * k2), br, br * (1.03 - 0.06 * k2)]
+                                };
                             let m = Mat4::from_scale_rotation_translation(
                                 Vec3::splat(f.scale),
                                 Quat::from_rotation_y(f.yaw),
@@ -169,10 +176,11 @@ impl FoliageView {
                 for (species, m, tint, p) in &c.items {
                     if !inside {
                         let d2 = (p.x - at.x).powi(2) + (p.z - at.z).powi(2);
-                        let lim = if params.species[*species as usize].kind == FoliageKind::Bush {
-                            bush_far
-                        } else {
-                            far
+                        // Beyond the plants' distance only props are drawn.
+                        let lim = match params.species[*species as usize].kind {
+                            FoliageKind::Bush => bush_far,
+                            FoliageKind::Prop => prop_far,
+                            _ => far,
                         };
                         if d2 > lim * lim {
                             continue;

@@ -25,6 +25,8 @@ use fate_sim::{BodyKind, Isometry, Shape};
 
 #[path = "activity_view.rs"]
 pub mod activity_view;
+#[path = "ambient_view.rs"]
+pub mod ambient_view;
 #[path = "assets.rs"]
 pub mod assets;
 #[path = "cue_view.rs"]
@@ -45,6 +47,8 @@ pub mod map_view;
 pub mod online;
 #[path = "persist.rs"]
 pub mod persist;
+#[path = "roadside_view.rs"]
+pub mod roadside_view;
 #[path = "showcase.rs"]
 pub mod showcase;
 #[path = "solo_meta.rs"]
@@ -849,6 +853,11 @@ pub struct Demo {
     pub game_terrain: Option<terrain_view::GameTerrainView>,
     /// The open world's foliage (FATE-128), in scenes that have it.
     pub foliage: foliage_view::FoliageView,
+    /// The power cables between the open world's pylons (FATE-128).
+    pub roadside: roadside_view::RoadsideView,
+    /// The open world's ambient life (FATE-128): dust, leaves, birds and
+    /// night glow, the client's alone.
+    pub ambient: ambient_view::AmbientView,
     /// Last frame's camera eye, local (foliage gathers around it).
     last_eye: fate_core::Vec3,
     /// The open world's grass (FATE-128).
@@ -1594,6 +1603,8 @@ impl SceneLoad {
             terrain: None,
             game_terrain,
             foliage: Default::default(),
+            roadside: Default::default(),
+            ambient: Default::default(),
             last_eye: fate_core::Vec3::ZERO,
             grass: Default::default(),
             late_material,
@@ -1676,6 +1687,8 @@ impl Demo {
             terrain: None,
             game_terrain: None,
             foliage: Default::default(),
+            roadside: Default::default(),
+            ambient: Default::default(),
             last_eye: fate_core::Vec3::ZERO,
             grass: Default::default(),
             late_material: None,
@@ -1768,6 +1781,8 @@ impl Demo {
                 terrain: None,
                 game_terrain: None,
                 foliage: Default::default(),
+                roadside: Default::default(),
+                ambient: Default::default(),
                 last_eye: fate_core::Vec3::ZERO,
                 grass: Default::default(),
                 late_material: None,
@@ -1908,6 +1923,8 @@ impl Demo {
             terrain: Some(view),
             game_terrain: None,
             foliage: Default::default(),
+            roadside: Default::default(),
+            ambient: Default::default(),
             last_eye: fate_core::Vec3::ZERO,
             grass: Default::default(),
             late_material: None,
@@ -4092,6 +4109,10 @@ impl Demo {
             }
             let _p = fate_core::prof::span("grass gather");
             self.grass.frame(r, &self.app, eye);
+            drop(_p);
+            let _p = fate_core::prof::span("roadside and ambient gather");
+            self.roadside.frame(r, &self.app, eye);
+            self.ambient.frame(r, &self.app, eye, dt);
         }
         drop(p);
         let p = phase("meshes");
@@ -4599,6 +4620,8 @@ impl Demo {
             let _p = fate_core::prof::span("foliage draw list");
             self.foliage.draw(&mut f);
             self.grass.draw(&mut f);
+            self.roadside.draw(&mut f);
+            self.ambient.draw(&mut f);
         }
         let fps = if self.frame_ms > 0.0 {
             1e3 / self.frame_ms
