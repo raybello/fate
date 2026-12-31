@@ -483,6 +483,33 @@ mod tests {
         assert!(p.species.iter().any(|s| s.kind == FoliageKind::Tree));
     }
 
+    /// Every variant group has a species in each of its bands, of one kind
+    /// and biome set, so no area of a biome goes bare.
+    #[test]
+    fn variant_groups_are_complete() {
+        let p = FoliageParams::builtin();
+        let mut groups: std::collections::BTreeMap<&str, Vec<&FoliageSpecies>> = Default::default();
+        for s in &p.species {
+            if let Some((name, _, _)) = &s.group {
+                groups.entry(name.as_str()).or_default().push(s);
+            }
+        }
+        assert!(groups.len() >= 5, "{} groups", groups.len());
+        for (name, members) in groups {
+            let count = members[0].group.as_ref().unwrap().2;
+            let mut bands: Vec<u8> = members
+                .iter()
+                .map(|s| s.group.as_ref().unwrap().1)
+                .collect();
+            bands.sort_unstable();
+            assert_eq!(bands, (0..count).collect::<Vec<_>>(), "{name}: bands");
+            assert!(
+                members.iter().all(|s| s.kind == members[0].kind),
+                "{name}: kinds"
+            );
+        }
+    }
+
     #[test]
     fn mission_worlds_have_no_foliage() {
         let g = Generator::new(1);
