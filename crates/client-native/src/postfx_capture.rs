@@ -23,6 +23,23 @@ fn median(mut v: Vec<f64>) -> f64 {
     v[v.len() / 2]
 }
 
+fn halve(img: &fate_render::Image) -> Vec<u8> {
+    let (w, h) = (img.width / 2, img.height / 2);
+    let mut out = vec![0u8; (w * h * 4) as usize];
+    for y in 0..h {
+        for x in 0..w {
+            for c in 0..4 {
+                let at = |dx: u32, dy: u32| {
+                    u32::from(img.rgba[(((2 * y + dy) * img.width + 2 * x + dx) * 4 + c) as usize])
+                };
+                out[((y * w + x) * 4 + c) as usize] =
+                    ((at(0, 0) + at(1, 0) + at(0, 1) + at(1, 1)) / 4) as u8;
+            }
+        }
+    }
+    out
+}
+
 struct SceneTiming {
     name: &'static str,
     scene: &'static str,
@@ -200,6 +217,41 @@ pub fn run(out: &Path, size: (u32, u32), preset: PresetId) -> Result<()> {
                 let f_dof = d.frame(&mut r, 0.0, "");
                 crate::save_png(&out.join(label), &r.capture(f_dof))?;
             }
+            r.optics_mut().snap_mode(fate_render::OpticsMode::Gameplay);
+
+            // Photo Mode 85 mm f/1.4 still + animated cinema focus-rack GIF.
+            d.photo.enter(d.last_camera);
+            d.photo.focal_length_mm = 85.0;
+            d.photo.f_number = 1.4;
+            d.photo.focus_distance_m = 10.0;
+            d.photo.apply_to_optics(r.optics_mut());
+            r.optics_mut().snap_mode(fate_render::OpticsMode::Photo);
+            r.optics_mut().snap_focus(10.0);
+            let f_photo = d.frame(&mut r, 0.0, "");
+            crate::save_png(&out.join("photo-85mm-f14.png"), &r.capture(f_photo))?;
+
+            let gif_w = (w / 2).max(1) as u16;
+            let gif_h = (h / 2).max(1) as u16;
+            let file = std::fs::File::create(out.join("photo-mode-rack.gif"))?;
+            let mut enc = gif::Encoder::new(std::io::BufWriter::new(file), gif_w, gif_h, &[])?;
+            enc.set_repeat(gif::Repeat::Infinite)?;
+            for k in 0..24u32 {
+                let t = k as f32 / 23.0;
+                // Smooth sweep: focal length 32 -> 85 mm, aperture f/5.6 -> f/1.4,
+                // focus rack 9 m -> 28 m.
+                d.photo.focal_length_mm = 32.0 + 53.0 * t;
+                d.photo.f_number = 5.6 - 4.2 * t;
+                d.photo.focus_distance_m = 9.0 + 19.0 * t;
+                d.photo.apply_to_optics(r.optics_mut());
+                r.optics_mut().snap_focus(d.photo.focus_distance_m);
+                let f_gif = d.frame(&mut r, 0.0, "");
+                let img = r.capture(f_gif);
+                let mut px = halve(&img);
+                let mut gf = gif::Frame::from_rgba_speed(gif_w, gif_h, &mut px, 10);
+                gf.delay = 10; // 100 ms per frame = 10 fps
+                enc.write_frame(&gf)?;
+            }
+            d.photo.exit();
             r.optics_mut().snap_mode(fate_render::OpticsMode::Gameplay);
         }
     }

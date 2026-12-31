@@ -153,9 +153,24 @@ In gameplay mode, DoF is skipped completely (**0.00 ms**).
 
 ### DoF mode captures (`render.showcase`, focused on pickup at 10 m)
 
-| Gameplay (DoF off, 0.00 ms) | Dialogue (48 mm f/3.2) | Cutscene (50 mm f/2.0) |
-| --- | --- | --- |
-| ![Gameplay](../assets/img/postfx/showcase-dusk-on.png) | ![Dialogue DoF](../assets/img/postfx/dof-dialogue.png) | ![Cutscene DoF](../assets/img/postfx/dof-cutscene.png) |
+| Gameplay (DoF off, 0.00 ms) | Dialogue (48 mm f/3.2) | Cutscene (50 mm f/2.0) | Photo Mode (85 mm f/1.4) |
+| --- | --- | --- | --- |
+| ![Gameplay](../assets/img/postfx/showcase-dusk-on.png) | ![Dialogue DoF](../assets/img/postfx/dof-dialogue.png) | ![Cutscene DoF](../assets/img/postfx/dof-cutscene.png) | ![Photo Mode 85mm f/1.4](../assets/img/postfx/photo-85mm-f14.png) |
+
+## Photo Mode
+
+Press **`F8`** in the client to toggle Photo Mode (`fate_render::PhotoMode`):
+
+- **Free camera:** left-drag to look, `WASD` / `Q` / `E` to move.
+- **Cinema lens sliders:** Focal length (`16–200 mm`), Aperture (`f/1.2–f/16`),
+  Focus distance (`0.5–100 m`), and Sensor format (`Super 35` vs `Full Frame`).
+- **Hide HUD (`H`):** hides the Photo Mode panel and gameplay HUD for clean
+  captures.
+
+![Photo Mode focal-length and focus-rack sweep](../assets/img/postfx/photo-mode-rack.gif)
+
+*`fate-client-native --postfx-capture docs/assets/img/postfx`: smooth focal-length
+(32 → 85 mm), aperture (f/5.6 → f/1.4) and focus-distance (9 → 28 m) rack.*
 
 ## Volumetric lighting
 

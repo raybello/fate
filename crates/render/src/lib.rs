@@ -50,7 +50,9 @@ pub use fate_core::visual::{GraphicsPreset, GraphicsTable, LightingTable, Preset
 pub use fate_world::{MeshData, MeshLod};
 pub use glb::{GlbModel, GlbPrep};
 pub use gpu::{Image, Renderer};
-pub use optics::{OpticsController, OpticsMode, OpticsPreset, Sensor, coc_mm, signed_coc_px};
+pub use optics::{
+    OpticsController, OpticsMode, OpticsPreset, PhotoMode, Sensor, coc_mm, signed_coc_px,
+};
 pub use particles::{Blend, FeedMode, ParticleBurst, ParticleShape};
 pub use post::{
     AutoExposureSettings, BloomSettings, ChromaticAberrationSettings, DESKTOP_POST_BUDGET_MS,

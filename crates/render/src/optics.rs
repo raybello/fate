@@ -23,6 +23,9 @@ pub const GAMEPLAY_REF_FOV_Y_DEG: f32 = 60.0;
 /// Default blend duration when switching camera modes, seconds.
 pub const MODE_BLEND_S: f32 = 0.3;
 
+use crate::Camera;
+use fate_core::{Quat, Vec3};
+
 /// Physical camera sensor dimensions in millimetres.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct Sensor {
@@ -415,6 +418,119 @@ impl OpticsController {
     }
 }
 
+/// Interactive Photo Mode state: free camera, 16–200 mm focal length slider,
+/// f/1.2–f/16 aperture slider, focus distance slider, sensor format switch,
+/// and hide-HUD toggle.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct PhotoMode {
+    /// Whether Photo Mode is active.
+    pub active: bool,
+    /// Hide all HUD and Photo Mode controls for clean screenshots.
+    pub hide_hud: bool,
+    /// Free-camera eye position in metres.
+    pub eye: Vec3,
+    /// Free-camera yaw about +Y (radians, 0 looks along −Z).
+    pub yaw: f32,
+    /// Free-camera pitch above horizon (radians, clamped to ±88°).
+    pub pitch: f32,
+    /// Free-camera translation speed, m/s.
+    pub move_speed_mps: f32,
+    /// Lens focal length, 16–200 mm.
+    pub focal_length_mm: f32,
+    /// Aperture f-number, f/1.2–f/16.
+    pub f_number: f32,
+    /// Focus plane distance, metres.
+    pub focus_distance_m: f32,
+    /// `false` = Super 35 (24.89 × 18.66 mm), `true` = Full Frame (36 × 24 mm).
+    pub full_frame: bool,
+}
+
+impl Default for PhotoMode {
+    fn default() -> Self {
+        Self {
+            active: false,
+            hide_hud: false,
+            eye: Vec3::new(0.0, 3.0, 10.0),
+            yaw: 0.0,
+            pitch: -0.15,
+            move_speed_mps: 10.0,
+            focal_length_mm: 50.0,
+            f_number: 2.0,
+            focus_distance_m: 10.0,
+            full_frame: false,
+        }
+    }
+}
+
+impl PhotoMode {
+    /// Enters Photo Mode from the current camera pose.
+    pub fn enter(&mut self, from: Camera) {
+        self.active = true;
+        self.hide_hud = false;
+        self.eye = from.eye;
+        let dir = (from.target - from.eye).normalize_or(Vec3::NEG_Z);
+        self.yaw = (-dir.x).atan2(-dir.z);
+        self.pitch = dir.y.clamp(-0.999, 0.999).asin();
+        self.focus_distance_m = (from.target - from.eye).length().clamp(1.0, 100.0);
+    }
+
+    /// Exits Photo Mode.
+    pub fn exit(&mut self) {
+        self.active = false;
+        self.hide_hud = false;
+    }
+
+    /// Rotates the free camera by `(dyaw, dpitch)` radians.
+    pub fn rotate(&mut self, dyaw: f32, dpitch: f32) {
+        let limit = 88f32.to_radians();
+        self.yaw += dyaw;
+        self.pitch = (self.pitch + dpitch).clamp(-limit, limit);
+    }
+
+    /// Moves the free camera along its local forward, right, and world-up axes.
+    pub fn move_local(&mut self, forward: f32, right: f32, up: f32, dt: f32) {
+        let rot = Quat::from_rotation_y(self.yaw) * Quat::from_rotation_x(self.pitch);
+        let fwd = rot * Vec3::NEG_Z;
+        let rt = rot * Vec3::X;
+        let delta =
+            (fwd * forward + rt * right + Vec3::Y * up) * (self.move_speed_mps * dt.max(0.0));
+        self.eye += delta;
+    }
+
+    /// Active sensor format.
+    pub fn sensor(&self) -> Sensor {
+        if self.full_frame {
+            Sensor::FULL_FRAME
+        } else {
+            Sensor::SUPER_35
+        }
+    }
+
+    /// Builds a [`Camera`] matching the free-camera pose and optical FOV.
+    pub fn camera(&self, aspect: f32) -> Camera {
+        let rot = Quat::from_rotation_y(self.yaw) * Quat::from_rotation_x(self.pitch);
+        let fwd = rot * Vec3::NEG_Z;
+        let mut c = Camera::look_at(self.eye, self.eye + fwd * self.focus_distance_m.max(1.0));
+        c.fov_y = physical_fov_y(
+            self.focal_length_mm.clamp(16.0, 200.0),
+            self.sensor(),
+            aspect,
+        );
+        c
+    }
+
+    /// Synchronises Photo Mode sliders into the renderer's [`OpticsController`].
+    pub fn apply_to_optics(&self, ctrl: &mut OpticsController) {
+        let p = ctrl.photo_preset_mut();
+        p.sensor = self.sensor();
+        p.focal_length_mm = self.focal_length_mm.clamp(16.0, 200.0);
+        p.f_number = self.f_number.clamp(1.2, 16.0);
+        p.dof_enabled = true;
+        ctrl.set_mode(OpticsMode::Photo);
+        ctrl.set_focus_target(self.focus_distance_m.clamp(0.5, 200.0));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -504,5 +620,29 @@ mod tests {
         }
         let end = ctrl.current();
         assert!((end.focal_length_mm - 50.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn photo_mode_free_camera_and_optics_sliders_work() {
+        let mut photo = PhotoMode::default();
+        let start = Camera::look_at(Vec3::new(0.0, 2.0, 10.0), Vec3::new(0.0, 2.0, 0.0));
+        photo.enter(start);
+        assert!(photo.active);
+        assert!((photo.focus_distance_m - 10.0).abs() < 1e-3);
+        photo.move_local(1.0, 0.0, 0.0, 0.5);
+        assert!(
+            (photo.eye.z - 5.0).abs() < 1e-3,
+            "moved forward 5 m: {:?}",
+            photo.eye
+        );
+
+        photo.focal_length_mm = 85.0;
+        photo.f_number = 1.4;
+        let mut ctrl = OpticsController::default();
+        photo.apply_to_optics(&mut ctrl);
+        ctrl.snap_mode(OpticsMode::Photo);
+        let p = ctrl.current();
+        assert!((p.focal_length_mm - 85.0).abs() < 1e-3);
+        assert!((p.f_number - 1.4).abs() < 1e-3);
     }
 }

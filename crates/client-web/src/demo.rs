@@ -889,6 +889,10 @@ pub struct Demo {
     model_waiting: std::collections::BTreeSet<Entity>,
     /// The impact-frame pass events trigger (FATE-49).
     impact_fx: fate_render::vfx::impact::ImpactFrame,
+    /// Interactive Photo Mode (free camera, focal length & f-stop sliders, hide HUD).
+    pub photo: fate_render::PhotoMode,
+    /// Last rendered camera pose (used to seed Photo Mode on entry).
+    pub last_camera: Camera,
     /// Real seconds of the frame being built.
     frame_dt: f32,
     /// Tracer effects (FATE-49), one per tracer round in flight, reused,
@@ -1619,6 +1623,8 @@ impl SceneLoad {
             mission_finished: false,
             tracers: Vec::new(),
             impact_fx: Default::default(),
+            photo: Default::default(),
+            last_camera: Camera::default(),
             frame_dt: 0.0,
             venting: Default::default(),
             vfx_warm: VfxWarm::FirstFrame,
@@ -1703,6 +1709,8 @@ impl Demo {
             mission_finished: false,
             tracers: Vec::new(),
             impact_fx: Default::default(),
+            photo: Default::default(),
+            last_camera: Camera::default(),
             frame_dt: 0.0,
             venting: Default::default(),
             // Nothing to prewarm for.
@@ -1797,6 +1805,8 @@ impl Demo {
                 mission_finished: false,
                 tracers: Vec::new(),
                 impact_fx: Default::default(),
+                photo: Default::default(),
+                last_camera: Camera::default(),
                 frame_dt: 0.0,
                 venting: Default::default(),
                 vfx_warm: VfxWarm::FirstFrame,
@@ -1939,6 +1949,8 @@ impl Demo {
             mission_finished: false,
             tracers: Vec::new(),
             impact_fx: Default::default(),
+            photo: Default::default(),
+            last_camera: Camera::default(),
             frame_dt: 0.0,
             venting: Default::default(),
             vfx_warm: VfxWarm::FirstFrame,
@@ -2264,6 +2276,15 @@ impl Demo {
                 .and_then(|x| table.get(&x.assembly.id))
         };
         by_def.or_else(by_vehicle).copied()
+    }
+
+    /// Toggles Photo Mode (free camera + cinema lens sliders + hide HUD).
+    pub fn toggle_photo_mode(&mut self) {
+        if self.photo.active {
+            self.photo.exit();
+        } else {
+            self.photo.enter(self.last_camera);
+        }
     }
 
     /// The vehicle the camera follows as the orbit rig's boxes (FATE-158),
@@ -4310,12 +4331,24 @@ impl Demo {
             Some(p) => Some(p.frame.shot_local(&origin, p.timeline.camera_at(p.t))),
             None => mission::cutscene_shot(&self.app.world, alpha),
         };
-        if let Some(s) = shot {
+        let (rw, rh) = r.size();
+        let aspect = rw as f32 / rh.max(1) as f32;
+        if self.photo.active {
+            self.photo.apply_to_optics(r.optics_mut());
+            cam = self.photo.camera(aspect);
+        } else if let Some(s) = shot {
             cam.eye = s.pos;
             cam.target = s.look_at;
             cam.up = fate_core::Vec3::Y;
             cam.fov_y = s.fov_deg.to_radians();
+            r.set_optics_mode(fate_render::OpticsMode::Cutscene);
+            r.optics_mut()
+                .set_focus_target((s.look_at - s.pos).length().clamp(1.0, 200.0));
+        } else {
+            r.optics_mut()
+                .set_focus_target((cam.target - cam.eye).length().clamp(1.0, 200.0));
         }
+        self.last_camera = cam;
         self.feed_audio(&cam);
         self.aim = (cam.target - cam.eye).normalize_or_zero();
         self.last_eye = cam.eye;
