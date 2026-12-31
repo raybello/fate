@@ -33,6 +33,7 @@ mod gpu;
 pub mod irradiance;
 pub mod lod;
 pub mod particles;
+pub mod post;
 pub mod text;
 pub mod textures;
 pub mod vfx;
@@ -49,6 +50,10 @@ pub use fate_world::{MeshData, MeshLod};
 pub use glb::{GlbModel, GlbPrep};
 pub use gpu::{Image, Renderer};
 pub use particles::{Blend, FeedMode, ParticleBurst, ParticleShape};
+pub use post::{
+    BloomSettings, DESKTOP_POST_BUDGET_MS, PostConfig, PostQuality, PostStage, QualityGovernor,
+    WEB_POST_BUDGET_MS,
+};
 pub use textures::TextureData;
 pub use wgpu::SurfaceTarget;
 
@@ -229,12 +234,22 @@ pub struct RenderStats {
     pub gpu_ms: Vec<(&'static str, f32)>,
     /// GPU time from the first pass's start to the last pass's end, ms.
     pub gpu_frame_ms: Option<f32>,
+    /// Non-overlapping wall-clock GPU time added by the post stack after the
+    /// scene pass, ms (accurate on tile-based GPUs such as Apple Metal).
+    pub gpu_post_ms: Option<f32>,
 }
 
 impl RenderStats {
     /// Total GPU time for the frame in ms, if measured.
     pub fn gpu_total_ms(&self) -> Option<f32> {
         self.gpu_frame_ms
+    }
+
+    /// GPU time spent in the post-processing stack in ms, if timestamp
+    /// queries are active. Uses the non-overlapping post span when available.
+    pub fn post_ms(&self) -> Option<f32> {
+        self.gpu_post_ms
+            .or_else(|| crate::post::sum_post_gpu_ms(&self.gpu_ms))
     }
 }
 
