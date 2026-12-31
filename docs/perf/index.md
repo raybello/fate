@@ -18,6 +18,7 @@ The work goes in rounds, each profiled before and after:
 | 4 | Neon pass: shared wall-clock frame streaming deadline, residency budget accounting, lazy dent subdivision, sliced GLB GPU upload — every web scene ≤ 12.2 ms p99 | [Round 4](round-4.md) |
 | Gate | The Phase 2 gate's final table, every scene natively and on the web, from main at 7539326: every scene ≤ 13.8 ms p99 | [Phase 2 gate results](#phase-2-gate-results) |
 | Web CPU | Web main-thread CPU cut under 8.0 ms p95 (`world.sandbox` 14.8 → 7.5 ms, `activity.scrapyard_brawl` 8.8 → 6.1 ms): async far residency, single staging GPU upload, dirty-checked HUD, cached JS glue | [Web main-thread CPU](web-cpu.md) |
+| Fast Drive | Scripted 30 s full-throttle `world.fast_drive` at noon: desktop spikes > 16.7 ms 320 → 28 (p99 39.9 → 17.5 ms, max 115.5 → 26.9 ms), web 29 → 1 (p99 17.9 → 11.9 ms), cold load 1.15 s | [Fast-drive spikes & cold load](fast-drive.md) |
 
 ## The profiler
 

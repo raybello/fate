@@ -141,6 +141,28 @@ impl MeshQueue {
     /// Starts jobs up to [`MeshQueue::max_in_flight`], best first. Chunks
     /// that are no longer loaded are dropped. Returns the jobs started.
     pub fn pump(&mut self, world: &WorldData, focus: WorldPos) -> usize {
+        self.pump_inner(world, focus, None)
+    }
+
+    /// Like [`Self::pump`], but stops starting non-dirty (non-edit) mesh jobs
+    /// once `budget_ms` has elapsed on `clock`, so gathering chunk inputs on
+    /// the main thread never spikes a frame during fast traversal.
+    pub fn pump_budgeted(
+        &mut self,
+        world: &WorldData,
+        focus: WorldPos,
+        clock: fn() -> f64,
+        budget_ms: f64,
+    ) -> usize {
+        self.pump_inner(world, focus, Some((clock, clock() + budget_ms)))
+    }
+
+    fn pump_inner(
+        &mut self,
+        world: &WorldData,
+        focus: WorldPos,
+        deadline: Option<(fn() -> f64, f64)>,
+    ) -> usize {
         let free = self.max_in_flight.saturating_sub(self.in_flight.len());
         if free == 0 || self.pending.is_empty() {
             return 0;
@@ -156,6 +178,13 @@ impl MeshQueue {
         let mut started = 0;
         for (clean, _, c) in order {
             if started == free {
+                break;
+            }
+            if clean
+                && started > 0
+                && let Some((clock, end)) = deadline
+                && clock() >= end
+            {
                 break;
             }
             self.pending.remove(&c);
@@ -187,6 +216,22 @@ impl MeshQueue {
         done
     }
 
+    /// Like [`Self::poll_dirty`], tagging each result with whether it came
+    /// from an edit (`true`) or a regular load/neighbour remesh (`false`).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn poll_dirty_tagged(&mut self) -> Vec<(MeshResult, bool)> {
+        let mut done = Vec::new();
+        for (c, dirty, h) in std::mem::take(&mut self.in_flight) {
+            if dirty {
+                done.push((h.join(), true));
+            } else {
+                self.in_flight.push((c, false, h));
+            }
+        }
+        done.extend(self.poll().into_iter().map(|r| (r, false)));
+        done
+    }
+
     /// Waits for the running jobs of dirty chunks and returns them with any
     /// other finished jobs. Remeshing the few chunks an edit touches takes
     /// about a millisecond on the pool, so waiting puts the edit on screen in
@@ -194,16 +239,10 @@ impl MeshQueue {
     /// browser's main thread.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn poll_dirty(&mut self) -> Vec<MeshResult> {
-        let mut done = Vec::new();
-        for (c, dirty, h) in std::mem::take(&mut self.in_flight) {
-            if dirty {
-                done.push(h.join());
-            } else {
-                self.in_flight.push((c, false, h));
-            }
-        }
-        done.extend(self.poll());
-        done
+        self.poll_dirty_tagged()
+            .into_iter()
+            .map(|(r, _)| r)
+            .collect()
     }
 
     /// Runs everything to completion (tests, screenshots, loading screens).

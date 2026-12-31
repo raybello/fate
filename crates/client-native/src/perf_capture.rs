@@ -53,6 +53,8 @@ pub const SCENES: &[(&str, &str, Option<u32>)] = &[
     ("ford", "world.ford", Some(1800)),
     // The open world: shaped hills, valleys and mesas (FATE-128).
     ("sandbox", "world.sandbox", Some(1800)),
+    // Fast drive across the open world at noon: streaming/meshing/upload spike hunt.
+    ("fast_drive", "world.fast_drive", Some(1800)),
     // The same at midnight, its clock stopped: lamps and night glow
     // (FATE-127's LOD timings).
     ("night", "world.sandbox", Some(1800)),
@@ -64,6 +66,7 @@ pub const SCENES: &[(&str, &str, Option<u32>)] = &[
 fn scene_time(name: &str) -> Option<fate_render::day_night::TimeOption> {
     match name {
         "night" => fate_render::day_night::TimeOption::parse("0"),
+        "fast_drive" => fate_render::day_night::TimeOption::parse("12"),
         _ => None,
     }
 }

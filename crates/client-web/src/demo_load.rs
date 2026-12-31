@@ -289,6 +289,7 @@ impl SceneLoad {
         {
             t.residency.config.far_budget =
                 Some((clock_ms, fate_world::residency::client_budget().native));
+            t.residency.config.async_far = true;
         }
     }
 
@@ -416,12 +417,15 @@ impl SceneLoad {
             focus: chase_scene.then_some(focus).flatten(),
             draw_treads: true,
             scenario: id.to_string(),
-            lighting_clock: (id == "world.sandbox").then(Default::default),
-            irradiance: fate_render::irradiance::Grid::new(if id == "world.sandbox" {
-                fate_render::irradiance::Tier::sandbox_default(r.backend())
-            } else {
-                fate_render::irradiance::Tier::platform_default()
-            }),
+            lighting_clock: (matches!(id, "world.sandbox" | "world.fast_drive"))
+                .then(Default::default),
+            irradiance: fate_render::irradiance::Grid::new(
+                if matches!(id, "world.sandbox" | "world.fast_drive") {
+                    fate_render::irradiance::Tier::sandbox_default(r.backend())
+                } else {
+                    fate_render::irradiance::Tier::platform_default()
+                },
+            ),
             persist: persist::ClientPersist::new(id),
             frame_ms: 16.7,
             aim: fate_core::Vec3::NEG_Z,
@@ -489,7 +493,8 @@ impl Demo {
             focus: None,
             draw_treads: true,
             scenario: id.to_string(),
-            lighting_clock: (id == "world.sandbox").then(Default::default),
+            lighting_clock: (matches!(id, "world.sandbox" | "world.fast_drive"))
+                .then(Default::default),
             irradiance: fate_render::irradiance::Grid::new(
                 fate_render::irradiance::Tier::platform_default(),
             ),
@@ -583,7 +588,8 @@ impl Demo {
                 focus: None,
                 draw_treads: true,
                 scenario: id.to_string(),
-                lighting_clock: (id == "world.sandbox").then(Default::default),
+                lighting_clock: (matches!(id, "world.sandbox" | "world.fast_drive"))
+                    .then(Default::default),
                 irradiance: fate_render::irradiance::Grid::new(
                     fate_render::irradiance::Tier::platform_default(),
                 ),
@@ -725,7 +731,8 @@ impl Demo {
             focus: None,
             draw_treads: true,
             scenario: id.to_string(),
-            lighting_clock: (id == "world.sandbox").then(Default::default),
+            lighting_clock: (matches!(id, "world.sandbox" | "world.fast_drive"))
+                .then(Default::default),
             irradiance: fate_render::irradiance::Grid::new(
                 fate_render::irradiance::Tier::platform_default(),
             ),

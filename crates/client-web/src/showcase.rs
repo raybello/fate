@@ -236,15 +236,16 @@ impl UploadedModel {
     /// again on a later frame.
     pub fn load(r: &mut Renderer, path: &str) -> Option<Self> {
         let p = prepared(path)?;
-        #[cfg(target_arch = "wasm32")]
-        let draws = if WAIT_FOR_MODELS.load(std::sync::atomic::Ordering::Relaxed) {
+        let wait = WAIT_FOR_MODELS.load(std::sync::atomic::Ordering::Relaxed);
+        let draws = if wait {
             r.upload_glb_prepared(&p.model, &p.mips)
         } else {
-            let budget = super::stream_budget(GLB_SLICE_BUDGET_MS);
+            #[cfg(target_arch = "wasm32")]
+            let budget = super::stream_budget(1.0);
+            #[cfg(not(target_arch = "wasm32"))]
+            let budget = 2.0;
             r.upload_glb_budgeted(path, &p.model, &p.mips, super::clock_ms, budget)?
         };
-        #[cfg(not(target_arch = "wasm32"))]
-        let draws = r.upload_glb_prepared(&p.model, &p.mips);
         Some(Self {
             model: p.model.clone(),
             draws,

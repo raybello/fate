@@ -54,6 +54,8 @@ const SCENES = [
   ["ford", "world.ford", 30],
   // The open world: shaped hills, valleys and mesas (FATE-128).
   ["sandbox", "world.sandbox", 30],
+  // Fast drive across the open world at noon: streaming/meshing/upload spike hunt.
+  ["fast_drive", "world.fast_drive", 30, "time=12"],
   // The same at midnight, its clock stopped (FATE-127's LOD timings).
   ["night", "world.sandbox", 30, "time=0"],
   // Scrapyard Brawl, 12 bots in the yard (FATE-62).

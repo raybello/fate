@@ -109,22 +109,45 @@ fn install_areas(app: &mut App, world_seed: u64, frame: fate_sim::BodyHandle) {
 /// The scene.
 pub struct WorldSandbox {
     p: SandboxParams,
+    fast: bool,
 }
 
 impl Default for WorldSandbox {
     fn default() -> Self {
         Self {
             p: SandboxParams::builtin(),
+            fast: false,
         }
+    }
+}
+
+impl WorldSandbox {
+    /// Full-throttle open-world drive (`world.fast_drive`) for streaming,
+    /// meshing, upload and pipeline-compile spike profiling.
+    fn fast_drive() -> Self {
+        let mut p = SandboxParams::builtin();
+        p.drive_from_tick = 15;
+        p.throttle = 127;
+        p.steer = 12;
+        p.weave_ticks = 360;
+        Self { p, fast: true }
     }
 }
 
 impl Scenario for WorldSandbox {
     fn id(&self) -> &'static str {
-        "world.sandbox"
+        if self.fast {
+            "world.fast_drive"
+        } else {
+            "world.sandbox"
+        }
     }
     fn description(&self) -> &'static str {
-        "the open world: hills, valleys and mesas from the seed; the pickup drives off the settlement pad (FATE-128)"
+        if self.fast {
+            "open-world fast drive: full-throttle traversal across hills, roads and enemy areas for frame-spike profiling"
+        } else {
+            "the open world: hills, valleys and mesas from the seed; the pickup drives off the settlement pad (FATE-128)"
+        }
     }
     fn default_ticks(&self) -> u32 {
         1800
@@ -207,7 +230,10 @@ impl Scenario for WorldSandbox {
 }
 
 pub(super) fn scenarios() -> Vec<super::Factory> {
-    vec![|| Box::new(WorldSandbox::default())]
+    vec![
+        || Box::new(WorldSandbox::default()),
+        || Box::new(WorldSandbox::fast_drive()),
+    ]
 }
 
 #[cfg(test)]

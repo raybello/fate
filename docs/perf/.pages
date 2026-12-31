@@ -10,4 +10,5 @@ nav:
   - "Phase 3 load: 30 players on one server": phase-3-load.md
   - "Phase 3: 30-player networked client": phase-3-client.md
   - "Web main-thread CPU frame time": web-cpu.md
+  - "Fast-drive spikes & cold load": fast-drive.md
   - ...

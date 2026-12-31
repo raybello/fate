@@ -78,7 +78,7 @@ pub struct ChunkMeshes {
 /// frame took up to 125 ms. Remeshes of chunks on screen (edits) are not
 /// held back.
 #[cfg(not(target_arch = "wasm32"))]
-pub const NATIVE_UPLOAD_BUDGET_MS: f64 = 3.0;
+pub const NATIVE_UPLOAD_BUDGET_MS: f64 = 2.0;
 
 /// Debug tints: LOD 0, 1, 2, 3 (FATE-128), and a chunk with a live collider.
 const LOD_TINTS: [[f32; 4]; 4] = [
@@ -184,11 +184,12 @@ impl ChunkMeshes {
         {
             {
                 let _p = fate_core::prof::span("terrain mesh pump");
-                self.queue.pump(world, focus);
+                self.queue
+                    .pump_budgeted(world, focus, crate::demo::clock_ms, 1.5);
             }
             let _p = fate_core::prof::span("terrain mesh upload");
-            for res in self.queue.poll_dirty() {
-                if self.shown.contains_key(&res.coord) {
+            for (res, is_dirty) in self.queue.poll_dirty_tagged() {
+                if is_dirty && self.shown.contains_key(&res.coord) {
                     self.upload(r, &res);
                 } else {
                     self.ready.push_back(res);

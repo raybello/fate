@@ -76,9 +76,17 @@ impl FoliageView {
         };
         let origin = *app.world.resource::<WorldOrigin>();
         let params = FoliageParams::builtin();
+        let wait_all = super::showcase::WAIT_FOR_MODELS.load(std::sync::atomic::Ordering::Relaxed);
+        let mut uploaded_species = 0usize;
         for (i, s) in params.species.iter().enumerate() {
             if self.models[i].is_none() {
-                self.models[i] = UploadedModel::load(r, &s.model.0);
+                if !wait_all && uploaded_species >= 1 {
+                    break;
+                }
+                if let Some(m) = UploadedModel::load(r, &s.model.0) {
+                    self.models[i] = Some(m);
+                    uploaded_species += 1;
+                }
             }
         }
         let preset = GraphicsTable::builtin().preset(r.preset());
@@ -111,6 +119,7 @@ impl FoliageView {
         }
         self.order
             .sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
+        let cell_cap = if wait_all { FOLIAGE_CELLS_PER_FRAME } else { 1 };
         let mut built = 0;
         for idx in 0..self.order.len() {
             let (d2_cell, (cx, cz)) = self.order[idx];
@@ -124,7 +133,7 @@ impl FoliageView {
                 let scattered = match self.cells.get(&cell) {
                     Some(c) if c.origin == origin.0 && c.removed == removed => None,
                     Some(c) => Some(c.scattered.clone()),
-                    None if built < FOLIAGE_CELLS_PER_FRAME => {
+                    None if built < cell_cap => {
                         built += 1;
                         Some(Arc::new(scatter_cell(&foliage.generator, params, cell)))
                     }

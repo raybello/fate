@@ -161,16 +161,21 @@ fn layers_of(world: &WorldData, x: i64, z: i64, lod: u8, near: bool) -> (i64, i6
 /// before the first far column, so new far columns never came in.
 struct LayerSlice {
     clock: fn() -> f64,
-    ms: f64,
-    spent: f64,
+    deadline: f64,
 }
 
 impl LayerSlice {
     fn new((clock, ms): (fn() -> f64, f32)) -> Self {
         Self {
             clock,
-            ms: f64::from(ms),
-            spent: 0.0,
+            deadline: clock() + f64::from(ms),
+        }
+    }
+
+    fn from_start((clock, ms): (fn() -> f64, f32), t0: f64) -> Self {
+        Self {
+            clock,
+            deadline: t0 + f64::from(ms),
         }
     }
 
@@ -183,13 +188,10 @@ impl LayerSlice {
         lod: u8,
         near: bool,
     ) -> Option<(i64, i64)> {
-        if self.spent >= self.ms {
+        if (self.clock)() >= self.deadline {
             return None;
         }
-        let t = (self.clock)();
-        let v = layers_of(world, x, z, lod, near);
-        self.spent += (self.clock)() - t;
-        Some(v)
+        Some(layers_of(world, x, z, lod, near))
     }
 }
 
@@ -338,15 +340,19 @@ impl Residency {
         &mut self,
         world: &WorldData,
         focus: WorldPos,
+        t0: Option<f64>,
     ) -> (Vec<ChunkCoord>, usize) {
         let mut cache = std::mem::take(&mut self.layers);
         let mut kept = BTreeMap::new();
         // With a time budget (the clients, FATE-128), the layers of columns
         // beyond the synchronous ring that are not cached yet are worked
-        // out only while the generator's time this refresh allows
-        // ([`LayerSlice`]); the rest wait for the next refresh. Without one (headless, the server) every column is, as
-        // before.
-        let mut slice = self.config.far_budget.map(LayerSlice::new);
+        // out only while the shared update deadline allows ([`LayerSlice`]);
+        // the rest wait for the next refresh. Without one (headless, the
+        // server) every column is, as before.
+        let mut slice = self.config.far_budget.map(|b| match t0 {
+            Some(t) => LayerSlice::from_start(b, t),
+            None => LayerSlice::new(b),
+        });
         let sync = self.config.sync_m;
         let mut deferred = Vec::new();
         let out = self.wanted_columns(focus, |x, z, lod, near, d| {
@@ -494,12 +500,12 @@ impl Residency {
     /// [`LayerSlice`] of their own, and the rest wait for the next refresh,
     /// as in [`Self::wanted_set_cached`]. Only the LOD 3 columns drawn stay
     /// cached.
-    fn draw_set(&mut self, world: &WorldData, focus: WorldPos) {
+    fn draw_set(&mut self, world: &WorldData, focus: WorldPos, t0: Option<f64>) {
         self.drawn.clear();
         self.extra.clear();
         let mut spare = std::mem::take(&mut self.layers_spare);
         if self.config.top_lod() == 3 {
-            self.draw_columns(world, focus, &mut spare);
+            self.draw_columns(world, focus, &mut spare, t0);
         }
         // A refresh that left columns for later keeps every cached column
         // until one finishes: the next walk may reach farther.
@@ -515,8 +521,12 @@ impl Residency {
         world: &WorldData,
         focus: WorldPos,
         spare: &mut BTreeMap<(i64, i64, u8, bool), (i64, i64)>,
+        t0: Option<f64>,
     ) {
-        let mut slice = self.config.far_budget.map(LayerSlice::new);
+        let mut slice = self.config.far_budget.map(|b| match t0 {
+            Some(t) => LayerSlice::from_start(b, t),
+            None => LayerSlice::new(b),
+        });
         for (_, x, z, lod) in self.columns(focus, true) {
             let key = (x, z, lod, false);
             let (lo, hi) = match self
@@ -550,12 +560,15 @@ impl Residency {
 
     /// Works out the layers of the columns a refresh left for later, within
     /// the budget, into the cache. Returns whether they are all in.
-    fn fill_pending_layers(&mut self, world: &WorldData) -> bool {
+    fn fill_pending_layers(&mut self, world: &WorldData, t0: Option<f64>) -> bool {
         let Some(budget) = self.config.far_budget else {
             self.layers_pending.clear();
             return true;
         };
-        let mut slice = LayerSlice::new(budget);
+        let mut slice = match t0 {
+            Some(t) => LayerSlice::from_start(budget, t),
+            None => LayerSlice::new(budget),
+        };
         while let Some(&(x, z, lod, near)) = self.layers_pending.last() {
             let Some(v) = slice.layers(world, x, z, lod, near) else {
                 return false;
@@ -733,7 +746,7 @@ impl Residency {
             }
         }
         if load.near.is_none() {
-            let (wanted, _) = self.wanted_set_cached(world, at);
+            let (wanted, _) = self.wanted_set_cached(world, at, None);
             let near = wanted.into_iter().filter(|c| self.is_near(at, c));
             load.near = Some(near.collect());
             if slice.over() {
@@ -779,7 +792,7 @@ impl Residency {
         // without walking the whole set again, and the set is refreshed
         // once they are all in: retrying the refresh walked the 1 km set
         // every frame, as the web's few columns a frame came in (FATE-128).
-        let retry = !self.layers_pending.is_empty() && self.fill_pending_layers(world);
+        let retry = !self.layers_pending.is_empty() && self.fill_pending_layers(world, t0);
         // A refresh only to take the columns in is made where the one
         // that left them was: from the focus now, a little on, more columns
         // would come into range, and be left for later again.
@@ -800,11 +813,11 @@ impl Residency {
         let at = if refresh {
             self.generation += 1;
             let _p = fate_core::prof::span("residency wanted");
-            (self.wanted, self.deep) = self.wanted_set_cached(world, walk_at);
+            (self.wanted, self.deep) = self.wanted_set_cached(world, walk_at, t0);
             for c in &self.wanted {
                 self.last_wanted.insert(*c, self.generation);
             }
-            self.draw_set(world, walk_at);
+            self.draw_set(world, walk_at, t0);
             // Nearest first: the list is taken from its end.
             self.layers_pending.reverse();
             walk_at
@@ -891,7 +904,14 @@ impl Residency {
                 let facing = self
                     .view_dir
                     .map_or(0.0, |v| (v.dot(to) / d.max(1e-3)).max(0.0));
-                (d * (1.0 - 0.4 * facing), *c)
+                // Strongly prioritize LOD 0 chunks just ahead of `sync_m` so
+                // fast driving preloads them before they enter the sync ring.
+                let pre_sync = if c.lod == 0 && d <= sync_m + 64.0 {
+                    0.35
+                } else {
+                    1.0
+                };
+                (d * pre_sync * (1.0 - 0.4 * facing), *c)
             })
             .collect();
         far_picks.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
