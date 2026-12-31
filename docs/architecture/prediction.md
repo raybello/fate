@@ -151,6 +151,7 @@ sequenceDiagram
   C->>L: Join {protocol 5, build hash, token}
   L->>S: LinkEvent::Join
   S-->>L: Reply::Accepted {slot}
+  L-->>C: Loadout {slot, loadout} for each player's own vehicle
   L-->>C: JoinAccepted {slot, own vehicle id, activity, seed}
   Note over C: build the activity's scene, fast-forward on hold inputs to the server's tick
   opt joined after the start
