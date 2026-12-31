@@ -1,0 +1,16 @@
+// Scrapyard Brawl prop (FATE-62): The hold-zone gantry: 19 x 1.2 x 7 m, two 1.2 m legs, 5.5 m clear under the beam. The model is
+// assets/props/yard_gantry/yard_gantry.glb (Codex/GenCraft + TRELLIS.2, fitted to the Brawl
+// map's footprint, origin at ground centre); these boxes are its collision,
+// inside the footprint, the cover a vehicle hides behind.
+(
+    version: 1,
+    id: "yard.gantry",
+    mesh: "assets/props/yard_gantry/yard_gantry.glb#yard_gantry",
+    model: Some(("assets/props/yard_gantry/yard_gantry.glb", "yard_gantry")),
+    salvage: None,
+    pieces: [
+        (name: "leg_a", half: (0.6, 3.5, 0.6), offset: (-8.9, 3.5, 0), mass: 5000.0, break_impulse: None, colour: (0.75, 0.6, 0.15)),
+        (name: "leg_b", half: (0.6, 3.5, 0.6), offset: (8.9, 3.5, 0), mass: 5000.0, break_impulse: None, colour: (0.75, 0.6, 0.15)),
+        (name: "beam", half: (9.5, 0.75, 0.6), offset: (0, 6.25, 0), mass: 5000.0, break_impulse: None, colour: (0.75, 0.6, 0.15)),
+    ],
+)
