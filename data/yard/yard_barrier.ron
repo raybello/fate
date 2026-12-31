@@ -1,0 +1,14 @@
+// Scrapyard Brawl prop (FATE-62): A low steel barrier, 4 x 0.6 x 1.0 m. The model is
+// assets/props/yard_barrier/yard_barrier.glb (Codex/GenCraft + TRELLIS.2, fitted to the Brawl
+// map's footprint, origin at ground centre); these boxes are its collision,
+// inside the footprint, the cover a vehicle hides behind.
+(
+    version: 1,
+    id: "yard.barrier",
+    mesh: "assets/props/yard_barrier/yard_barrier.glb#yard_barrier",
+    model: Some(("assets/props/yard_barrier/yard_barrier.glb", "yard_barrier")),
+    salvage: None,
+    pieces: [
+        (name: "block", half: (2.0, 0.5, 0.3), offset: (0, 0.5, 0), mass: 5000.0, break_impulse: None, colour: (0.7, 0.6, 0.2)),
+    ],
+)

@@ -725,7 +725,10 @@ impl Residency {
             far_loads += n;
             stats.loaded += n;
         }
+<<<<<<< HEAD
         stats.pending += far_picks.len() - next;
+=======
+>>>>>>> origin/main
         self.finish(world, at, stats, far, t0)
     }
 
@@ -927,6 +930,7 @@ mod tests {
         assert!(last > 0, "the extras load in the end");
     }
 
+<<<<<<< HEAD
     /// FATE-128: with a time budget, a refresh works out new columns'
     /// layers only while the clock allows, but always the synchronous
     /// ring's, so physics never waits; later updates fill in the rest.
@@ -988,6 +992,8 @@ mod tests {
         assert!(ahead > behind, "{ahead} ahead, {behind} behind");
     }
 
+=======
+>>>>>>> origin/main
     #[test]
     fn cap_and_lru_eviction() {
         let mut w = flat();
