@@ -35,6 +35,13 @@
     };
     // For the worker that rehearses the scene (src/rehearse.rs).
     window.fateGlue = new URL("./fate_client_web.js", location.href).href;
+    // Online play's lobby, a wasm module of its own: loaded only when the
+    // page has a meta store (src/web_lobby.rs).
+    window.fateLobby = async () => {
+      const lobby = await import("./fate_lobby_web.js");
+      await lobby.default();
+      return lobby;
+    };
     try {
       const ready = init();
       // Opening the sound device takes up to 0.15 s of this thread, so it
