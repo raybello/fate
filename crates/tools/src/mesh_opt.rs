@@ -1054,7 +1054,7 @@ mod tests {
             assert!(s.prims.is_empty(), "{rel}");
             assert_eq!(s.already as usize, render_meshes(&doc).len(), "{rel}");
             let lods = ModelLods::builtin();
-            let again = add_lods(&bytes, lods.for_path(rel), lods, 1.05).expect("LODs");
+            let again = add_lods(&bytes, &lods.steps(rel), lods, 1.05).expect("LODs");
             assert_eq!(again, bytes, "{rel}: its chain is current");
         }
     }
