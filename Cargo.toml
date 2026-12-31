@@ -212,6 +212,113 @@ opt-level = "z"
 [profile.wasm-release.package.serde_json]
 opt-level = "z"
 
+# The browser lobby (FATE-60): the SpacetimeDB SDK and what only it brings in.
+# It runs on a push from the store, not per frame: size over speed. All of it
+# is in the lobby's own module (fate-lobby-web), which online players fetch.
+[profile.wasm-release.package.fate-lobby-web]
+opt-level = "z"
+
+[profile.wasm-release.package.fate-meta-spacetime]
+opt-level = "z"
+
+[profile.wasm-release.package.spacetimedb-sdk]
+opt-level = "z"
+
+[profile.wasm-release.package.spacetimedb-lib]
+opt-level = "z"
+
+[profile.wasm-release.package.spacetimedb-sats]
+opt-level = "z"
+
+[profile.wasm-release.package.spacetimedb-client-api-messages]
+opt-level = "z"
+
+[profile.wasm-release.package.spacetimedb-data-structures]
+opt-level = "z"
+
+[profile.wasm-release.package.spacetimedb-query-builder]
+opt-level = "z"
+
+[profile.wasm-release.package.spacetimedb-metrics]
+opt-level = "z"
+
+[profile.wasm-release.package.spacetimedb-primitives]
+opt-level = "z"
+
+[profile.wasm-release.package.brotli]
+opt-level = "z"
+
+[profile.wasm-release.package.brotli-decompressor]
+opt-level = "z"
+
+[profile.wasm-release.package.alloc-no-stdlib]
+opt-level = "z"
+
+[profile.wasm-release.package.alloc-stdlib]
+opt-level = "z"
+
+[profile.wasm-release.package.prometheus]
+opt-level = "z"
+
+[profile.wasm-release.package.protobuf]
+opt-level = "z"
+
+[profile.wasm-release.package.protobuf-support]
+opt-level = "z"
+
+[profile.wasm-release.package.url]
+opt-level = "z"
+
+[profile.wasm-release.package.idna]
+opt-level = "z"
+
+[profile.wasm-release.package.http]
+opt-level = "z"
+
+[profile.wasm-release.package.headers]
+opt-level = "z"
+
+[profile.wasm-release.package.tokio-tungstenite-wasm]
+opt-level = "z"
+
+[profile.wasm-release.package.gloo-net]
+opt-level = "z"
+
+[profile.wasm-release.package.gloo-storage]
+opt-level = "z"
+
+[profile.wasm-release.package.gloo-utils]
+opt-level = "z"
+
+[profile.wasm-release.package.gloo-console]
+opt-level = "z"
+
+[profile.wasm-release.package.chrono]
+opt-level = "z"
+
+[profile.wasm-release.package.anymap3]
+opt-level = "z"
+
+# Text shaping and glyph outlines (FATE-60 wasm diet): egui lays a string out
+# and rasterises its glyphs once, then keeps both. Size over speed.
+[profile.wasm-release.package.read-fonts]
+opt-level = "z"
+
+[profile.wasm-release.package.harfrust]
+opt-level = "z"
+
+[profile.wasm-release.package.skrifa]
+opt-level = "z"
+
+[profile.wasm-release.package.vello_cpu]
+opt-level = "z"
+
+[profile.wasm-release.package.vello_common]
+opt-level = "z"
+
+[profile.wasm-release.package.kurbo]
+opt-level = "z"
+
 # rapier3d 0.36.1, vendored with one patch (FATE-131 round 2b, ADR 0005
 # amendment): in scenes with multibody joints, each substep solve-group runs
 # its own substep count, as it already does without them, so an impact boost

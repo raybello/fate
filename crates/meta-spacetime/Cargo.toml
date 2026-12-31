@@ -20,6 +20,13 @@ ed25519-dalek.workspace = true
 # Pinned with the module and the CLI (ADR 0010).
 spacetimedb-sdk.workspace = true
 
+# The browser build of the client's lobby (FATE-60): the SDK over the
+# page's WebSocket.
+js-sys = { workspace = true, optional = true }
+
+[features]
+browser = ["spacetimedb-sdk/browser", "dep:js-sys"]
+
 [dev-dependencies]
 fate-meta = { workspace = true, features = ["conformance"] }
 # The dev identity provider, for linking against the real module (FATE-99).

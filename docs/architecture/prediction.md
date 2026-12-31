@@ -46,6 +46,22 @@ again only when more than 30 ticks off.
 | Chassis rotation | 2° |
 | Wheel spin, steer, suspension | 0.5 rad, 0.05 rad, 2 cm |
 
+!!! warning "Known gap: a server knock at the 5 cm threshold"
+    The position threshold is 07b's 5 cm. In the Phase 3 gate's server-knock case (PR 255) the
+    drawn own vehicle can then be 14.4 cm off before a correction, against the gate's "none
+    visible over 10 cm"; at 2 cm it stays under 10 cm. But the one-body stand-in for a touching
+    vehicle sits about 2.4 cm off, so at 2 cm two vehicles in contact cost 449 corrections a
+    minute (limit 5). Going to 2 cm needs a closer stand-in, or a looser limit while touching.
+    Measured before the stand-in:
+
+    | Case | 5 cm | 2 cm |
+    | --- | --- | --- |
+    | Toy car, clean link / 100 ms, 2 % loss (`tests/prediction.rs`) | 0 / 0 corrections | 0 / 0 |
+    | Toy car, knocked every 5 s | 7 (one per knock), max error 13.5 cm | 7, max 12.1 cm |
+    | Game duel (`netplay` test) | 0 | 0 |
+    | Two vehicles colliding: impact / the push after | 5 / 0 a minute | 9 / 0 a minute |
+    | Late joiner | 6 | 6 |
+
 A snapshot, at 30 Hz, carries the chassis at 1 mm and its wheels, which are
 enough to detect a misprediction. The reset needs the exact state, which
 `OwnVehicleState` brings at 15 Hz. So a snapshot that disagrees marks the

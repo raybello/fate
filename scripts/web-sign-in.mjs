@@ -8,6 +8,8 @@
 //      of its own, then signs in with the provider: it lands on A's account.
 //   3. The page is crossOriginIsolated on every load of the game's origin,
 //      before and after each redirect.
+//   4. The online lobby's own wasm module (crates/lobby-web, FATE-60) loads
+//      and connects with a meta store, and is not fetched without one.
 //
 // Prints one JSON line; exits 1 if a check fails.
 //
@@ -99,6 +101,16 @@ try {
   await a.goto(`${base}?${q}`);
   const first = await account(a);
   out.a_first = first;
+  // The lobby keeps its token once the store has let it in.
+  const lobby = await a
+    .waitForFunction(() => localStorage.getItem("fate.meta.token"), null, { timeout: 60000 })
+    .then(() => true, () => false);
+  const solo = await (await browser.newContext()).newPage();
+  let soloLobby = false;
+  solo.on("request", (r) => (soloLobby ||= r.url().includes("fate_lobby_web")));
+  await solo.goto(`${base}?playtest=1`);
+  await solo.waitForFunction(() => document.querySelector("canvas")?.hasAttribute("data-first-frame-ms"), null, { timeout: 60000 });
+  await solo.close();
   await a.evaluate(() => window.fateAccount.setName("Linker"));
   await viaProvider(a, "window.fateAccount.link()");
   const linked = await account(a, (s) => s.linked);
@@ -122,6 +134,8 @@ try {
     second_device_gets_it: recovered.account?.id === first.account?.id && fresh.account?.id !== first.account?.id,
     kept_after_reload: again.account?.id === first.account?.id && again.account?.name === "Linker",
     isolated_on_every_load: isolatedLoads.length >= 5 && isolatedLoads.every(Boolean),
+    lobby_module_connects: lobby,
+    solo_page_leaves_it_out: !soloLobby,
     signed_in_within_2s: first.signedInMs <= 2000,
   };
   out.isolated_loads = isolatedLoads;

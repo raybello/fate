@@ -7,6 +7,8 @@
 //! - [`entity`]: entity records, physical and quantised.
 //! - [`interp`]: remote vehicle interpolation and local part wobble
 //!   (FATE-58).
+//! - `lobby` (feature `lobby`): the client's way from the queue into a
+//!   match and on to its result (FATE-60, FATE-61).
 //! - [`messages`]: the datagram header, Input, Ping, TimeSync and
 //!   OwnVehicleState.
 //! - [`predict`]: client prediction and reconciliation of your own
@@ -27,6 +29,8 @@ pub mod config;
 pub mod entity;
 pub mod events;
 pub mod interp;
+#[cfg(feature = "lobby")]
+pub mod lobby;
 pub mod messages;
 #[cfg(feature = "game")]
 pub mod netplay;

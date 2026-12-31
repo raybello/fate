@@ -26,11 +26,8 @@ use fate_meta_spacetime::{ServerKey, SpacetimeStore};
 use fate_server_activity::door::Door;
 use fate_server_activity::loopback::BotLink;
 use fate_server_activity::report::{self, Delivery, SignedReport};
-use fate_server_activity::{
-    ActivityServer, clock, metrics,
-    summary::{self, Summary},
-    upload, version_line,
-};
+use fate_server_activity::summary::{self, Summary};
+use fate_server_activity::{ActivityServer, clock, metrics, upload, version_line};
 use serde::Serialize;
 
 #[derive(Parser)]
