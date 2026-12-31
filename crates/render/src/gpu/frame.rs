@@ -180,7 +180,7 @@ impl Renderer {
         let fwd = (cam.target - cam.eye).normalize_or(Vec3::NEG_Z);
         let right = fwd.cross(cam.up).normalize_or(Vec3::X);
         let up = right.cross(fwd);
-        let l = self.lighting;
+        let l = self.lighting.weathered(&self.weather);
         let sun = l.sun_dir.normalize_or(Vec3::Y);
         let eff = self.eff;
         // No shadows from a sun at or below the horizon.
@@ -541,6 +541,7 @@ impl Renderer {
                 f32::from(u8::from(self.manual_srgb)),
             ],
             cut: f.cuts,
+            weather: self.weather.shader_params(),
         };
         self.queue
             .write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));

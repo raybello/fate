@@ -1,5 +1,5 @@
-//! FATE-128: `data/foliage.ron`, `data/worldgen.ron`, `data/roadside.ron` and
-//! `data/ambient.ron` as Rust
+//! FATE-128: `data/foliage.ron`, `data/worldgen.ron`, `data/roadside.ron`,
+//! `data/ambient.ron` and `data/weather.ron` as Rust
 //! constructors for wasm32, so the browser build carries no RON
 //! deserializer for them (their visitors were about 15 KB of gzip). Native
 //! builds parse the files at run time, and tests check the two agree, so
@@ -147,6 +147,16 @@ fn ambient_type(path: &str) -> &'static str {
     }
 }
 
+/// The struct type at each path of `data/weather.ron`.
+fn weather_type(path: &str) -> &'static str {
+    match path {
+        "" => "WeatherParams",
+        "dust" => "DustStormParams",
+        "rain" => "RainParams",
+        other => panic!("data/weather.ron: no type for `{other}`"),
+    }
+}
+
 /// `v` at `path` of a data file as a Rust expression, with `ty` naming the
 /// struct at each path.
 fn emit(v: &ron::Value, path: &str, field: &str, o: &mut String, ty: fn(&str) -> &'static str) {
@@ -244,6 +254,7 @@ fn main() {
     worldgen();
     generic("roadside", roadside_type);
     generic("ambient", ambient_type);
+    generic("weather", weather_type);
     let path = "../../data/foliage.ron";
     println!("cargo:rerun-if-changed={path}");
     let src = std::fs::read_to_string(path).expect("data/foliage.ron");

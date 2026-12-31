@@ -319,6 +319,7 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
     if let Some(time) = time {
         demo.set_time(time);
     }
+    demo.weather.set_option(&opts.weather);
     if let Some(tier) = opts
         .gi
         .as_deref()

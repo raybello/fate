@@ -73,6 +73,8 @@ pub mod stats;
 pub mod terrain_view;
 #[path = "vfx_view.rs"]
 pub mod vfx_view;
+#[path = "weather_view.rs"]
+pub mod weather_view;
 #[path = "workbench_view.rs"]
 pub mod workbench_view;
 
@@ -160,6 +162,11 @@ pub struct Demo {
     /// The open world's ambient life (FATE-128): dust, leaves, birds and
     /// night glow, the client's alone.
     pub ambient: ambient_view::AmbientView,
+    /// The open world's weather (FATE-160): dust storms, rain and wet
+    /// ground, the client's alone.
+    pub weather: weather_view::WeatherView,
+    /// The match's clock for the weather, s, online (the server's).
+    weather_clock: Option<f64>,
     /// Last frame's camera eye, local (foliage gathers around it).
     last_eye: fate_core::Vec3,
     /// The open world's grass (FATE-128).
@@ -773,6 +780,8 @@ impl SceneLoad {
             foliage: Default::default(),
             roadside: Default::default(),
             ambient: Default::default(),
+            weather: Default::default(),
+            weather_clock: None,
             last_eye: fate_core::Vec3::ZERO,
             grass: Default::default(),
             late_material,
@@ -857,6 +866,8 @@ impl Demo {
             foliage: Default::default(),
             roadside: Default::default(),
             ambient: Default::default(),
+            weather: Default::default(),
+            weather_clock: None,
             last_eye: fate_core::Vec3::ZERO,
             grass: Default::default(),
             late_material: None,
@@ -951,6 +962,8 @@ impl Demo {
                 foliage: Default::default(),
                 roadside: Default::default(),
                 ambient: Default::default(),
+                weather: Default::default(),
+                weather_clock: None,
                 last_eye: fate_core::Vec3::ZERO,
                 grass: Default::default(),
                 late_material: None,
@@ -1093,6 +1106,8 @@ impl Demo {
             foliage: Default::default(),
             roadside: Default::default(),
             ambient: Default::default(),
+            weather: Default::default(),
+            weather_clock: None,
             last_eye: fate_core::Vec3::ZERO,
             grass: Default::default(),
             late_material: None,
@@ -1568,9 +1583,9 @@ impl Demo {
         // the same sun. Until the first time sync the lighting stays put.
         let hour = if let Some(net) = &self.net {
             let now_us = ((clock_ms() - net.start_ms) * 1000.0).max(0.0) as u64;
-            net.play
-                .server_tick(now_us)
-                .map(fate_render::day_night::Clock::server_hour)
+            let tick = net.play.server_tick(now_us);
+            self.weather_clock = tick.map(|t| t * fate_core::DT_F64);
+            tick.map(fate_render::day_night::Clock::server_hour)
         } else {
             self.lighting_clock.as_mut().map(|clock| clock.advance(dt))
         };
@@ -1638,6 +1653,11 @@ impl Demo {
             let _p = fate_core::prof::span("roadside and ambient gather");
             self.roadside.frame(r, &self.app, eye);
             self.ambient.frame(r, &self.app, eye, dt);
+            let _p = fate_core::prof::span("weather");
+            self.weather
+                .frame(r, &self.app, eye, dt, self.weather_clock);
+        } else {
+            r.weather = fate_render::WeatherLook::default();
         }
         drop(p);
         let p = phase("meshes");

@@ -36,6 +36,7 @@ pub mod particles;
 pub mod text;
 pub mod textures;
 pub mod vfx;
+pub mod weather;
 
 use fate_core::visual::LightingPreset;
 use fate_core::{Mat4, Vec3};
@@ -50,6 +51,7 @@ pub use glb::{GlbModel, GlbPrep};
 pub use gpu::{Image, Renderer};
 pub use particles::{Blend, FeedMode, ParticleBurst, ParticleShape};
 pub use textures::TextureData;
+pub use weather::WeatherLook;
 pub use wgpu::SurfaceTarget;
 
 /// The crate's package name, used by tools and logs.

@@ -61,6 +61,9 @@ pub struct UrlOptions {
     pub preset: String,
     /// Time of day (`time=`).
     pub time: String,
+    /// Weather (`weather=`, FATE-160): `clear`, `dust`, `rain` or `off`;
+    /// empty for the world's schedule.
+    pub weather: String,
     /// Local irradiance quality (`gi=off|low|high`).
     pub gi: Option<String>,
     /// Post-slot flash in the showcase (`flash=1`).
@@ -165,6 +168,7 @@ impl UrlOptions {
             seed: 1,
             preset: "medium".into(),
             time: String::new(),
+            weather: String::new(),
             gi: None,
             flash: false,
             play: false,
@@ -197,6 +201,7 @@ impl UrlOptions {
                 "seed" => o.seed = v.parse().unwrap_or(1),
                 "preset" if !v.is_empty() => o.preset = v.to_ascii_lowercase(),
                 "time" if !v.is_empty() => o.time = v.to_ascii_lowercase(),
+                "weather" if !v.is_empty() => o.weather = v.to_ascii_lowercase(),
                 "gi" if !v.is_empty() => o.gi = Some(v.to_ascii_lowercase()),
                 "flash" => o.flash = v != "0",
                 "play" => o.play = v != "0",

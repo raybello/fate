@@ -207,6 +207,8 @@ fn lit_fs(in: VsOut, front: bool, tex: vec3<f32>) -> vec4<f32> {
     albedo = mix(albedo, dents.primer.rgb, max(in.fade, 0.0));
     var s = Surface(albedo, in.params.x, in.params.y);
     s = apply_decals(in.world, n, s);
+    // Meshes get wet but hold no puddles (vehicle roofs, crates).
+    s = apply_weather(in.world, n, s, 0.0, 0.25);
     let color = shade(s, n, in.world, in.emissive);
     return vec4<f32>(color, 1.0);
 }

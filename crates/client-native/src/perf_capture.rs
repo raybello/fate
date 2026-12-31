@@ -53,6 +53,9 @@ pub const SCENES: &[(&str, &str, Option<u32>)] = &[
     ("ford", "world.ford", Some(1800)),
     // The open world: shaped hills, valleys and mesas (FATE-128).
     ("sandbox", "world.sandbox", Some(1800)),
+    // Scrapyard Brawl with its bots (FATE-160 measured the weather's cost
+    // against it).
+    ("brawl", "activity.scrapyard_brawl", Some(1800)),
 ];
 
 /// The longest a mission autoplay runs.

@@ -54,6 +54,8 @@ const SCENES = [
   ["ford", "world.ford", 30],
   // The open world: shaped hills, valleys and mesas (FATE-128).
   ["sandbox", "world.sandbox", 30],
+  // Scrapyard Brawl with its bots (FATE-160).
+  ["brawl", "activity.scrapyard_brawl", 30],
 ];
 
 // The starts `--startup` measures: the playtest build's title menu over

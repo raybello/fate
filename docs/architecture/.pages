@@ -19,6 +19,7 @@ nav:
   - net: net.md
   - render: render.md
   - Water: water.md
+  - Weather: weather.md
   - VFX: vfx.md
   - Threading: threading.md
   - ui: ui.md

@@ -73,6 +73,7 @@ mod tread_capture;
 mod vfx_capture;
 mod visual_smoke;
 mod water_capture;
+mod weather_capture;
 mod workbench_capture;
 mod world_capture;
 
@@ -190,6 +191,11 @@ struct Args {
     /// into this folder, then exit (FATE-128).
     #[arg(long, value_name = "DIR")]
     world_capture: Option<PathBuf>,
+    /// Capture the open world's weather (dust storm, rain and wet roads) by
+    /// day and night, with its frame-time cost, headless into this folder,
+    /// then exit (FATE-160). `--frames`: the timed frames each way (60).
+    #[arg(long, value_name = "DIR")]
+    weather_capture: Option<PathBuf>,
     /// Capture placed structures at range from a height in the world
     /// sandbox and Mission 1, near and far versions, with their cost, into
     /// this folder, then exit (FATE-128).
@@ -223,6 +229,10 @@ struct Args {
     /// Local cycle playback multiplier for captures.
     #[arg(long)]
     time_speed: Option<f64>,
+    /// Weather in the open world (FATE-160): clear, dust, rain or off; the
+    /// world's schedule when not given.
+    #[arg(long, default_value = "")]
+    weather: String,
     /// Local irradiance quality override (off, low or high).
     #[arg(long)]
     gi: Option<String>,
@@ -655,6 +665,7 @@ impl Client {
         if let Some(time) = time {
             demo.set_time(time);
         }
+        demo.weather.set_option(&self.args.weather);
         if let Some(tier) = self.args.irradiance()? {
             demo.set_irradiance(tier);
         }
@@ -1401,6 +1412,7 @@ impl Client {
         if let Some(time) = time {
             demo.set_time(time);
         }
+        demo.weather.set_option(&self.args.weather);
         if let Some(tier) = irradiance {
             demo.set_irradiance(tier);
         }
@@ -1619,6 +1631,9 @@ fn main() -> Result<()> {
     }
     if let Some(dir) = &args.world_capture {
         return world_capture::run(dir);
+    }
+    if let Some(dir) = &args.weather_capture {
+        return weather_capture::run(dir, args.frames.unwrap_or(60));
     }
     if let Some(dir) = &args.structures_capture {
         return structures_capture::run(dir, args.frames.unwrap_or(60));

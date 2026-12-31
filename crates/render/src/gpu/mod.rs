@@ -91,6 +91,8 @@ struct Globals {
     viewport: [f32; 4],
     /// See-through circles (FATE-158): centre px, radius px, strength.
     cut: [[f32; 4]; 2],
+    /// Weather (FATE-160): wetness, puddle share, rain, unused.
+    weather: [f32; 4],
 }
 
 #[repr(C)]
@@ -422,6 +424,9 @@ pub struct Renderer {
     stats: RenderStats,
     /// Scene lighting, read every frame.
     pub lighting: Lighting,
+    /// The weather over the lighting (FATE-160), read every frame; clear
+    /// by default.
+    pub weather: crate::WeatherLook,
 }
 
 fn map_backend(b: wgpu::Backend) -> Backend {
@@ -803,6 +808,7 @@ impl Renderer {
             time: 0.0,
             stats: RenderStats::default(),
             lighting: Lighting::default(),
+            weather: crate::WeatherLook::default(),
         };
         let white = r.texture_bind(&TextureData::solid([255; 4]));
         r.textures.push(white);
@@ -837,6 +843,12 @@ impl Renderer {
     /// Shadow cascades in force (the preset, capped on WebGL2).
     pub fn cascades(&self) -> u32 {
         self.eff.cascades
+    }
+
+    /// Slots in each particle pool (additive and alpha), after the
+    /// backend's cap.
+    pub fn particle_pool_size(&self) -> u32 {
+        self.eff.particles / 2
     }
 
     /// How particles reach the GPU on this backend.
@@ -1121,16 +1133,19 @@ impl Renderer {
                 written: None,
             });
         }
-        // Tile sizes and roughness per material.
+        // Tile sizes and roughness per material, and how it takes rain
+        // (FATE-160): how readily puddles pool on it, and how much darker
+        // it turns wet.
         let mut params = [[0f32; 4]; TERRAIN_LAYERS as usize];
         for (i, p) in params.iter_mut().enumerate() {
             let m = Material::ALL.get(i).copied().unwrap_or(Material::Dirt);
             *p = match m {
-                Material::Asphalt | Material::Concrete => [3.0, 0.75, 0.0, 0.0],
-                Material::Rock | Material::OreIron | Material::OreCopper => [6.0, 0.8, 0.0, 0.0],
-                Material::Grass => [4.0, 0.95, 0.0, 0.0],
-                Material::Mud | Material::LithiumBrine => [4.0, 0.55, 0.0, 0.0],
-                _ => [5.0, 0.92, 0.0, 0.0],
+                Material::Asphalt | Material::Concrete => [3.0, 0.75, 1.0, 0.45],
+                Material::Rock | Material::OreIron | Material::OreCopper => [6.0, 0.8, 0.35, 0.3],
+                Material::Grass => [4.0, 0.95, 0.0, 0.25],
+                Material::Mud | Material::LithiumBrine => [4.0, 0.55, 0.8, 0.35],
+                Material::Sand | Material::SilicaSand => [5.0, 0.92, 0.05, 0.4],
+                _ => [5.0, 0.92, 0.5, 0.4],
             };
         }
         self.queue
