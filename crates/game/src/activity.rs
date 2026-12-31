@@ -212,9 +212,29 @@ impl MatchClock {
     }
 }
 
+/// In a networked client's world, the slot the server has just respawned
+/// ([`follow_respawn`]).
+#[derive(bevy_ecs::prelude::Resource)]
+struct ServerRespawn(usize);
+
+/// True in a networked client's world: respawns and clearing husks are the
+/// server's to decide.
+fn server_decides(world: &World) -> bool {
+    world
+        .get_resource::<crate::damage::ServerAuthority>()
+        .is_some()
+}
+
 /// Wrecked vehicles whose player is due a fresh one: wrecked at least
-/// `after` ticks ago and not yet replaced, by slot.
+/// `after` ticks ago and not yet replaced, by slot. A networked client has
+/// none but the one the server names ([`follow_respawn`]).
 pub fn respawn_due(world: &mut World, after: u32) -> Vec<(Entity, DriverInput)> {
+    if server_decides(world) {
+        let Some(slot) = world.get_resource::<ServerRespawn>().map(|r| r.0) else {
+            return Vec::new();
+        };
+        return driven_by(world, slot).into_iter().collect();
+    }
     let now = world.resource::<fate_core::Tick>().0;
     let mut due: Vec<(Entity, DriverInput)> = world
         .query::<(Entity, &crate::damage::Wrecked, &DriverInput)>()
@@ -224,6 +244,40 @@ pub fn respawn_due(world: &mut World, after: u32) -> Vec<(Entity, DriverInput)> 
         .collect();
     due.sort_by_key(|d| d.1.0);
     due
+}
+
+/// The vehicle `slot` drives.
+fn driven_by(world: &mut World, slot: usize) -> Option<(Entity, DriverInput)> {
+    world
+        .query::<(Entity, &DriverInput)>()
+        .iter(world)
+        .find(|(_, d)| d.0 == slot)
+        .map(|(e, d)| (e, *d))
+}
+
+/// A networked client: the server gave the player in `slot` a fresh vehicle,
+/// so this world does too, by the scene's own rules (which vehicle, and
+/// where). Returns the vehicle they had and the fresh one.
+pub fn follow_respawn(world: &mut World, slot: usize) -> Option<(Entity, Entity)> {
+    let (old, _) = driven_by(world, slot)?;
+    world.insert_resource(ServerRespawn(slot));
+    if world.get_resource::<crate::brawl::BrawlRespawn>().is_some() {
+        crate::brawl::brawl_respawn(world);
+    } else if world
+        .get_resource::<crate::quarry::QuarryRespawn>()
+        .is_some()
+    {
+        crate::quarry::quarry_respawn(world);
+    }
+    world.remove_resource::<ServerRespawn>();
+    let (fresh, _) = driven_by(world, slot)?;
+    (fresh != old).then_some((old, fresh))
+}
+
+/// Whether respawns happen now: while the match plays, and whenever the
+/// server says so.
+pub fn respawns_run(world: &World, playing: bool) -> bool {
+    playing || world.get_resource::<ServerRespawn>().is_some()
 }
 
 /// Gives the player of `wreck` a fresh `def` at `at`: their spark ends, their input slot,
@@ -264,8 +318,12 @@ pub fn respawn_at(
 
 /// Removes the husks of replaced wrecks older than `after` ticks, so a long
 /// match does not pile up bodies (the 12-bot Brawl ran 112 respawns in 10
-/// minutes). Parts that broke off stay as debris.
+/// minutes). Parts that broke off stay as debris. A networked client waits
+/// for the server's `Despawn`.
 pub fn clear_wrecks(world: &mut World, after: u32) {
+    if server_decides(world) {
+        return;
+    }
     let now = world.resource::<fate_core::Tick>().0;
     let old: Vec<Entity> = world
         .query::<(Entity, &crate::damage::Wrecked)>()

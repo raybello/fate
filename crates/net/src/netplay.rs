@@ -347,12 +347,54 @@ impl NetPlay {
                 }
             }
             Event::Wreck { .. } => self.overlay.wrecks += 1,
+            Event::Spawn {
+                id,
+                driver: Some(slot),
+                ..
+            } => self.on_respawn(app, *id, usize::from(*slot)),
+            Event::Despawn { id } => {
+                if let Some(e) = self.ids.remove(id) {
+                    self.remote_parts.remove(&e);
+                    self.near.remove(id);
+                    self.remote.forget(*id);
+                    fate_game::vehicle::despawn_vehicle(&mut app.world, e);
+                    self.ring = PredictionRing::new(self.pcfg.ring_ticks);
+                }
+            }
             Event::WorldState {
                 part, parts, bytes, ..
             } => self.on_world_piece(app, usize::from(*part), usize::from(*parts), bytes),
             Event::HitConfirm { .. } => self.overlay.hits_confirmed += 1,
             _ => {}
         }
+    }
+
+    /// The server gave the player in `slot` a fresh vehicle, `id`. This world
+    /// gives them one too, and `id` names it from now on. The one they had
+    /// is a husk the server poses until its `Despawn`.
+    fn on_respawn(&mut self, app: &mut App, id: NetId, slot: usize) {
+        // The scene's own vehicles were named at the join.
+        if self.ids.contains_key(&id) {
+            return;
+        }
+        let Some((old, fresh)) = fate_game::activity::follow_respawn(&mut app.world, slot) else {
+            return;
+        };
+        self.ids.insert(id, fresh);
+        // The player's own vehicle is simulated; every other one is posed.
+        let mine = Some(slot) == self.slot;
+        let posed = if mine { old } else { fresh };
+        self.remote_parts
+            .extend(rewind::freeze_vehicles(&mut app.world, |e| e == posed));
+        if mine {
+            self.own = Some(id);
+            self.pending_own = None;
+            self.smoother = Smoother::default();
+            // Never drawn as somebody else's.
+            self.remote.forget(id);
+        }
+        // The saved states have neither vehicle as it is now.
+        self.ring = PredictionRing::new(self.pcfg.ring_ticks);
     }
 
     /// A datagram from the server, arrived at local `now_us`.
@@ -379,7 +421,11 @@ impl NetPlay {
                 // Only the newest counts, once a frame: each correction runs
                 // every tick since again, so doing it for all that queued up
                 // in a slow frame would make the next one slower still.
-                if self.pending_own.as_ref().is_none_or(|p| own.tick >= p.tick) {
+                // One about a vehicle that is not this player's (yet, or any
+                // more) is about a respawn whose event is still on its way.
+                if self.own == Some(own.id)
+                    && self.pending_own.as_ref().is_none_or(|p| own.tick >= p.tick)
+                {
                     self.pending_own = Some(own);
                 }
             }

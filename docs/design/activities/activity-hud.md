@@ -83,9 +83,9 @@ so their row has a dash.
 
 The GIF and the end screen come from one full ten-minute match with 11 bots: `fate-server-activity --activity
 activity.scrapyard_brawl --listen 127.0.0.1:4461 --bots 11`, joined by `fate-client-native --join`.
-The GIF is sped up and skips parts of the middle; the last frame is held. From about 8:10 the
-player's truck stands still: a networked client does not follow a respawned vehicle yet
-([Prediction](../../architecture/prediction.md#damage)).
+The GIF is sped up and skips parts of the middle; the last frame is held. It was
+recorded before clients followed [respawns](../../architecture/prediction.md#respawns), so from about
+8:10 the player's truck stands still.
 
 Names are "Player N" until display names (FATE-99) reach the match.
 

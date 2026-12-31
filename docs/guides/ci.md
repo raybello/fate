@@ -549,9 +549,10 @@ flowchart LR
     unenforced until FATE-101 (the Rapier optimisation) meets 8 ms. Turning
     enforcement off counts as raising a budget, so it needs Tiny's approval in
     the PR.
-- **Five runs, the median p99:** the perf job runs `bench.vehicles30` and
-  `bench.fleet30` five times each and checks the median p99 (`perf-check`
-  takes several run reports, and `--fleet30-json` more than once). A shared
+- **Five runs, the median p99:** the perf job runs `bench.vehicles30`,
+  `bench.fleet30` and `bench.brawl30` five times each and checks the median
+  p99 (`perf-check` takes several run reports, and `--fleet30-json` and
+  `--brawl30-json` more than once). A shared
   runner puts a tail spike in about one run in ten, up to 55% over that run's
   p50; the median drops one or two. The p99 still measures the hitches the
   budget is for, which a p50 would not. The extra runs cost about 20 s.

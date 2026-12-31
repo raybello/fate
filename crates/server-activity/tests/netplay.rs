@@ -97,6 +97,8 @@ struct Client {
 /// The server, stepped by the test in simulated time.
 struct Sim {
     server: ActivityServer,
+    /// The scene the clients build, and its player slots.
+    scene: (String, usize),
     link: NetLink,
     clock: Arc<AtomicU64>,
     /// Simulated time now, µs.
@@ -107,6 +109,11 @@ struct Sim {
 
 impl Sim {
     fn new(activity: &str) -> Self {
+        let server = ActivityServer::new(activity, 1).expect("activity");
+        Self::with(activity, server, (SCENE.into(), 2))
+    }
+
+    fn with(activity: &str, server: ActivityServer, scene: (String, usize)) -> Self {
         let local = "127.0.0.1:0".parse().unwrap();
         let mut link = NetLink::listen(local, Some(local), None).expect("listen");
         link.activity = activity.into();
@@ -114,7 +121,8 @@ impl Sim {
         let clock = Arc::new(AtomicU64::new(0));
         link.clock = Some(clock.clone());
         Self {
-            server: ActivityServer::new(activity, 1).expect("activity"),
+            server,
+            scene,
             link,
             clock,
             now_us: 0,
@@ -141,8 +149,8 @@ impl Sim {
         .expect("connect");
         Client {
             link,
-            np: NetPlay::new(2, HOLD),
-            host: SimHost::new(SCENE, 1).expect("scene"),
+            np: NetPlay::new(self.scene.1, HOLD),
+            host: SimHost::new(&self.scene.0, 1).expect("scene"),
         }
     }
 
@@ -527,4 +535,130 @@ fn ram_input(c: &Client) -> InputFrame {
         f.steer = (to.dot(right) * 300.0).clamp(-127.0, 127.0) as i8;
     }
     f
+}
+
+/// The vehicle each player slot drives: its entity and where it is.
+fn driven(
+    host: &SimHost,
+) -> std::collections::BTreeMap<usize, (bevy_ecs::entity::Entity, Chassis)> {
+    let w = &host.app.world;
+    let vehicles = &w.resource::<Vehicles>().0;
+    vehicles
+        .iter()
+        .zip(chassis_of(host))
+        .filter_map(|(v, at)| {
+            let slot = w.get::<fate_game::vehicle::DriverInput>(v.entity)?.0;
+            Some((slot, (v.entity, at)))
+        })
+        .collect()
+}
+
+/// Wrecks the vehicle `slot` drives, on the server.
+fn wreck(server: &mut ActivityServer, slot: usize) {
+    let e = driven(server.host())[&slot].0;
+    let world = &mut server.host_mut().app.world;
+    let entry = world
+        .resource::<Vehicles>()
+        .0
+        .iter()
+        .find(|v| v.entity == e);
+    let parts = &entry.expect("a vehicle").assembly.parts;
+    let frame = parts
+        .iter()
+        .position(|p| p.kind == fate_sim::vehicle::PartKind::Frame)
+        .expect("a frame");
+    fate_game::damage::set_part_state(world, e, frame, 0.0, true);
+}
+
+/// Two clients in a Brawl are wrecked and respawn, one of them twice, and
+/// the husks are cleared away. Each client then drives its fresh vehicle
+/// where the server has it, and has the other player's fresh one, and every
+/// empty slot's, where the server has those.
+#[test]
+fn clients_follow_respawned_vehicles() {
+    let mut def = fate_game::activity::find("activity.scrapyard_brawl").expect("the activity");
+    (def.min_players, def.join_wait_s, def.countdown_s) = (2, 2.0, 1.0);
+    let brawl = def.brawl.as_mut().expect("brawl rules");
+    (brawl.respawn_s, brawl.wreck_life_s) = (1.0, 2.0);
+    let rules = fate_server_activity::rules::rules_for(&def);
+    let server = ActivityServer::with_rules(&def, rules, 1).expect("activity");
+    let mut sim = Sim::with(&def.id, server, (def.scenario.clone(), 12));
+    let first = driven(sim.server.host());
+    let mut clients: Vec<Client> = (0..2)
+        .map(|i| sim.connect(&format!("player-{i}")))
+        .collect();
+    let mut done = None;
+    let mut wrecked = 0;
+    loop {
+        sim.step();
+        let t = sim.tick();
+        let from = clients[0].np.playing_from().filter(|f| t >= *f);
+        let into = from.map_or(0, |f| t - f);
+        // Slot 0 goes at 3 s and 8 s, slot 1 at 4 s, each away from its spawn
+        // (a husk there would wreck the fresh vehicle). All stand from 11 s.
+        for (at, slot) in [(180, 0), (240, 1), (480, 0)] {
+            if into == at {
+                wreck(&mut sim.server, slot);
+                wrecked += 1;
+            }
+        }
+        for c in clients.iter_mut() {
+            let input = if into < 660 {
+                InputFrame {
+                    throttle: 127,
+                    ..Default::default()
+                }
+            } else {
+                HOLD
+            };
+            pump(c, sim.now_us, input);
+            let clock = c.np.match_clock(c.host.app.tick().0);
+            c.host.app.world.insert_resource(clock);
+        }
+        if into >= 840 {
+            done.get_or_insert(t);
+        }
+        if done.is_some() {
+            break;
+        }
+        sim.breathe(180);
+    }
+    assert_eq!(wrecked, 3);
+    settle(&mut clients, sim.now_us);
+    let server = driven(sim.server.host());
+    for slot in [0, 1] {
+        assert_ne!(server[&slot].0, first[&slot].0, "slot {slot} respawned");
+    }
+    let count = |h: &SimHost| h.app.world.resource::<Vehicles>().0.len();
+    assert_eq!(count(sim.server.host()), 12, "the husks are gone");
+    for c in &clients {
+        let own = usize::from(c.np.overlay().slot.expect("joined"));
+        let mine = driven(&c.host);
+        assert_eq!(count(&c.host), 12, "slot {own} has the server's vehicles");
+        assert_eq!(c.np.own_entity(), Some(mine[&own].0), "slot {own} drives");
+        assert_eq!(
+            mine.keys().collect::<Vec<_>>(),
+            server.keys().collect::<Vec<_>>()
+        );
+        for (slot, (_, at)) in &server {
+            let d = mine[slot].1.distance(at);
+            assert!(d < 0.1, "client {own}: slot {slot} is {d:.2} m off");
+        }
+        let start = fate_game::brawl::spawn_pose(
+            &c.host
+                .app
+                .world
+                .resource::<fate_game::brawl::BrawlRun>()
+                .def,
+            own,
+        );
+        let [x, _, z] = mine[&own].1.pos;
+        let moved = f64::from(start.pos.x) - x;
+        let moved = moved.hypot(f64::from(start.pos.z) - z);
+        eprintln!("{}\nslot {own} drove {moved:.1} m", c.np.overlay().lines());
+        assert!(
+            moved > 2.0,
+            "slot {own} drove its fresh vehicle {moved:.1} m"
+        );
+    }
 }

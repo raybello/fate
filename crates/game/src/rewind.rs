@@ -16,7 +16,7 @@ use fate_world::colliders::SavedColliders;
 
 use crate::physics::Physics;
 use crate::sim_host::SimHost;
-use crate::terrain::Terrain;
+use crate::terrain::{Clump, Terrain};
 use crate::vehicle::{ControlState, SuspensionTelemetry, Vehicles, WheelTire};
 
 /// One vehicle's state outside physics that changes from tick to tick.
@@ -46,6 +46,8 @@ pub struct RewindState {
     physics: Option<fate_sim::RapierRewind>,
     /// Which of its bodies are the terrain's colliders.
     terrain: Option<SavedColliders>,
+    /// The soil clumps, for how long each has lain still and lived.
+    clumps: Vec<Clump>,
     vehicles: Vec<VehicleDyn>,
     /// [`structure`] then.
     structure: u64,
@@ -62,7 +64,9 @@ impl RewindState {
 }
 
 /// Which entity has which physics body, as one number. The order of the
-/// entities does not matter. Terrain colliders are not entities.
+/// entities does not matter. Terrain colliders are not entities. Neither is
+/// the body of a soil clump that has just settled, but it counts: a load
+/// would bring it back after the terrain has let go of it.
 fn structure(world: &World) -> u64 {
     let one = |e: Entity, b: fate_sim::BodyHandle| {
         let mut h = fate_core::hash::StateHasher::new();
@@ -74,7 +78,12 @@ fn structure(world: &World) -> u64 {
         .into_iter()
         .flat_map(|vs| &vs.0)
         .map(|v| one(v.entity, v.assembly.root));
-    let sum = vehicles.fold(0u64, u64::wrapping_add);
+    let settled = world
+        .get_resource::<Terrain>()
+        .into_iter()
+        .flat_map(Terrain::dead)
+        .map(|b| one(Entity::PLACEHOLDER, *b));
+    let sum = vehicles.chain(settled).fold(0u64, u64::wrapping_add);
     let Some(mut q) = world.try_query::<(Entity, &crate::physics::SimBody)>() else {
         return sum;
     };
@@ -119,6 +128,21 @@ pub fn freeze_remote_vehicles(
     world: &mut World,
     own: Entity,
 ) -> std::collections::BTreeMap<Entity, Vec<RemotePartOffset>> {
+    if let Some(mut vs) = world.get_resource_mut::<Vehicles>() {
+        for v in vs.0.iter_mut().filter(|v| v.entity == own) {
+            v.lod_tier = 0;
+        }
+    }
+    freeze_vehicles(world, |e| e != own)
+}
+
+/// [`freeze_remote_vehicles`] for the vehicles `which` picks, none of them
+/// frozen already: after a respawn, a player's fresh vehicle, or the wreck
+/// this client no longer drives. Parts that came off are debris and stay.
+pub fn freeze_vehicles(
+    world: &mut World,
+    which: impl Fn(Entity) -> bool,
+) -> std::collections::BTreeMap<Entity, Vec<RemotePartOffset>> {
     let mut offsets = std::collections::BTreeMap::new();
     let (joints, child_bodies, roots, proxy_colliders) = {
         let Some(p) = world.get_resource::<Physics>() else {
@@ -132,7 +156,7 @@ pub fn freeze_remote_vehicles(
         let mut roots = Vec::new();
         let mut proxy_colliders = Vec::new();
         for v in &vs.0 {
-            if v.entity == own {
+            if !which(v.entity) {
                 continue;
             }
             for j in &v.assembly.joints {
@@ -147,13 +171,16 @@ pub fn freeze_remote_vehicles(
                 let mut list = Vec::with_capacity(v.assembly.parts.len());
                 let (mut ms, mut mc) = (0.0f32, Vec3::ZERO);
                 for (i, pt) in v.assembly.parts.iter().enumerate() {
+                    if !pt.attached {
+                        continue;
+                    }
                     let (lpos, lrot) = if pt.body == root || !p.world.body_exists(pt.body) {
                         (fate_core::Vec3::ZERO, fate_core::Quat::IDENTITY)
                     } else {
                         let s = p.world.body_state(pt.body);
                         (inv_rot * (s.pos - r.pos), (inv_rot * s.rot).normalize())
                     };
-                    if pt.attached && p.world.body_exists(pt.body) {
+                    if p.world.body_exists(pt.body) {
                         let c = inv_rot * (p.world.body_com(pt.body) - r.pos);
                         ms += pt.mass;
                         mc += c * pt.mass;
@@ -166,7 +193,6 @@ pub fn freeze_remote_vehicles(
                             rot: lrot,
                         });
                         if pt.body != root
-                            && pt.attached
                             && let Some(bs) = world.get::<crate::physics::BodyShapes>(pe)
                         {
                             for (shape, iso) in &bs.shapes {
@@ -194,8 +220,8 @@ pub fn freeze_remote_vehicles(
         (joints, child_bodies, roots, proxy_colliders)
     };
     if let Some(mut vs) = world.get_resource_mut::<Vehicles>() {
-        for v in vs.0.iter_mut() {
-            v.lod_tier = if v.entity == own { 0 } else { 3 };
+        for v in vs.0.iter_mut().filter(|v| which(v.entity)) {
+            v.lod_tier = 3;
         }
     }
     if let Some(mut p) = world.get_resource_mut::<Physics>() {
@@ -277,6 +303,10 @@ pub fn save(world: &World) -> RewindState {
         tick: world.get_resource::<Tick>().copied().unwrap_or_default(),
         physics,
         terrain: world.get_resource::<Terrain>().map(|t| t.colliders.save()),
+        clumps: world
+            .get_resource::<Terrain>()
+            .map(|t| t.clumps.clone())
+            .unwrap_or_default(),
         vehicles,
         structure: structure(world),
     }
@@ -287,6 +317,9 @@ pub fn save(world: &World) -> RewindState {
 /// changed since, ask [`RewindState::fits`] first.
 pub fn load(world: &mut World, s: &RewindState) {
     load_physics(world, s);
+    if let Some(mut t) = world.get_resource_mut::<Terrain>() {
+        t.clumps.clone_from(&s.clumps);
+    }
     if let Some(mut vs) = world.get_resource_mut::<Vehicles>() {
         for d in &s.vehicles {
             let Some(v) = vs.0.iter_mut().find(|v| v.entity == d.entity) else {
@@ -357,6 +390,9 @@ struct WorldCapture {
     terrain_edits: Vec<(u32, fate_world::edit::Edit)>,
     /// Which of `physics`'s bodies are the terrain's colliders.
     terrain_colliders: Option<SavedColliders>,
+    /// Which are soil clumps. The joiner drops them: it throws its own when
+    /// it replays the edits, and has no entities for these.
+    clump_bodies: Vec<u32>,
 }
 
 fn bincode_cfg() -> impl bincode::config::Config {
@@ -399,6 +435,12 @@ pub fn capture_world(world: &World) -> Vec<u8> {
             .map(|t| t.log.clone())
             .unwrap_or_default(),
         terrain_colliders: world.get_resource::<Terrain>().map(|t| t.colliders.save()),
+        clump_bodies: world
+            .get_resource::<Terrain>()
+            .into_iter()
+            .flat_map(|t| t.clumps.iter().map(|c| &c.body).chain(t.dead()))
+            .map(|b| b.0)
+            .collect(),
     };
     bincode::serde::encode_to_vec(&c, bincode_cfg()).expect("a world capture serialises")
 }
@@ -426,6 +468,9 @@ pub fn load_world(world: &mut World, bytes: &[u8]) -> Result<u32, String> {
     }
     if let Some(mut p) = world.get_resource_mut::<Physics>() {
         p.world.restore(&c.physics);
+        for b in &c.clump_bodies {
+            p.world.remove_body(fate_sim::BodyHandle(*b));
+        }
     }
     restore_colliders(world, c.terrain_colliders.as_ref());
     world.insert_resource(Tick(c.tick));

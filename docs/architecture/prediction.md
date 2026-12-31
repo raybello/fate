@@ -95,6 +95,7 @@ client cannot know about shows for one round trip plus up to 67 ms (the
   bodies, the joints with their multibody coordinates, the contacts, and the
   solver caches;
 - which of those bodies are the terrain's colliders, chunk by chunk;
+- the soil clumps, with how long each has lain still and lived;
 - each vehicle's state outside physics: tyres, drivetrain, suspension
   telemetry, wheel torque, the impact-boost count, and the steering
   controller's rate-limited command and accumulated hub error;
@@ -109,6 +110,7 @@ rewinding that world rewinds only what the client predicts.
 | --- | --- |
 | Save at tick 60, 240 or 500 of `test.longdrive`, run 20 ticks, load, re-run them (`crates/game/tests/rewind.rs`) | the same state hash on every tick, bit for bit |
 | Go back 20 ticks 30 times while 12 bots drive over voxel ground (`test.brawl.bots12`) | the terrain has the same colliders on every tick; the same state hash until the first damage, which is the server's and is not rewound |
+| Go back 10 ticks from every tick while an explosion's soil clumps settle (`test.dig.drive`) | the same bodies and clumps on every tick (the terrain's own colliders aside: chunks that streamed in meanwhile get theirs sooner); a state from either side of a clump settling does not fit |
 | Re-run 20 ticks from the same checkpoints in `smoke.pickup_art`, `test.pickup.slalom`, and `test.wreck.wall` | the same state hash on every tick, including steering driven by the saved integral |
 | Client and server on the same inputs for 600 ticks, the server's taken from fate-net `Input` packets over `sim_link` at 100 ms ± 20 ms with 2 % loss (`crates/server-activity/tests/prediction_determinism.rs`) | the same state hash after 600 ticks; no input arrived late |
 
@@ -213,20 +215,40 @@ and breaks a part off as the server did. A part coming off changes the vehicle, 
 rewind states do not have, so the prediction ring starts again from that tick.
 
 A saved state holds bodies, not entities. When an entity got or lost its body after the save (a
-respawn, a husk or pickup cleared), the state no longer fits (`RewindState::fits`): the client
+respawn, a husk or pickup cleared, a soil clump thrown or settled), the state no longer fits (`RewindState::fits`): the client
 skips that correction and takes the next one, from a newer snapshot.
 
 The client corrects at most once a frame, from the newest `OwnVehicleState` that arrived. One
 correction runs every tick since that state again, so correcting for each one that queued up in a
 slow frame made the next frame slower still, until a 12-player Brawl stopped drawing.
 
+### Respawns
+
+The server decides them. A respawn gives the player a new vehicle with a new `NetId`; the server
+sends `Spawn {id, kind, def_id, driver}`, and `Despawn {id}` when the husk is cleared away. The
+client does not respawn anyone on its own timer. On `Spawn` it runs the scene's own respawn for that
+player's slot (`activity::follow_respawn`), so both sides build the same vehicle, and maps the new
+id to it. For its own player it then predicts the fresh vehicle and poses the husk; for another
+player it poses the fresh one. The prediction ring starts again. An `OwnVehicleState` about a vehicle
+the client does not drive yet is ignored: its `Spawn` is on another stream and may come later.
+
+Why a new id and not the old one kept: an id names one set of bodies and is never used again.
+Snapshots, damage by part, lag compensation and the husk itself, which stays for a while, all look
+vehicles up by id, so moving an id to another vehicle would have to be told apart by tick in each of
+them. `Spawn` and `Despawn` were already in the protocol and unused, so their layout, and the
+protocol version, stay as they were.
+
+`clients_follow_respawned_vehicles` (`crates/server-activity/tests/netplay.rs`): in a Brawl with two
+clients, one is wrecked twice and the other once. At the end each client drives the right vehicle, and
+has all 12 within 0.1 m of where the server has them.
+
 ### Joining after the start
 
 An activity with `late_join: true` (`net_duel`, `net_open`, `net_trio`) takes new players while it
 runs; without it only reconnects come in (FATE-56's grace window). When a player joins or comes
 back during play, the server captures its world at the next snapshot
-(`rewind::capture_world`: the physics bodies, which of them are terrain colliders, every
-vehicle's parts, and the terrain edit log)
+(`rewind::capture_world`: the physics bodies, which of them are terrain colliders and
+soil clumps, every vehicle's parts, and the terrain edit log)
 and `NetLink` sends it as `WorldState` pieces of 48 KiB. The client sees from `MatchPhase` that
 play started before its join tick and does not predict until every piece is in. Then
 `rewind::load_world` sets the bodies, parts, edits and tick, and the client fast-forwards from
@@ -285,9 +307,11 @@ Tried and dropped, in wall-time runs (none moved the numbers beyond run-to-run n
       a full snapshot plus the edit log as separate messages.
 
 Not yet:
-- **A respawned vehicle is not followed.** The server gives it a new `NetId`, but the client maps
-  ids to vehicles once, at `JoinAccepted`. After a respawn in a networked Brawl the client keeps
-  comparing the server's state with the old wreck, and other players' new vehicles take no poses.
+- **Joining or reconnecting after a respawn crashes the client.** `load_world` pairs the server's
+  vehicles with the client's by position and takes the server's physics bodies as they are, but a
+  client's fresh scene has only the starting vehicles. It hits a body that is not there
+  (`test.brawl.bots12`: 7 respawns, then a join). The capture needs each vehicle's id, driver and
+  bodies, so the client can build the missing vehicles and point them at the server's bodies.
 - `OwnVehicleState` carries the chassis only, and a correction carries the part bodies with it.
 - The other players' inputs are unknown to a client, so in a contact it steps their vehicles on
   the hold input.

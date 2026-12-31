@@ -1013,7 +1013,8 @@ pub struct QuarryRespawn(pub Option<fate_sim::vehicle::VehicleDef>);
 /// where it stood.
 pub fn quarry_respawn(world: &mut World) {
     let now = world.resource::<Tick>().0;
-    if running(world.resource::<MatchClock>(), now).is_none() {
+    let playing = running(world.resource::<MatchClock>(), now).is_some();
+    if !crate::activity::respawns_run(world, playing) {
         return;
     }
     let Some(def) = world

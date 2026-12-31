@@ -139,6 +139,12 @@ pub struct Terrain {
 }
 
 impl Terrain {
+    /// Bodies of settled clumps, gone at the start of the next tick: until
+    /// then they are in the physics world without an entity.
+    pub(crate) fn dead(&self) -> &[BodyHandle] {
+        &self.dead
+    }
+
     /// A terrain for `world` with the game's residency rings.
     pub fn new(world: WorldData) -> Self {
         Self {

@@ -536,7 +536,7 @@ pub struct BrawlRespawn(pub fate_sim::vehicle::VehicleDef);
 pub fn brawl_respawn(world: &mut World) {
     let now = world.resource::<Tick>().0;
     let clock = *world.resource::<MatchClock>();
-    if !clock.live(now) {
+    if !crate::activity::respawns_run(world, clock.live(now)) {
         return;
     }
     let Some(vehicle) = world.get_resource::<BrawlRespawn>().map(|r| r.0.clone()) else {

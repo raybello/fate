@@ -2,7 +2,9 @@
 //! S + 20, load, re-run the same inputs: the state hash at S + 20 matches,
 //! bit for bit.
 
+use fate_game::physics::Physics;
 use fate_game::sim_host::SimHost;
+use fate_sim::PhysicsWorld;
 
 /// Runs `id` to `save_at`, saves, runs 20 more, loads, re-runs them.
 /// Returns the first tick that differs, if any, and whether the drive
@@ -175,4 +177,72 @@ fn a_state_does_not_fit_once_a_vehicle_came_or_went() {
         .expect("builds");
     assert!(!saved.fits(world), "a vehicle came");
     assert!(host.save_rewind().fits(&host.app.world));
+}
+
+/// The soil clumps: how long each has lain still and lived.
+fn clumps(host: &SimHost) -> Vec<(u32, u32, u32)> {
+    let t = host.app.world.resource::<fate_game::terrain::Terrain>();
+    let one = |c: &fate_game::terrain::Clump| (c.body.0, c.rest_ticks, c.age_ticks);
+    t.clumps.iter().map(one).collect()
+}
+
+/// The explosion at tick 240 of the dig drive throws soil clumps, which
+/// settle into the ground from about 2 s later. From tick 370 (the last dig
+/// is over) the world goes back 10 ticks from every tick until all have
+/// settled. Where the saved state still fits, the clumps' own counters go
+/// back too, so they settle on the same ticks; a state from either side of a
+/// clump settling, or of its body going a tick later, does not fit.
+#[test]
+fn a_rewind_keeps_the_soil_clumps() {
+    let mut host = SimHost::new("test.dig.drive", 7).expect("scenario");
+    let step = |host: &mut SimHost| {
+        let i = host.scripted_inputs();
+        host.step(i);
+    };
+    while host.tick().0 < 370 {
+        step(&mut host);
+    }
+    assert!(!clumps(&host).is_empty(), "clumps lie about");
+    // Every body but the terrain's own: the voxel world is not rewound, so
+    // chunks that streamed in meanwhile get their colliders sooner.
+    let bodies = |h: &SimHost| {
+        let terrain = h.app.world.resource::<fate_game::terrain::Terrain>();
+        let world = &h.app.world.resource::<Physics>().world;
+        (0..4096)
+            .map(fate_sim::BodyHandle)
+            .filter(|b| world.body_exists(*b) && !terrain.colliders.owns(*b))
+            .map(|b| (b.0, world.body_state(b)))
+            .collect::<Vec<_>>()
+    };
+    let (mut fitted, mut refused) = (0, 0);
+    while !clumps(&host).is_empty() && host.tick().0 < 1500 {
+        let saved = host.save_rewind();
+        let (at, before) = (host.tick().0, (clumps(&host), bodies(&host)));
+        let mut first = Vec::new();
+        for _ in 0..10 {
+            step(&mut host);
+            first.push((clumps(&host), bodies(&host)));
+            if !saved.fits(&host.app.world) {
+                break;
+            }
+        }
+        if !saved.fits(&host.app.world) {
+            refused += 1;
+            continue;
+        }
+        fitted += 1;
+        host.load_rewind(&saved);
+        assert!(
+            (clumps(&host), bodies(&host)) == before,
+            "back at tick {at}"
+        );
+        for (k, then) in first.into_iter().enumerate() {
+            step(&mut host);
+            let tick = at + k as u32 + 1;
+            assert_eq!(clumps(&host), then.0, "clumps at tick {tick}");
+            assert!(bodies(&host) == then.1, "bodies at tick {tick}");
+        }
+    }
+    assert!(clumps(&host).is_empty(), "all settled");
+    assert!(fitted > 5 && refused > 1, "{fitted} fitted, {refused} not");
 }

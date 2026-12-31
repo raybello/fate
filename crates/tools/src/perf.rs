@@ -267,6 +267,11 @@ pub struct Extra {
     pub fleet30_p99_ms: Option<f64>,
     /// How many `bench.fleet30` runs `fleet30_p99_ms` is the median of.
     pub fleet30_runs: usize,
+    /// p99 step time of `bench.brawl30`, 30 bots fighting on the Scrapyard
+    /// Brawl's yard, ms (FATE-62): the median over `brawl30_runs` runs.
+    pub brawl30_p99_ms: Option<f64>,
+    /// How many `bench.brawl30` runs `brawl30_p99_ms` is the median of.
+    pub brawl30_runs: usize,
     /// p99 time of the projectile step with 500 rounds in flight, ms
     /// (FATE-49; `cargo run --release -p fate-game --example
     /// projectile_bench`, the median of five runs).
@@ -437,6 +442,18 @@ pub fn collect(report: &RunReport, extra: Extra, b: &Budgets) -> Result<PerfResu
         extra.fleet30_p99_ms,
         "sim",
         "bench_fleet30_p99_ms",
+    );
+    let brawl30_label = format!(
+        "bench.brawl30 p99 step (30 bots fighting on the Brawl yard, 1,800 ticks{})",
+        runs_note(extra.brawl30_runs)
+    );
+    push(
+        "sim.bench_brawl30_p99_ms",
+        &brawl30_label,
+        "ms",
+        extra.brawl30_p99_ms,
+        "sim",
+        "bench_brawl30_p99_ms",
     );
     push(
         "world.water_mesh_ms",
@@ -625,13 +642,15 @@ mod tests {
     #[test]
     fn calibration_scales_the_step_times_and_keeps_the_raw_values() {
         let b = Budgets::parse(
-            "[sim]\nbench_vehicles30_p99_ms = 8.0\nbench_fleet30_p99_ms = 8.0\ncargo_overhead_pct = 10.0\n[calibration]\nreference_ms = 100.0\n",
+            "[sim]\nbench_vehicles30_p99_ms = 8.0\nbench_fleet30_p99_ms = 8.0\nbench_brawl30_p99_ms = 16.7\ncargo_overhead_pct = 10.0\n[calibration]\nreference_ms = 100.0\n",
         )
         .unwrap();
         // A runner 1.5 times slower than the reference.
         let extra = Extra {
             fleet30_p99_ms: Some(9.0),
             fleet30_runs: 3,
+            brawl30_p99_ms: Some(12.0),
+            brawl30_runs: 5,
             cargo_overhead_pct: Some(5.0),
             calib_ms: Some(150.0),
             ..Default::default()
@@ -642,6 +661,8 @@ mod tests {
         assert!((v.value - 4.0).abs() < 1e-9 && v.raw == Some(6.0));
         let f = get("sim.bench_fleet30_p99_ms");
         assert!((f.value - 6.0).abs() < 1e-9 && f.raw == Some(9.0));
+        let w = get("sim.bench_brawl30_p99_ms");
+        assert!((w.value - 8.0).abs() < 1e-9 && w.raw == Some(12.0));
         // A ratio is not scaled.
         assert_eq!(get("sim.cargo_overhead_pct").raw, None);
         assert_eq!(r.calibration, Some((150.0, 100.0)));

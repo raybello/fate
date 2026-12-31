@@ -488,6 +488,8 @@ jobs:
             fleet30.json
             fleet30-2.json
             fleet30-3.json
+            brawl30.json
+            brawl30-?.json
 
   spacetime:
     # FATE-43: the SpacetimeDB module (backend/spacetime) and the

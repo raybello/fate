@@ -285,8 +285,9 @@ A full match of 12 bots offline (seed 1) in the yard as it is now:
 
 The step times below are from the first test layout, flat ground with wreck shells. The real yard, with
 placeholder boxes for its props, takes 18% more CPU cycles for the same 20 s of 30 bots (56.3 against
-47.6 billion, one run each, solver on one thread). Its step time still has to be measured on a quiet or
-calibrated machine: no CI job runs `bench.brawl30` yet.
+47.6 billion, one run each, solver on one thread). The perf job
+now runs `bench.brawl30` on a calibrated runner, with a budget of 16.7 ms at p99
+([CI](../../guides/ci.md)).
 
 The activity server with 30 bots (`bench.brawl30`, 2 minutes, unpaced) takes about 5.6 ms of CPU a tick
 on average and 8.3 at p99, on an M1 Mac mini with the pickups' sensor change
