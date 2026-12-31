@@ -927,6 +927,67 @@ mod tests {
         assert!(last > 0, "the extras load in the end");
     }
 
+    /// FATE-128: with a time budget, a refresh works out new columns'
+    /// layers only while the clock allows, but always the synchronous
+    /// ring's, so physics never waits; later updates fill in the rest.
+    #[test]
+    fn a_budgeted_refresh_defers_far_columns_but_not_the_ring() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NOW: AtomicU64 = AtomicU64::new(0);
+        // A clock that moves 1 ms each time it is read.
+        fn clock() -> f64 {
+            NOW.fetch_add(1, Ordering::Relaxed) as f64
+        }
+        let mut w = flat();
+        let focus = WorldPos::new(I64Vec3::ZERO, Vec3::new(5.0, 0.0, 9.0));
+        let mut r = Residency::new(ResidencyConfig {
+            far_budget: Some((clock, 3.0)),
+            ..Default::default()
+        });
+        r.update(&mut w, focus);
+        let full = Residency::default().wanted_set(&w, focus).len();
+        assert!(r.wanted().len() < full, "far columns deferred");
+        // Every synchronous chunk is wanted and loaded at once.
+        for c in Residency::default().wanted_set(&w, focus) {
+            if r.is_near(focus, &c) {
+                assert!(w.is_loaded(c), "{c:?} in the ring not loaded");
+            }
+        }
+        for _ in 0..400 {
+            r.update(&mut w, focus);
+        }
+        assert_eq!(r.wanted().len(), full, "the rest fills in");
+    }
+
+    /// FATE-128: far chunks in the camera's view load before those behind.
+    #[test]
+    fn far_loads_in_view_go_first() {
+        fn clock() -> f64 {
+            0.0
+        }
+        let mut w = flat();
+        let focus = WorldPos::new(I64Vec3::ZERO, Vec3::new(5.0, 0.0, 9.0));
+        let mut r = Residency::new(ResidencyConfig {
+            far_budget: Some((clock, 1e9)),
+            loads_per_update: 200,
+            ..Default::default()
+        });
+        r.view_dir = Some(fate_core::Vec2::X);
+        r.update(&mut w, focus);
+        let (mut ahead, mut behind) = (0, 0);
+        for (c, _) in w.chunks() {
+            let m = c.min_lod0().as_vec3() * CHUNK_SIZE;
+            if (m.x - 5.0).abs() > 150.0 {
+                if m.x > 5.0 {
+                    ahead += 1;
+                } else {
+                    behind += 1;
+                }
+            }
+        }
+        assert!(ahead > behind, "{ahead} ahead, {behind} behind");
+    }
+
     #[test]
     fn cap_and_lru_eviction() {
         let mut w = flat();
