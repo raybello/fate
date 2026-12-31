@@ -2855,6 +2855,51 @@ impl Demo {
                     }
                 }
             }
+            // A Scrapyard prop's moving parts (FATE-62): child nodes drawn
+            // at their angle about their hinge (a part hung from another
+            // turns with it).
+            if let Some(yp) = self.app.world.get::<fate_game::yard_props::YardParts>(e)
+                && let Some(own) = model.model.nodes.get(&m.node)
+            {
+                let base = local * own.world.inverse();
+                // A part's turn in the model frame, with every part it
+                // hangs from (cab, then boom, then magnet).
+                let pose = |name: &str| -> Option<Mat4> {
+                    let mut m = Mat4::IDENTITY;
+                    let mut at = Some(name.to_string());
+                    let mut hops = 0;
+                    while let Some(n) = at {
+                        let part = yp.0.iter().find(|p| p.node == n)?;
+                        let node = model.model.nodes.get(&n)?;
+                        m = node.world * Mat4::from_quat(part.turn()) * node.world.inverse() * m;
+                        at = part.parent.clone();
+                        hops += 1;
+                        if hops > 8 {
+                            break;
+                        }
+                    }
+                    Some(m)
+                };
+                for part in &yp.0 {
+                    let (Some(node), Some(d)) = (
+                        model.model.nodes.get(&part.node),
+                        model.draws.get(&part.node),
+                    ) else {
+                        continue;
+                    };
+                    let mut m4 = Mat4::from_quat(part.turn());
+                    m4 = node.world * m4;
+                    if let Some(parent) = part.parent.as_deref().and_then(pose) {
+                        m4 = parent * m4;
+                    }
+                    let rel = base * m4;
+                    for (mesh, mat) in d {
+                        parts.push((*mesh, *mat, rel));
+                        track.push(None);
+                        wheel.push(None);
+                    }
+                }
+            }
             let mut ent = self.app.world.entity_mut(e);
             ent.insert((Visual(parts), StructureDrawn));
             if track.iter().any(Option::is_some) {
