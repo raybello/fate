@@ -130,7 +130,7 @@ fn map(seed: u64, out: &str, size: f32, px: usize) {
         let r = 3 + a.tuning.count.1 as i32 / 2;
         disc(&mut img, a.pos, r, col);
     }
-    let caches = fate_game::world_caches::place(
+    let mut caches = fate_game::world_caches::place(
         f,
         seed,
         s,
@@ -138,11 +138,21 @@ fn map(seed: u64, out: &str, size: f32, px: usize) {
         &pois(&g),
         world_areas::worldgen_ground(&g),
     );
+    caches.extend(fate_game::world_caches::place_on_props(
+        f,
+        seed,
+        s,
+        &fate_game::world_caches::generator_props(&g),
+        world_areas::worldgen_ground(&g),
+    ));
     for c in &caches {
         let col = match f.caches.kinds[c.kind].kind {
             fate_game::world_caches::CacheKind::Crate => [60, 230, 240],
             fate_game::world_caches::CacheKind::Wreck => [250, 230, 60],
             fate_game::world_caches::CacheKind::Supply => [255, 255, 255],
+            fate_game::world_caches::CacheKind::Trunk
+            | fate_game::world_caches::CacheKind::Locker
+            | fate_game::world_caches::CacheKind::Luggage => [240, 120, 200],
         };
         let (ci, cj) = to_px(c.pos.x, c.pos.z);
         for dj in -2..=2 {

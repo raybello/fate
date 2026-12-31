@@ -44,6 +44,12 @@ pub enum CacheKind {
     Wreck,
     /// A supply drop pod: its petals open.
     Supply,
+    /// A car's boot, on a wreck by the road ([`PropCachesDef`]).
+    Trunk,
+    /// A locker, by a shack or in a ruined building.
+    Locker,
+    /// Luggage, strewn round a crash site.
+    Luggage,
 }
 
 impl CacheKind {
@@ -53,6 +59,21 @@ impl CacheKind {
             Self::Crate => "salvage crate",
             Self::Wreck => "abandoned wreck",
             Self::Supply => "supply drop",
+            Self::Trunk => "car trunk",
+            Self::Locker => "locker",
+            Self::Luggage => "luggage",
+        }
+    }
+
+    /// Its label on the HUD's cue ([`crate::objective_cues`]).
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Crate => "Salvage crate",
+            Self::Wreck => "Abandoned wreck",
+            Self::Supply => "Supply drop",
+            Self::Trunk => "Car trunk",
+            Self::Locker => "Locker",
+            Self::Luggage => "Luggage",
         }
     }
 }
@@ -105,6 +126,31 @@ pub struct CachesDef {
     pub refill_s: f32,
     /// The kinds.
     pub kinds: Vec<CacheKindDef>,
+    /// Containers on the world's props: a kind by prop species.
+    #[serde(default)]
+    pub props: Vec<PropCachesDef>,
+}
+
+/// Containers on one species of prop (FATE-128 world loot, part 2): a trunk
+/// on a roadside wreck, a locker by a shack, luggage round a crash site. A
+/// prop is matched by its species id in `data/foliage.ron`, so a landmark
+/// gets its containers in data alone, and a species no world has yet is
+/// skipped.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PropCachesDef {
+    /// The prop's species id (`wreck_roadside`).
+    pub species: String,
+    /// The kind of container (one of [`CachesDef::kinds`]).
+    pub kind: CacheKind,
+    /// The chance a prop of this species has them.
+    pub chance: f32,
+    /// Where they sit, in the prop's frame (x, up, z), m: one container a
+    /// spot. Each stands on the ground there, `up` above it.
+    pub spots: Vec<(f32, f32, f32)>,
+    /// Each container's yaw relative to the prop, degrees.
+    #[serde(default)]
+    pub yaw_deg: f32,
 }
 
 impl CachesDef {
@@ -128,6 +174,17 @@ impl CachesDef {
                 return Err(format!("{:?}: no data/caches/{}.ron", k.kind, k.prefab));
             }
         }
+        for p in &self.props {
+            if !(0.0..=1.0).contains(&p.chance) || p.spots.is_empty() {
+                return Err(format!(
+                    "props {}: need a chance in 0..1 and a spot",
+                    p.species
+                ));
+            }
+            if !self.kinds.iter().any(|k| k.kind == p.kind) {
+                return Err(format!("props {}: no cache kind {:?}", p.species, p.kind));
+            }
+        }
         Ok(())
     }
 }
@@ -145,6 +202,18 @@ const CACHE_FILES: &[(&str, &str)] = &[
     (
         "cache_wreck",
         include_str!("../../../data/caches/cache_wreck.ron"),
+    ),
+    (
+        "cache_trunk",
+        include_str!("../../../data/caches/cache_trunk.ron"),
+    ),
+    (
+        "cache_locker",
+        include_str!("../../../data/caches/cache_locker.ron"),
+    ),
+    (
+        "cache_luggage",
+        include_str!("../../../data/caches/cache_luggage.ron"),
     ),
 ];
 
@@ -261,6 +330,96 @@ pub fn place(
         }
     }
     out
+}
+
+/// One prop of a world, for [`place_on_props`]: its species id, its base on
+/// the ground (scene coordinates) and its yaw.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PropSite {
+    /// Species id in `data/foliage.ron`.
+    pub species: String,
+    /// Its base.
+    pub pos: Vec3,
+    /// Yaw, radians.
+    pub yaw: f32,
+}
+
+/// Places the containers on a world's props ([`CachesDef::props`]): each
+/// prop of a listed species (each of its lists, in order), between the settlement's safe radius and the
+/// areas' farthest, gets its spots by its chance, with its distance's tier.
+/// Pure, with a seed stream of its own, so the other caches keep their
+/// places and ids.
+pub fn place_on_props(
+    f: &AreasFile,
+    seed: u64,
+    settlement: Vec3,
+    props: &[PropSite],
+    ground: impl Fn(f32, f32) -> Ground,
+) -> Vec<CachePlacement> {
+    let c = &f.caches;
+    let mut g = rng::stream(seed ^ 0x57A1_CAC4_E500_0129, rng::WORLDGEN);
+    let mut out = Vec::new();
+    for (prop, def) in props.iter().flat_map(|p| {
+        c.props
+            .iter()
+            .filter(move |d| d.species == p.species)
+            .map(move |d| (p, d))
+    }) {
+        let Some(k) = c.kinds.iter().position(|k| k.kind == def.kind) else {
+            continue;
+        };
+        // Every listed prop draws its roll and one number a spot.
+        let roll = g.next_u64();
+        let ids: Vec<u64> = def.spots.iter().map(|_| g.next_u64()).collect();
+        let (dx, dz) = (prop.pos.x - settlement.x, prop.pos.z - settlement.z);
+        let d = libm::sqrtf(dx * dx + dz * dz);
+        let tier = f.tier(d);
+        if d < f.safe_radius_m
+            || d > f.max_radius_m
+            || tier < c.kinds[k].min_tier
+            || uniform(roll, 0.0, 1.0) >= def.chance
+        {
+            continue;
+        }
+        let rot = Quat::from_rotation_y(prop.yaw);
+        for (&(x, up, z), id) in def.spots.iter().zip(ids) {
+            let at = prop.pos + rot * Vec3::new(x, 0.0, z);
+            let gr = ground(at.x, at.z);
+            if gr.wet {
+                continue;
+            }
+            out.push(CachePlacement {
+                id,
+                kind: k,
+                table: format!("{}{}", c.kinds[k].table, f.tiers[tier].loot_suffix),
+                pos: Vec3::new(at.x, gr.height + up, at.z),
+                yaw: prop.yaw + def.yaw_deg.to_radians(),
+                seed: id,
+                tier,
+            });
+        }
+    }
+    out
+}
+
+/// The roadside props of `g`'s world ([`fate_world::roadside`]) as
+/// [`PropSite`]s, in the layout's fixed order, in the coordinates of a scene
+/// at the default origin (as [`crate::world_areas::generator_pois`]).
+pub fn generator_props(g: &fate_world::worldgen::Generator) -> Vec<PropSite> {
+    let o = fate_core::WorldOrigin::default();
+    let species = &fate_world::foliage::FoliageParams::builtin().species;
+    fate_world::roadside::layout(g)
+        .cells
+        .values()
+        .flatten()
+        .filter_map(|i| {
+            Some(PropSite {
+                species: species.get(usize::from(i.species))?.id.clone(),
+                pos: o.to_local(i.pos),
+                yaw: i.yaw,
+            })
+        })
+        .collect()
 }
 
 /// A cache in the world: its placement id and kind, for the looted set and
@@ -591,5 +750,59 @@ mod tests {
                 assert!((x.pos - y.pos).length() >= f.caches.min_gap_m - 1e-3);
             }
         }
+    }
+
+    #[test]
+    fn the_props_get_their_containers_by_the_seed_and_nothing_else_moves() {
+        let f = areas();
+        let pois = [Vec3::new(1500.0, 0.0, 200.0)];
+        let a = world_areas::place(f, 5, Vec3::ZERO, &pois, flat);
+        let before = place(f, 5, Vec3::ZERO, &a, &pois, flat);
+        let plane = PropSite {
+            species: "airliner_crashed".into(),
+            pos: Vec3::new(2000.0, 0.0, 300.0),
+            yaw: 0.4,
+        };
+        let props = [
+            PropSite {
+                species: "no_such_prop".into(),
+                pos: Vec3::new(1200.0, 0.0, 0.0),
+                yaw: 0.0,
+            },
+            // Inside the settlement's safe radius: nothing.
+            PropSite {
+                species: "airliner_crashed".into(),
+                pos: Vec3::new(10.0, 0.0, 0.0),
+                yaw: 0.0,
+            },
+            plane.clone(),
+        ];
+        let c1 = place_on_props(f, 5, Vec3::ZERO, &props, flat);
+        let c2 = place_on_props(f, 5, Vec3::ZERO, &props, flat);
+        assert_eq!(c1, c2);
+        // The airliner always has its luggage (chance 1), all of it near it.
+        let luggage = f
+            .caches
+            .kinds
+            .iter()
+            .position(|k| k.kind == CacheKind::Luggage)
+            .unwrap();
+        let def = f
+            .caches
+            .props
+            .iter()
+            .find(|d| d.species == "airliner_crashed")
+            .unwrap();
+        assert_eq!(c1.len(), def.spots.len());
+        for c in &c1 {
+            assert_eq!(c.kind, luggage);
+            assert!(c.table.starts_with("salvage.luggage.t"), "{}", c.table);
+            assert!((c.pos - plane.pos).length() < 30.0);
+            assert!(c.tier >= f.caches.kinds[luggage].min_tier);
+        }
+        let ids: BTreeSet<u64> = before.iter().chain(&c1).map(|c| c.id).collect();
+        assert_eq!(ids.len(), before.len() + c1.len(), "ids are unique");
+        // The other caches are as they were.
+        assert_eq!(before, place(f, 5, Vec3::ZERO, &a, &pois, flat));
     }
 }

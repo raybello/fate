@@ -215,7 +215,13 @@ fn caches_page(root: &Path, f: &AreasFile) -> Result<String, DocsGenError> {
             }
         )
     };
-    let lines: Vec<String> = f.caches.kinds.iter().map(per).collect();
+    let lines: Vec<String> = f
+        .caches
+        .kinds
+        .iter()
+        .filter(|k| k.per_poi > 0 || k.per_area != (0.0, 0.0, 0.0))
+        .map(per)
+        .collect();
     let _ = writeln!(
         out,
         "\nPlacement, {} to {} m from the area or point, at least {} m apart: {}.\n\nRefill: an activity map starts full every run and never refills; a player world refills an emptied cache {:.0} hours after it was emptied, by the server's or the world store's clock.",
@@ -225,6 +231,26 @@ fn caches_page(root: &Path, f: &AreasFile) -> Result<String, DocsGenError> {
         lines.join("; "),
         f.caches.refill_s / 3600.0
     );
+    if !f.caches.props.is_empty() {
+        out.push_str("\nContainers on the world's props (`caches.props`): each prop of the species, between the settlement's safe ring and the farthest area, gets its containers by its chance, with its distance's tier.\n\n| Prop | Container | Chance a prop | Containers | From |\n| --- | --- | --- | --- | --- |\n");
+        for d in &f.caches.props {
+            let min_tier = f
+                .caches
+                .kinds
+                .iter()
+                .find(|k| k.kind == d.kind)
+                .map_or(0, |k| k.min_tier);
+            let _ = writeln!(
+                out,
+                "| `{}` | {} | {:.0} % | {} | {} |",
+                d.species,
+                d.kind.name(),
+                d.chance * 100.0,
+                d.spots.len(),
+                f.tiers[min_tier].name
+            );
+        }
+    }
     Ok(out)
 }
 

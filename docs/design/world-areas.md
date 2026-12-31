@@ -107,6 +107,22 @@ its kind's table for its tier (`salvage.crate.t2` is
 `fate_game::world_caches::place` places them from the seed and the areas,
 so every cache has the same spot and id on the server and every client.
 
+The world's props hold **containers** too: a car trunk on each roadside
+wreck, lockers by abandoned shacks and in demolished buildings and burnt gas
+stations, trunks among a collapsed overpass's cars, and luggage strewn round
+a crashed airliner or a derailed train (with its crates). `caches.props` in
+`data/world_areas.ron` lists them by the prop's species id, with each
+container's spots in the prop's frame and the chance a prop has them;
+`fate_game::world_caches::place_on_props` places them from the seed and the
+props' layout, on a seed stream of their own, so adding one leaves every
+other cache where it was. They are salvage nodes with their own tables
+(`salvage.trunk`, `salvage.locker`, `salvage.luggage`, by tier), rolled by
+the server's store with the same rarities as any cache, and they refill by
+the same rule. With no objective in hand, the nearest one not yet emptied
+within 25 m gets a ring and a marker with its name (`Loot` in
+`data/objective_cues.ron`), and the hint "Stop by it and hold E to open
+it".
+
 --8<-- "reference/generated/world-areas-caches.md"
 
 **Respawn rule (the owner's choice, 2026-12-30).** An activity map is
@@ -164,7 +180,8 @@ hinge; the clients swing it open once the cache has been scavenged:
 Seeds 1 to 3 of the current generator (6.4 km across, centred on the
 settlement). Red: nests; orange: patrols, with their loops; magenta: hot
 zones; a marker's size is its most drones per fill. Small squares are the
-loot caches: crates cyan, vans yellow, supply pods white. White: the settlement
+loot caches: crates cyan, vans yellow, supply pods white, containers on
+props pink. White: the settlement
 and its 300 m safe ring; dashed grey: the tier boundaries at 800, 1,600 and
 2,400 m.
 
@@ -204,6 +221,6 @@ patrol pace. A chase or a leash return runs at full speed.
 | `test.world.leash` | a T1 pack chases a pickup at 40 km/h (slower than a Skitter) and turns back at its 200 m leash |
 | `test.world.patrol` | a patrol walks at least three points of its loop past a parked pickup outside its aggro radius |
 | `test.world.caches` | caches placed from seed; the parked pickup empties a T1 crate (its `salvage.crate.t1` roll lands in the inventory), the looted set records it, and a player world built again with that set spawns it emptied |
-| `world_caches` unit tests | every cache table exists for every tier it appears in; placement is a pure function of the seed with unique ids and spacing; the looted record round-trips through the save for player worlds only; with a fake clock a cache stays empty at 24 h − 1 ms and refills at 24 h, never without a store clock and never in an activity map |
+| `world_caches` unit tests | every cache table exists for every tier it appears in; placement is a pure function of the seed with unique ids and spacing; containers on props are placed from the seed (an unknown species or one inside the safe ring gets none, the crashed airliner always gets its luggage) without moving any other cache; the looted record round-trips through the save for player worlds only; with a fake clock a cache stays empty at 24 h − 1 ms and refills at 24 h, never without a store clock and never in an activity map |
 | `a_crate_empties_and_a_player_world_refills_it_24_hours_later` | a fake store clock: the crate is recorded at its emptied time; loaded 23 h later it is still empty, 24 h later full; in the running world it refills once 24 h pass |
 | `an_activity_map_starts_every_run_full_and_never_refills` | an emptied crate stays empty for the run after a week on the store clock, and the next run starts full |

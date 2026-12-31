@@ -1,0 +1,14 @@
+// A suitcase strewn round a crash site over 2,400 m from the settlement (FATE-128 world
+// loot, part 2: data/world_areas.ron `caches.props`, tier T4): one charge, 2 picks each.
+// Weighted picks only (no fixed lines, no empty picks), so every pick is one
+// drop and the 100k-roll odds check reads it. Solo claims are capped at
+// Uncommon (07a §6). Every number is tunable.
+(
+    version: 1,
+    source: "salvage.luggage.t4",
+    drops: (base: 2, per_drop: 0, max: 2),
+    entries: [
+        (weight: 60, pool: ["mat.polymer", "mat.glass", "mat.copper_wire"], amount: Some((12, 16))),
+        (weight: 40, pool: ["panel.armour_*", "tire.street"], rarity: Some(Weights({Common: 30, Uncommon: 70}))),
+    ],
+)
