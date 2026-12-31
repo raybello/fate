@@ -17,4 +17,9 @@
     sync_m: 96.0,
     // Most farther chunks generated per update, nearest first.
     loads_per_update: 64,
+    // FATE-128: how long a client's update may spend loading far chunks (and
+    // working out new columns' layers), ms, per platform, so streaming never
+    // stalls a frame. Everything physics reads (the synchronous ring) still
+    // loads at once. Headless runs and servers have no budget.
+    client_budget_ms: (native: 3.0, web: 2.0),
 )

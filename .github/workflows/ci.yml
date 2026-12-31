@@ -105,8 +105,15 @@ jobs:
           # because a shard on a busy Mac mini took 17 minutes against 5 on
           # macpro-1 and 8 to 12 on GitHub, and the pools are full by then
           # in most runs; then wasm (listed in no variable today: its size
-          # feeds the perf budget, so it stays on GitHub).
-          JOBS: lint,wasm-threads,physics-bench,shard-1,shard-2,shard-3,shard-4,wasm
+          # feeds the perf budget, so it stays on GitHub). On a pull request
+          # the docs build comes after physics-bench (FATE-159: it moved
+          # here from docs.yml, whose own route job it saves); on main
+          # docs.yml builds and deploys the site on GitHub's runner.
+          JOBS: ${{ github.event_name == 'pull_request' && 'lint,wasm-threads,physics-bench,docs,shard-1,shard-2,shard-3,shard-4,wasm' || 'lint,wasm-threads,physics-bench,shard-1,shard-2,shard-3,shard-4,wasm' }}
+          # Optional: a token that may list the runners (Administration:
+          # read), so the dispatcher counts the online runners itself and
+          # RBPC_SLOTS and MAC_SLOTS are only its fallback.
+          RUNNERS_TOKEN: ${{ secrets.RUNNERS_TOKEN }}
           USE_RBPC: ${{ vars.USE_RBPC }}
           RBPC_JOBS: ${{ vars.RBPC_JOBS }}
           RBPC_SLOTS: ${{ vars.RBPC_SLOTS }}
@@ -309,11 +316,15 @@ jobs:
   test:
     # The required check: branch protection asks for "test (ubuntu-latest)".
     # It passes when every shard passed, or on a documentation-only PR
-    # (FATE-144), and fails if the changes job failed.
+    # (FATE-144), and fails if the changes job failed. It only reads its
+    # needs' results (a second of shell), so for this repository's own code
+    # it runs on the Macs when USE_MAC is "true" instead of queueing for a
+    # hosted runner (FATE-159: it waited 8 to 12 minutes for one); the check
+    # name stays, as branch protection requires. A fork stays on GitHub.
     name: test (ubuntu-latest)
     needs: [changes, test-shard]
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.USE_MAC == 'true' && fromJSON('["self-hosted","macOS","ARM64","fate-mac"]') || 'ubuntu-latest' }}
     steps:
       - name: Every shard passed (or a documentation-only PR)
         run: |
@@ -352,6 +363,21 @@ jobs:
         run: cargo run -p fate-tools -- asset-check --all
       - name: Every asset is credited or in-house (fate-tools credits-check)
         run: cargo run -p fate-tools -- credits-check
+
+  docs:
+    # The docs site on a pull request (FATE-159; it was docs.yml's "docs
+    # build", dispatched by a "docs route" job of its own): docs-gen and
+    # mkdocs build --strict, on the dispatcher's runner for the key "docs".
+    # Not a required check. It runs on a documentation-only PR too, where it
+    # is the check that matters. On main docs.yml builds and deploys the site
+    # with the same steps (.github/actions/docs-build).
+    name: docs build
+    needs: changes
+    if: github.event_name == 'pull_request'
+    runs-on: ${{ github.event.pull_request.head.repo.full_name == github.repository && fromJSON(needs.changes.outputs.runners).docs || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/docs-build
 
   golden:
     # The replays in tests/golden and Mission 1's autoplay (FATE-37: about
@@ -642,8 +668,12 @@ jobs:
         if: always()
         run: rm -rf "${{ runner.temp }}/wasm-threads" "${{ runner.temp }}/wasm-threads-client" dist/threads
 
-  web-isolation:
-    # Optional, not a required check (FATE-65). The hosted web build must be
+  web:
+    # Optional, not a required check. One job for the two headless Chrome
+    # checks (FATE-159: they were two jobs, each with its own hosted runner,
+    # checkout and playwright install, and neither is on the critical path).
+    #
+    # Cross-origin isolation (FATE-65). The hosted web build must be
     # cross-origin isolated, so SharedArrayBuffer works for the threaded build
     # (ADR 0003) and the browser network worker. GitHub Pages sends no
     # COOP/COEP headers, so coi.js and coi-sw.js add them. Headless Chrome
@@ -651,12 +681,19 @@ jobs:
     # the threaded spike from a server that sends no headers, then from one
     # that does (a `_headers` file or Caddy; ADR 0013):
     # scripts/web-coi.mjs. Without a GPU the client draws on SwiftShader.
-    name: web isolation (headless Chrome)
+    #
+    # Sign-in end to end (FATE-99): two browser profiles on one local
+    # SpacetimeDB and the dev identity provider (fate-auth --dev). One links
+    # its anonymous account, the other recovers it; the page stays
+    # cross-origin isolated on every load. scripts/web-sign-in.sh.
+    name: web isolation and sign-in (headless Chrome)
     needs: [changes, wasm, wasm-threads]
     if: ${{ !cancelled() && needs.changes.outputs.code == 'true' && needs.wasm.result == 'success' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
+      - name: Server state under the runner's temp dir
+        run: echo "SPACETIME_STATE=$RUNNER_TEMP/spacetime" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
@@ -667,6 +704,8 @@ jobs:
         with:
           name: fate-threads-spike
           path: site/threads
+      - name: playwright-core
+        run: npm install --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/pw" playwright-core@1.59.1
       - name: Assemble the site (as the docs deploy does)
         run: |
           scripts/web-play-package.sh dist/web site/play
@@ -680,9 +719,8 @@ jobs:
             cases="$cases,quarry"
           fi
           echo "CASES=$cases" >> "$GITHUB_ENV"
-      - name: playwright-core
-        run: npm install --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/pw" playwright-core@1.59.1
       - name: Isolated with no headers (GitHub Pages), then with them
+        timeout-minutes: 20
         env:
           PLAYWRIGHT_DIR: ${{ runner.temp }}/pw
           CHROME: /usr/bin/google-chrome
@@ -690,48 +728,32 @@ jobs:
           echo "### Cross-origin isolation (FATE-65)" >> "$GITHUB_STEP_SUMMARY"
           node scripts/web-coi.mjs --root site --cases "$CASES" | tee web-coi.jsonl
           node scripts/web-coi.mjs --root site --cases "$CASES" --headers | tee -a web-coi.jsonl
+      # Sign-in needs Rust and the SpacetimeDB release (as the spacetime
+      # job); it runs even when the isolation check failed.
+      - uses: ./.github/actions/setup-rust
+        if: ${{ !cancelled() }}
+        with:
+          cache-key: spacetime
+          save: "false"
+      - name: Cache the pinned SpacetimeDB release
+        if: ${{ !cancelled() }}
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/share/spacetime-2.19.0
+          key: spacetimedb-2.19.0-${{ runner.os }}-${{ runner.arch }}
+      - name: Link on one profile, recover on another
+        if: ${{ !cancelled() }}
+        timeout-minutes: 30
+        env:
+          PLAYWRIGHT_DIR: ${{ runner.temp }}/pw
+          CHROME: /usr/bin/google-chrome
+        run: scripts/web-sign-in.sh dist/web | tee web-sign-in.json
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
           name: web-isolation
           path: web-coi.jsonl
           retention-days: 7
-
-  web-sign-in:
-    # Optional, not a required check (FATE-99). Sign-in end to end in
-    # headless Chrome: two browser profiles on one local SpacetimeDB and the
-    # dev identity provider (fate-auth --dev). One links its anonymous
-    # account, the other recovers it; the page stays cross-origin isolated on
-    # every load. scripts/web-sign-in.sh.
-    name: web sign-in (headless Chrome)
-    needs: [changes, wasm]
-    if: ${{ !cancelled() && needs.changes.outputs.code == 'true' && needs.wasm.result == 'success' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - name: Server state under the runner's temp dir
-        run: echo "SPACETIME_STATE=$RUNNER_TEMP/spacetime" >> "$GITHUB_ENV"
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/setup-rust
-        with:
-          cache-key: spacetime
-          save: "false"
-      - name: Cache the pinned SpacetimeDB release
-        uses: actions/cache@v4
-        with:
-          path: ~/.local/share/spacetime-2.19.0
-          key: spacetimedb-2.19.0-${{ runner.os }}-${{ runner.arch }}
-      - uses: actions/download-artifact@v4
-        with:
-          name: fate-client-web
-          path: dist/web
-      - name: playwright-core
-        run: npm install --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/pw" playwright-core@1.59.1
-      - name: Link on one profile, recover on another
-        env:
-          PLAYWRIGHT_DIR: ${{ runner.temp }}/pw
-          CHROME: /usr/bin/google-chrome
-        run: scripts/web-sign-in.sh dist/web | tee web-sign-in.json
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:

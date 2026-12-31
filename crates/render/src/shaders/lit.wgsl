@@ -133,6 +133,9 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     if in.albedo.a < 0.0 && tex.a < -in.albedo.a {
         discard;
     }
+    if in.fade <= -1.0 && !dither_keep(in.clip.xy, in.fade) {
+        discard;
+    }
     return lit_fs(in, front, tex.rgb);
 }
 
@@ -173,6 +176,20 @@ fn fs_cut(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f3
     return lit_fs(in, front, tex);
 }
 
+// A placed structure crossing to its far version, or leaving at its draw
+// distance (FATE-128), as a screen-door dither: `code` −(1 + a) keeps the
+// pixels whose noise is at least a (going out), −(2 + a) those under a
+// (coming in), so the two versions share the pixels exactly. The noise is
+// interleaved gradient noise on the pixel grid.
+fn dither_keep(px: vec2<f32>, code: f32) -> bool {
+    let n = fract(52.9829189 * fract(dot(floor(px), vec2<f32>(0.06711056, 0.00583715))));
+    let c = -code;
+    if c < 2.0 {
+        return n >= c - 1.0;
+    }
+    return n < c - 2.0;
+}
+
 fn lit_fs(in: VsOut, front: bool, tex: vec3<f32>) -> vec4<f32> {
     var albedo = in.albedo.rgb * tex;
     let cell = in.params.z;
@@ -187,7 +204,7 @@ fn lit_fs(in: VsOut, front: bool, tex: vec3<f32>) -> vec4<f32> {
         n = -n;
     }
     albedo = albedo * (1.0 - in.params.w);
-    albedo = mix(albedo, dents.primer.rgb, in.fade);
+    albedo = mix(albedo, dents.primer.rgb, max(in.fade, 0.0));
     var s = Surface(albedo, in.params.x, in.params.y);
     s = apply_decals(in.world, n, s);
     let color = shade(s, n, in.world, in.emissive);

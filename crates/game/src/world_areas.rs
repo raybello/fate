@@ -433,6 +433,20 @@ pub fn worldgen_ground(g: &fate_world::worldgen::Generator) -> impl Fn(f32, f32)
     }
 }
 
+/// A generated world's points of interest: until the road network's sites
+/// land, its prefab placements (the town), one per 200 m.
+pub fn generator_pois(g: &fate_world::worldgen::Generator) -> Vec<Vec3> {
+    let o = fate_core::WorldOrigin::default();
+    let mut out: Vec<Vec3> = Vec::new();
+    for p in g.placements() {
+        let at = o.to_local(p.pos);
+        if out.iter().all(|q| (*q - at).length() > 200.0) {
+            out.push(at);
+        }
+    }
+    out
+}
+
 /// The areas of a generated world: [`place`] with its seed, its settlement
 /// and `pois`.
 pub fn place_in_world(
@@ -453,6 +467,50 @@ pub struct WorldAreas {
     pub areas: Vec<SpawnArea>,
     /// Each area's nest in [`Nests`].
     pub nests: Vec<usize>,
+}
+
+/// The floating-origin shifts already applied to the areas' nests and the
+/// caches.
+#[derive(Resource, Default, Debug, Clone, Copy)]
+struct ShiftsSeen(u32);
+
+/// After a floating-origin shift, moves the area nests (and their patrol
+/// points) and the caches' salvage spots by the same offset, as
+/// [`crate::origin`] does for bodies. Nests without area tuning are left as
+/// they were.
+fn follow_origin(
+    last: Res<crate::origin::LastShift>,
+    mut seen: ResMut<ShiftsSeen>,
+    mut nests: ResMut<Nests>,
+    mut caches: Query<&mut crate::scavenge::SalvageNode, With<crate::world_caches::Cache>>,
+) {
+    if last.count == seen.0 {
+        return;
+    }
+    seen.0 = last.count;
+    let off = last.offset;
+    for n in nests.0.iter_mut() {
+        if let Some(a) = n.area.as_mut() {
+            n.pos -= off;
+            for p in &mut a.patrol {
+                *p -= off;
+            }
+        }
+    }
+    for mut c in &mut caches {
+        c.pos -= off;
+    }
+}
+
+/// Keeps the areas and caches with the floating origin. Call after
+/// [`crate::origin::install`].
+pub fn add_systems(app: &mut fate_core::App) {
+    app.world.init_resource::<ShiftsSeen>();
+    app.fixed.add_systems(
+        follow_origin
+            .after(crate::origin::floating_origin)
+            .in_set(fate_core::FixedPostUpdate),
+    );
 }
 
 /// Adds every area as a Hollow nest. Needs [`crate::ai::install`] first.
