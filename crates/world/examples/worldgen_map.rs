@@ -1,7 +1,7 @@
 //! A top-down map of the generated world around spawn (FATE-28), as a PNG.
 //!
 //! ```text
-//! cargo run --release -p fate-world --example worldgen_map -- <seed> <out.png> [size_m] [px]
+//! cargo run --release -p fate-world --example worldgen_map -- <seed> <out.png> [size_m] [px] [open]
 //! ```
 //!
 //! Colours: plains green and rocky hills grey-brown, shaded by height and
@@ -22,7 +22,12 @@ fn main() {
         .unwrap_or_else(|| format!("worldgen-{seed}.png"));
     let size: f32 = a.get(3).and_then(|s| s.parse().ok()).unwrap_or(4000.0);
     let px: usize = a.get(4).and_then(|s| s.parse().ok()).unwrap_or(1000);
-    let g = Generator::new(seed);
+    // `open` as the fifth argument: the open-world generator (FATE-128).
+    let g = if a.get(5).is_some_and(|s| s == "open") {
+        Generator::open_world(seed)
+    } else {
+        Generator::new(seed)
+    };
     let sea = g.params().sea_level_m;
     let m = size / px as f32;
     let mut img = vec![0u8; px * px * 3];
@@ -40,10 +45,16 @@ fn main() {
             let mut rgb: [f32; 3] = match c.biome {
                 Biome::Plains => [0.42 + 0.25 * lift, 0.62 + 0.15 * lift, 0.30 + 0.25 * lift],
                 Biome::RockyHills => [0.55 + 0.3 * lift, 0.50 + 0.3 * lift, 0.43 + 0.3 * lift],
+                Biome::Mesa => [0.70 + 0.2 * lift, 0.52 + 0.2 * lift, 0.32 + 0.2 * lift],
             };
+            // Bare rock on steep hill and mesa slopes, as the chunks have it.
+            let slope = (dx * dx + dz * dz).sqrt() / m;
+            if c.biome != Biome::Plains && slope > g.params().surface.rock_slope {
+                rgb = [0.45, 0.43, 0.42];
+            }
             rgb = match c.surface {
                 Material::Asphalt => [0.20, 0.20, 0.22],
-                Material::Dirt => [0.72, 0.55, 0.33],
+                Material::Dirt if c.biome != Biome::Mesa => [0.72, 0.55, 0.33],
                 Material::Rock if c.river > 0.3 => [0.95, 0.55, 0.15],
                 Material::Sand => [0.87, 0.80, 0.58],
                 _ => rgb,
@@ -83,6 +94,20 @@ fn main() {
     for pl in g.placements() {
         let p = pl.pos.chunk.as_vec3() * 16.0 + pl.pos.local;
         dot(p.x, p.z, 2, [255, 255, 255]);
+    }
+    // The open world's roads (FATE-128): asphalt shows from the columns;
+    // tunnels are drawn over in magenta, and the points of interest in
+    // yellow.
+    if let Some(net) = g.roads() {
+        for road in &net.roads {
+            for q in road.points.iter().filter(|q| q.tunnel) {
+                dot(q.pos.x, q.pos.y, 1, [230, 40, 200]);
+            }
+        }
+        for poi in net.pois.iter().skip(2) {
+            dot(poi.x, poi.y, 6, [40, 40, 40]);
+            dot(poi.x, poi.y, 4, [250, 210, 40]);
+        }
     }
     let s = g.settlement();
     let sp = s.chunk.as_vec3() * 16.0 + s.local;

@@ -70,6 +70,55 @@ pub fn perlin2(x: f32, z: f32, seed: u32) -> f32 {
     (a + (b - a) * v) * 1.414
 }
 
+/// [`perlin2`] and its gradient `(d/dx, d/dz)`, in noise units per unit of
+/// `x` and `z` (FATE-128: the erosion-like fBm needs the slope).
+pub fn perlin2_d(x: f32, z: f32, seed: u32) -> (f32, f32, f32) {
+    let (fx, fz) = (x.floor(), z.floor());
+    let (ix, iz) = (fx as i32, fz as i32);
+    let (dx, dz) = (x - fx, z - fz);
+    let gr = |i: i32, k: i32| GRADS[(hash2(ix + i, iz + k, seed) & 7) as usize];
+    let (g00, g10, g01, g11) = (gr(0, 0), gr(1, 0), gr(0, 1), gr(1, 1));
+    let n00 = g00.0 * dx + g00.1 * dz;
+    let n10 = g10.0 * (dx - 1.0) + g10.1 * dz;
+    let n01 = g01.0 * dx + g01.1 * (dz - 1.0);
+    let n11 = g11.0 * (dx - 1.0) + g11.1 * (dz - 1.0);
+    let (u, v) = (fade(dx), fade(dz));
+    let du = 30.0 * dx * dx * (dx - 1.0) * (dx - 1.0);
+    let dv = 30.0 * dz * dz * (dz - 1.0) * (dz - 1.0);
+    let a = n00 + (n10 - n00) * u;
+    let b = n01 + (n11 - n01) * u;
+    let da_x = g00.0 + (g10.0 - g00.0) * u + (n10 - n00) * du;
+    let db_x = g01.0 + (g11.0 - g01.0) * u + (n11 - n01) * du;
+    let da_z = g00.1 + (g10.1 - g00.1) * u;
+    let db_z = g01.1 + (g11.1 - g01.1) * u;
+    let k = 1.414;
+    (
+        (a + (b - a) * v) * k,
+        (da_x + (db_x - da_x) * v) * k,
+        (da_z + (db_z - da_z) * v + (b - a) * dv) * k,
+    )
+}
+
+/// Erosion-like fBm (FATE-128): each octave is damped by the slope the
+/// coarser octaves have built up so far, `1 / (1 + erosion · |∇|²)`, so
+/// detail gathers on crests and gentle ground while steep flanks stay
+/// smooth, like ground worn by water. A fixed number of octaves, plain
+/// arithmetic: the same bits on every platform. Roughly [−1, 1].
+pub fn eroded2(x: f32, z: f32, scale: f32, octaves: u32, erosion: f32, seed: u32) -> f32 {
+    let (mut sum, mut amp, mut norm, mut f) = (0.0, 1.0, 0.0, 1.0 / scale);
+    let (mut gx, mut gz) = (0.0f32, 0.0f32);
+    for o in 0..octaves {
+        let (n, nx, nz) = perlin2_d(x * f, z * f, seed.wrapping_add(o.wrapping_mul(151)));
+        gx += amp * nx;
+        gz += amp * nz;
+        sum += amp * n / (1.0 + erosion * (gx * gx + gz * gz));
+        norm += amp;
+        amp *= 0.5;
+        f *= 2.0;
+    }
+    sum / norm
+}
+
 /// Fractal sum of `octaves` of [`perlin2`] at `1 / scale`, lacunarity 2,
 /// gain 0.5, normalised to roughly [−1, 1].
 pub fn fbm2(x: f32, z: f32, scale: f32, octaves: u32, seed: u32) -> f32 {
@@ -139,5 +188,31 @@ mod tests {
             hi = hi.max(v);
         }
         assert!(lo < -0.4 && hi > 0.4, "{lo}..{hi}");
+    }
+
+    #[test]
+    fn perlin_gradient_matches_finite_differences() {
+        for i in 0..500 {
+            let (x, z) = (i as f32 * 0.137 + 0.01, i as f32 * 0.071 - 3.3);
+            let (n, nx, nz) = perlin2_d(x, z, 9);
+            assert_eq!(n, perlin2(x, z, 9));
+            let e = 1e-3;
+            let fx = (perlin2(x + e, z, 9) - perlin2(x - e, z, 9)) / (2.0 * e);
+            let fz = (perlin2(x, z + e, 9) - perlin2(x, z - e, 9)) / (2.0 * e);
+            assert!(
+                (nx - fx).abs() < 0.02 && (nz - fz).abs() < 0.02,
+                "{nx} {fx} {nz} {fz}"
+            );
+        }
+    }
+
+    #[test]
+    fn eroded_is_bounded_and_deterministic() {
+        for i in 0..2000 {
+            let (x, z) = (i as f32 * 41.0, i as f32 * -17.0);
+            let v = eroded2(x, z, 1400.0, 6, 1.0, 5);
+            assert!((-1.2..=1.2).contains(&v), "{v}");
+            assert_eq!(v, eroded2(x, z, 1400.0, 6, 1.0, 5));
+        }
     }
 }

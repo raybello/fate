@@ -1,5 +1,5 @@
-//! The activity server binary. For now its players are bots in its own
-//! process (FATE-56); the network arrives with FATE-54 and FATE-55.
+//! The activity server binary. Its players are bots in its own process
+//! (FATE-56), or real clients with `--listen` (FATE-57).
 //!
 //! ```text
 //! fate-server-activity --activity server.yard30 --ticks 3600             # paced at 60 Hz
@@ -26,6 +26,7 @@ use fate_meta_spacetime::{ServerKey, SpacetimeStore};
 use fate_server_activity::door::Door;
 use fate_server_activity::loopback::BotLink;
 use fate_server_activity::report::{self, Delivery, SignedReport};
+use fate_server_activity::summary::{self, Summary};
 use fate_server_activity::{ActivityServer, clock, metrics, upload, version_line};
 use serde::Serialize;
 
@@ -78,7 +79,8 @@ struct Cli {
     record: Option<PathBuf>,
     /// Host real players (FATE-57): WebTransport on this address, the
     /// WebSocket fallback on the next port. Combine with `--bots N` to fill
-    /// `N` slots with scripted bots alongside real clients.
+    /// `N` slots with scripted bots alongside real clients. Only players with
+    /// a join token for --match-id get in; without that flag, anyone does.
     #[arg(long, value_name = "ADDR")]
     listen: Option<std::net::SocketAddr>,
     /// TLS certificate for --listen (PEM; tools/dev/certs.sh makes a dev
@@ -129,6 +131,8 @@ struct Report {
     replicas: usize,
     parts_damaged: usize,
     parts_lost: usize,
+    /// What each player did, best first: a playtest's balance table.
+    standings: Vec<summary::PlayerLine>,
     /// What happened to the match report: delivered, spooled, refused or
     /// none (FATE-61).
     match_report: String,
@@ -199,13 +203,13 @@ fn run(cli: &Cli) -> Result<()> {
     if let Some(n) = cli.players {
         server.expect_players(n);
     }
-    if let (Some(id), Some(key)) = (cli.match_id, &cli.orchestrator_key) {
-        // The transport takes the door once the server is on it (FATE-55);
-        // until then this only refuses a bad key before the match is
-        // announced.
-        Door::new(id, key, def.teams > 0).context("--orchestrator-key")?;
-        tracing::info!(match_id = id, "waiting for players with join tokens");
-    }
+    let door = match (cli.match_id, &cli.orchestrator_key) {
+        (Some(id), Some(key)) => {
+            tracing::info!(match_id = id, "waiting for players with join tokens");
+            Some(Door::new(id, key, def.teams > 0).context("--orchestrator-key")?)
+        }
+        _ => None,
+    };
     if cli.record.is_some() && def.min_players > 0 {
         let config = fate_core::hash::state_hash(format!("{def:?}").as_bytes());
         server.record_match(cli.match_id.unwrap_or(0), &def.id, config);
@@ -221,7 +225,11 @@ fn run(cli: &Cli) -> Result<()> {
         server.times.keep_log();
     }
     if let Some(addr) = cli.listen {
-        listen(cli, &mut server, addr, ticks)?;
+        let dropped = listen(cli, &mut server, addr, door, ticks)?;
+        let sent = send_report(cli, &server);
+        eprintln!("match report: {sent}");
+        let summary = Summary::new(&server, &cli.activity, cli.seed, dropped, sent);
+        println!("{}", serde_json::to_string_pretty(&summary)?);
         // A network match is recorded and uploaded like a bot match (FATE-64).
         let (_, upload) = record(cli, server)?;
         eprintln!("replay upload: {upload}");
@@ -294,6 +302,7 @@ fn run(cli: &Cli) -> Result<()> {
             .filter(|p| p.attached && p.health < 1.0)
             .count(),
         parts_lost: parts.iter().filter(|p| !p.attached).count(),
+        standings: summary::players(&server),
         match_report: String::new(),
         replay_bytes: 0,
         replay_upload: String::new(),
@@ -381,22 +390,35 @@ fn record(cli: &Cli, server: ActivityServer) -> Result<(usize, String)> {
     Ok((size, upload))
 }
 
-/// Hosts real players over the network until the match closes (FATE-57).
+/// Hosts real players over the network until the match closes (FATE-57), and
+/// returns the ticks it dropped.
 fn listen(
     cli: &Cli,
     server: &mut ActivityServer,
     addr: std::net::SocketAddr,
+    door: Option<Door>,
     ticks: u32,
-) -> Result<()> {
+) -> Result<u32> {
     use fate_server_activity::netlink::NetLink;
     let identity = match (&cli.cert, &cli.cert_key) {
         (Some(c), Some(k)) => Some(fate_transport::native::load_identity(c, k)?),
         _ => None,
     };
-    let ws = std::net::SocketAddr::new(addr.ip(), addr.port() + 1);
+    // Any free port for both when the port is 0.
+    let ws_port = match addr.port() {
+        0 => 0,
+        p => p
+            .checked_add(1)
+            .context("--listen needs a port below 65535")?,
+    };
+    let ws = std::net::SocketAddr::new(addr.ip(), ws_port);
     let mut link = NetLink::listen(addr, Some(ws), identity).context("listening")?;
     link.activity = cli.activity.clone();
     link.seed = cli.seed;
+    match door {
+        Some(d) => link.set_door(d),
+        None => tracing::warn!("no --match-id: anyone who reaches this address can play"),
+    }
     let t = link.transport();
     eprintln!(
         "listening: WebTransport https://{}/play, WebSocket ws://{}/play-ws, certificate SHA-256 {}",
@@ -415,7 +437,9 @@ fn listen(
         )
         .context("no such activity")?;
         let mut hybrid = HybridLink { bots, net: link };
-        clock::run_realtime(server, &mut hybrid, ticks)
+        let dropped = clock::run_realtime(server, &mut hybrid, ticks);
+        link = hybrid.net;
+        dropped
     } else {
         clock::run_realtime(server, &mut link, ticks)
     };
@@ -424,7 +448,8 @@ fn listen(
         server.phase(),
         dropped
     );
-    Ok(())
+    link.close("match over");
+    Ok(dropped)
 }
 
 /// Drives `bots` scripted slots alongside real clients over `net`.

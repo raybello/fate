@@ -132,4 +132,80 @@
         entrance_scale_m: 120.0,
         entrance_threshold: 0.2,
     ),
+    // Layer 8 (FATE-128): open-world shaping. Only worlds made with
+    // `Generator::open_world` (the world.sandbox scenario, and later the open
+    // world) get it; mission worlds keep their ground and their goldens. All
+    // of it fades out near the route as mountains do.
+    open_world: (
+        // Eroded uplands: erosion-like fBm (each octave damped by the slope
+        // the coarser ones built), squared so peaks are rarer than valleys.
+        // `amplitude_m` in full rocky hills, `plains_share` of it on plains.
+        uplands: (
+            scale_m: 1400.0,
+            octaves: 6,
+            amplitude_m: 70.0,
+            plains_share: 0.35,
+            erosion: 1.0,
+        ),
+        // Broad valleys along the river field, so rivers run in valley
+        // floors: `width` in river-field units (rivers are 0.004), at most
+        // `depth_m` deep and never more than `relief_share` of the hills.
+        valleys: (
+            width: 0.08,
+            depth_m: 24.0,
+            relief_share: 0.8,
+        ),
+        // Mesa regions: terraces `terrace_m` high (risers `riser` of each
+        // step) and flat-topped plateaus `height_m` up on cliffs where the
+        // outline field passes `shape_threshold` (over `cliff`).
+        mesas: (
+            region_scale_m: 3000.0,
+            region_from: 0.15,
+            region_full: 0.35,
+            shape_scale_m: 500.0,
+            shape_threshold: 0.1,
+            cliff: 0.05,
+            height_m: 30.0,
+            terrace_m: 6.0,
+            riser: 0.3,
+        ),
+        // The road network (FATE-128): `pois` seeded sites joined to the town
+        // and the settlement by a spanning tree plus `extra_links`, each road
+        // found by A* on a `grid_m` grid (step cost × (1 + slope_cost ×
+        // grade²), water × (1 + water_cost)), smoothed, and cut and filled to
+        // at most `max_grade`. Where the cut is deeper than `tunnel_depth_m`
+        // for `tunnel_min_m`, it becomes a tunnel through the hill; steps
+        // steeper than `steep_grade` cost `steep_cost` times more, and a link
+        // that would need a tunnel longer than `tunnel_max_m` is left out.
+        roads: (
+            pois: 5,
+            poi_min_m: 900.0,
+            poi_max_m: 2600.0,
+            poi_gap_m: 800.0,
+            poi_route_clear_m: 250.0,
+            extra_links: 1,
+            grid_m: 32.0,
+            search_margin_m: 600.0,
+            slope_cost: 60.0,
+            water_cost: 4.0,
+            steep_grade: 0.22,
+            steep_cost: 12.0,
+            smooth_passes: 3,
+            step_m: 8.0,
+            profile_window_m: 64.0,
+            max_grade: 0.09,
+            width_m: 8.0,
+            shoulder_m: 1.5,
+            blend_m: 16.0,
+            tunnel_depth_m: 9.0,
+            tunnel_min_m: 40.0,
+            tunnel_max_m: 360.0,
+            tunnel_width_m: 9.0,
+            tunnel_wall_m: 3.5,
+            tunnel_height_m: 6.5,
+            // No caves within this of a road, so no cave roof gives way under
+            // the asphalt.
+            cave_clear_m: 16.0,
+        ),
+    ),
 )

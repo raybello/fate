@@ -37,6 +37,8 @@ pub mod garage_roster;
 pub mod garage_view;
 #[path = "map_view.rs"]
 pub mod map_view;
+#[path = "online.rs"]
+pub mod online;
 #[path = "persist.rs"]
 pub mod persist;
 #[path = "showcase.rs"]
@@ -785,6 +787,7 @@ pub struct Demo {
     /// tread nodes were drawn (for the tread capture's cost comparison).
     pub(crate) draw_treads: bool,
     scenario: String,
+    pub(crate) lighting_clock: Option<fate_render::day_night::Clock>,
     /// The save, the solo store and the world store (FATE-136).
     persist: persist::ClientPersist,
     frame_ms: f64,
@@ -882,6 +885,12 @@ pub struct NetSession {
 }
 
 impl NetSession {
+    /// The server closed the link: the match is over, or the player was
+    /// let go.
+    pub fn is_closed(&self) -> bool {
+        self.closed.is_some()
+    }
+
     /// A session for a scene with `players` slots over `link`.
     pub fn new(players: usize, link: Box<dyn fate_transport::Transport>) -> Self {
         Self {
@@ -1173,9 +1182,12 @@ impl SceneLoad {
     /// Scene `id`; [`Demo::with_mode`] says what the others mean.
     #[cfg(target_arch = "wasm32")]
     pub fn new(id: &str, seed: u64, play: bool) -> Result<Self, String> {
+        // A registered scenario with one of these prefixes (`world.sandbox`,
+        // FATE-128) loads as a scenario.
         let other = ["terrain.", "world.", "vfx."]
             .iter()
-            .any(|p| id.starts_with(p));
+            .any(|p| id.starts_with(p))
+            && fate_game::scenarios::make(id).is_none();
         if other || id == "render.showcase" {
             return Ok(Self::at(id, seed, play, LoadStage::Other));
         }
@@ -1500,6 +1512,7 @@ impl SceneLoad {
             focus: chase_scene.then_some(focus).flatten(),
             draw_treads: true,
             scenario: id.to_string(),
+            lighting_clock: (id == "world.sandbox").then(Default::default),
             persist: persist::ClientPersist::new(id),
             frame_ms: 16.7,
             aim: fate_core::Vec3::NEG_Z,
@@ -1543,6 +1556,14 @@ impl SceneLoad {
 }
 
 impl Demo {
+    /// Applies an explicit launch override. Online sessions use time sync.
+    pub fn set_time(&mut self, option: fate_render::day_night::TimeOption) {
+        self.lighting_clock = match option {
+            fate_render::day_night::TimeOption::Preset(_) => None,
+            fate_render::day_night::TimeOption::Clock(clock) => Some(clock),
+        };
+    }
+
     /// Builds scenario `id` with `seed` and uploads its meshes to `r`.
     pub fn new(r: &mut Renderer, id: &str, seed: u64) -> Result<Self, String> {
         Self::with_mode(r, id, seed, false)
@@ -1560,6 +1581,7 @@ impl Demo {
             focus: None,
             draw_treads: true,
             scenario: id.to_string(),
+            lighting_clock: (id == "world.sandbox").then(Default::default),
             persist: persist::ClientPersist::new(id),
             frame_ms: 16.7,
             aim: fate_core::Vec3::NEG_Z,
@@ -1605,7 +1627,11 @@ impl Demo {
     /// Like [`Demo::new`]; with `play`, the player's input drives the
     /// scenario instead of its script, and is recorded (FATE-38).
     pub fn with_mode(r: &mut Renderer, id: &str, seed: u64, play: bool) -> Result<Self, String> {
-        if id.starts_with("terrain.") || id.starts_with("world.") {
+        // The client's own terrain views; a registered scenario of the same
+        // prefix (`world.sandbox`, FATE-128) plays as a scenario.
+        if (id.starts_with("terrain.") || id.starts_with("world."))
+            && fate_game::scenarios::make(id).is_none()
+        {
             return Self::terrain(r, id, seed);
         }
         if id == "render.showcase" {
@@ -1639,6 +1665,7 @@ impl Demo {
                 focus: None,
                 draw_treads: true,
                 scenario: id.to_string(),
+                lighting_clock: (id == "world.sandbox").then(Default::default),
                 persist: persist::ClientPersist::new(id),
                 frame_ms: 16.7,
                 aim: fate_core::Vec3::NEG_Z,
@@ -1754,6 +1781,7 @@ impl Demo {
             focus: None,
             draw_treads: true,
             scenario: id.to_string(),
+            lighting_clock: (id == "world.sandbox").then(Default::default),
             persist: persist::ClientPersist::new(id),
             frame_ms: 16.7,
             aim: fate_core::Vec3::NEG_Z,
@@ -1939,6 +1967,8 @@ impl Demo {
         if let Some(slot) = slot {
             self.app.world.insert_resource(slot);
         }
+        // The match's cues are the other vehicles (FATE-60).
+        self.cues.own_vehicle = net.play.own_entity();
         if let Some(e) = net.play.own_entity()
             && let Some(v) = self
                 .app
@@ -3527,6 +3557,16 @@ impl Demo {
             }
         }
         drop(p);
+        let hour = if let Some(net) = &self.net {
+            Some(fate_render::day_night::Clock::server_hour(
+                net.play.overlay().server_tick,
+            ))
+        } else {
+            self.lighting_clock.as_mut().map(|clock| clock.advance(dt))
+        };
+        if let Some(hour) = hour {
+            r.lighting = fate_render::day_night::sample(hour);
+        }
         let p = phase("save_meta");
         self.persist.autosave(&mut self.app, dt);
         // The store answers this frame's requests; the replies arrive at the
@@ -3774,6 +3814,11 @@ impl Demo {
         drop(p);
         let _p = phase("draw_list");
         let mut f = r.begin_frame(&cam);
+        if r.lighting.headlight > 0.0
+            && let Some(pose) = root.and_then(|e| shown(&self.app.world, e))
+        {
+            fate_render::day_night::headlight(&mut f, pose.pos, pose.rot, r.lighting.headlight);
+        }
         // Post-process effects events asked for (FATE-49): the impact frame
         // over the screen at the event's point (an explosion, a heavy hit).
         {

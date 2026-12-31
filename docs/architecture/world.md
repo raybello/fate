@@ -103,6 +103,15 @@ Loading a chunk generates it and replays every edit, so an evicted and reloaded 
 
 `WorldData::sample(p)` interpolates the finest loaded chunk containing `p` trilinearly and returns the material of the solid sample nearest the surface among the eight around `p`, which is what a wheel resting on the ground reads.
 
+**The simulation reads the authoritative field (FATE-128).** What `sample` returns depends on which chunks are loaded, and that depends on where the players and cameras are: a server, each client and each view load different sets. So simulation code reads with `WorldData::sample_exact(p)` instead. It interpolates the LOD 0 chunk the same way: the loaded one when residency has it, else the one `WorldData::build` makes (the generator plus every edit), kept in a 16-chunk cache until an edit touches it (`lod0_chunks`). A spawn height 500 m from every player (`mission::ground_y`), a parked excavator's footing (`excavator::ground_y`), a blast's depth, a channel's progress, a quarry face and a tyre's surface all read it. `tests/sample_exact.rs` checks that the same queries give the same answers with nothing loaded, with the game's rings loaded, and with every LOD 0 chunk loaded, before and after a dig. `sample` stays for the renderer and tools.
+
+| Query | Reads | Same on every machine |
+| --- | --- | --- |
+| `sample` | the finest loaded chunk (LOD 0, 1, 2…) | only where LOD 0 is loaded |
+| `sample_exact` | LOD 0: loaded, else built on demand | always |
+
+A miss costs one chunk build. In the worst case, a cave district (`--example sample_exact_bench`, seed 1, 48 chunks on an empty world): **native 1.09 ms median and 1.20 ms max; wasm32 under Node WASI 1.99 ms median and 2.90 ms max**. A hit costs under 1 µs. Misses happen only for queries far from every player (spawns, a parked excavator), once per chunk until an edit touches it.
+
 `WorldData::mined_yield(edit)` says what a `Remove` would dig out, without changing anything:
 
 $$ m_k = \sum_{\text{materials } j} \rho_j \, V_j \, f_{j \to k}, \qquad V_j = \left(\tfrac{h}{4}\right)^3 \cdot \#\{\text{sub-points solid before and inside the brush}\} $$
@@ -550,6 +559,12 @@ flowchart TB
   L5 --> MAT
   rng --> L7["7 · Caves (version 2)<br/>worms + caverns, 3.5 to 10 m down<br/>away from the route, LOD 0"]
   L7 --> SDF
+  rng --> L8["8 · Open-world shaping (FATE-128)<br/>eroded uplands, valleys, mesas<br/>open worlds only"]
+  L8 --> H
+  L8 --> RD["Roads and tunnels (FATE-128)<br/>A* between sites, cut and fill,<br/>tunnels carved, portals"]
+  RD --> H
+  RD --> SDF
+  RD --> PF
   L6 --> PF[["PrefabPlacement<br/>houses, gas station, wrecks"]]
 ```
 
@@ -685,6 +700,416 @@ flowchart LR
     - **Cave layers load only within 96 m of the player, on top of the cap.** Plane did not say. Beyond 96 m a tunnel can run below the loaded chunks, so looking into an opening from farther away can show a gap at its floor. Memory matters more than that, especially on the web (Tiny, part 5 review).
     - **Old worlds keep their ground.** Plane asked for version gating. A version 1 world never gets caves, even in chunks it never touched, so its saved edits always land where they were made.
 
+### Open-world shaping (FATE-128)
+
+The open world needs more than the missions' rolling plains and ridged hills: hills you climb in low gear, valleys the rivers run down, and mesas with cliffs to drive around. Layer 8 adds them on top of the natural height, before the town, road and settlement blends. It is on only for a generator made with `Generator::open_world(seed)`, which the [`world.sandbox`](#the-sandbox-scene) scene uses. Mission worlds (`Generator::new`) never run it, so their chunks, goldens and visual references stay as they were. Every number is in `data/worldgen.ron` `open_world`.
+
+```mermaid
+flowchart LR
+  N["natural height h<br/>(layers 1 to 4)"] --> U["+ eroded uplands<br/>derivative-damped fBm"]
+  U --> V["− valleys<br/>along the river field"]
+  V --> M["mesa regions:<br/>+ plateaus on cliffs,<br/>then terraces"]
+  M --> B["town, road, settlement blends<br/>(unchanged)"]
+  K["route mask K · land mask Λ"] -.-> U
+  K -.-> V
+  K -.-> M
+```
+
+**Eroded uplands.** Plain fBm puts the same detail everywhere, which reads as noise. Erosion-like fBm damps each octave by the slope the coarser octaves have already built:
+
+$$
+E(x,z) = \frac{\sum_{i=0}^{n-1} a_i\, \dfrac{N_i}{1 + \varepsilon\,\lvert \mathbf g_i \rvert^2}}{\sum_i a_i},
+\qquad \mathbf g_i = \sum_{j \le i} a_j \nabla N_j,
+\qquad a_i = 2^{-i}
+$$
+
+where $N_i$ is gradient noise at frequency $2^i/\lambda$ and $\nabla N_i$ its analytic gradient (`noise::perlin2_d`). Steep flanks stay smooth and detail gathers on crests and gentle ground, as on land worn by water. The upland height is $u = A\,\big(\tfrac{E+1}{2}\big)^2\,\big(s_p + (1 - s_p)\,H\big)\,K\,\Lambda$: squared so peaks are rarer than lowland, full height $A$ in rocky hills ($H = 1$), a share $s_p$ of it on plains.
+
+**Valleys.** Rivers follow the zero lines of the river field $r$ (layer 3). A valley is a broad trough along the same lines, so rivers run down valley floors: $v = \big(1 - \operatorname{smoothstep}(0, w_v, r)\big)\,\min\!\big(d_v,\ \sigma\,(u + m)\big)$, where $m$ is the mountain height. A valley never cuts more than a share $\sigma$ of the hills around it, so it does not dig the plains into the sea.
+
+**Mesas.** A 3 km region field picks mesa country (biome `Mesa`: dry dirt over rock, bare rock on slopes). There, a plateau rises $h_p$ where an outline field $q$ passes its threshold $\tau$, over a narrow band $c$ that becomes the cliff, and then the ground steps in terraces of height $t$, each flat for $1 - \rho$ of its rise:
+
+$$
+h' = h + h_p\,\operatorname{smoothstep}(\tau, \tau + c, q),
+\qquad
+T(h') = t\Big(\big\lfloor h'/t \big\rfloor + \operatorname{smoothstep}\big(1 - \rho,\ 1,\ \operatorname{frac}(h'/t)\big)\Big)
+$$
+
+blended in by the region weight. $T$ is continuous, so the ground meshes without cracks, and the signed distance's slope correction $(y - h)/\sqrt{1 + |\nabla h|^2}$ keeps the risers inside the quantisation band.
+
+!!! example "Worked example: a mesa column"
+    Take a column in full mesa country ($K = \Lambda = 1$, region weight 1) on plains ($H = 0$), natural height $h = 30$ m, eroded value $E = 0.2$, river field $r = 0.3$ (no valley, since $0.3 > w_v = 0.08$), outline $q = 0.2$.
+
+    - Uplands: $u = 70 \times 0.6^2 \times 0.35 = 8.8$ m, so the ground is at 38.8 m.
+    - Plateau: $q$ is past $\tau + c = 0.15$, so it rises the full $h_p = 30$ m, to 68.8 m.
+    - Terraces of 6 m: $68.8 / 6 = 11.47$, so 11 whole steps and a fraction of 0.47. That is below $1 - \rho = 0.7$, so the column sits on a flat tread at $6 \times 11 = 66$ m.
+
+    The cliff is where $q$ crosses 0.1 to 0.15: over about 15 m of ground ($c\,\lambda_q / 1.5 \approx 0.05 \times 500 / 1.5$), it climbs 30 m, a slope of 2.
+
+**Where it applies.** Everything in layer 8 is multiplied by the route clearance $K$ and the land mask $\Lambda$, as mountains are. On the town, the road and the settlement pad the ground is bit-identical to a mission world's (`tests/open_world.rs`), and so are the spawn, the settlement and the prefabs.
+
+| Seed | Mission ground | Open-world ground |
+| --- | --- | --- |
+| 1 | ![seed 1, mission generator](../assets/img/world/fate-128-map-mission-1.jpg) | ![seed 1, open world: ochre mesa country with terraces and cliffs east of the town](../assets/img/world/fate-128-map-open-1.jpg) |
+| 2 | | ![seed 2, open world](../assets/img/world/fate-128-map-open-2.jpg) |
+| 3 | | ![seed 3, open world](../assets/img/world/fate-128-map-open-3.jpg) |
+| 26 (the sandbox) | | ![the sandbox seed, open world](../assets/img/world/fate-128-map-open-sandbox.jpg) |
+
+*8 km around spawn, 10 m a pixel: `cargo run --release -p fate-world --example worldgen_map -- <seed> map.png 8000 800 open`. Ochre is mesa country, with dark lines along its cliffs; grey is bare rock on steep slopes.*
+
+**How the ground changes.** Over 8 km around spawn, sampled every 10 m (`--example worldgen_heights -- <seed>`):
+
+| Seed | Land | Mean height, mission → open | Highest | Steep ground | Cliffs |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 90 % | 39.2 → 47.6 m | 146 → 171 m | 0.04 → 1.51 % | 0.00 → 0.59 % |
+| 2 | 86 % | 30.4 → 37.6 m | 145 → 174 m | 0.05 → 1.73 % | 0.00 → 0.64 % |
+| 3 | 86 % | 34.5 → 41.5 m | 145 → 176 m | 0.14 → 2.01 % | 0.00 → 0.68 % |
+| 26 | 82 % | 36.7 → 44.8 m | 147 → 179 m | 0.05 → 2.03 % | 0.00 → 0.75 % |
+
+```vegalite
+{
+ "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+ "description": "Share of land per 10 m height band, seed 1, mission against open world",
+ "width": "container",
+ "height": 200,
+ "data": {
+  "values": [
+   {
+    "band_m": 0,
+    "share": 20.77,
+    "generator": "mission"
+   },
+   {
+    "band_m": 10,
+    "share": 22.61,
+    "generator": "mission"
+   },
+   {
+    "band_m": 20,
+    "share": 14.28,
+    "generator": "mission"
+   },
+   {
+    "band_m": 30,
+    "share": 5.31,
+    "generator": "mission"
+   },
+   {
+    "band_m": 40,
+    "share": 4.34,
+    "generator": "mission"
+   },
+   {
+    "band_m": 50,
+    "share": 4.21,
+    "generator": "mission"
+   },
+   {
+    "band_m": 60,
+    "share": 4.68,
+    "generator": "mission"
+   },
+   {
+    "band_m": 70,
+    "share": 5.06,
+    "generator": "mission"
+   },
+   {
+    "band_m": 80,
+    "share": 5.62,
+    "generator": "mission"
+   },
+   {
+    "band_m": 90,
+    "share": 5.44,
+    "generator": "mission"
+   },
+   {
+    "band_m": 100,
+    "share": 4.29,
+    "generator": "mission"
+   },
+   {
+    "band_m": 110,
+    "share": 2.39,
+    "generator": "mission"
+   },
+   {
+    "band_m": 120,
+    "share": 0.87,
+    "generator": "mission"
+   },
+   {
+    "band_m": 130,
+    "share": 0.11,
+    "generator": "mission"
+   },
+   {
+    "band_m": 140,
+    "share": 0.0,
+    "generator": "mission"
+   },
+   {
+    "band_m": 150,
+    "share": 0.0,
+    "generator": "mission"
+   },
+   {
+    "band_m": 160,
+    "share": 0.0,
+    "generator": "mission"
+   },
+   {
+    "band_m": 170,
+    "share": 0.0,
+    "generator": "mission"
+   },
+   {
+    "band_m": 180,
+    "share": 0.0,
+    "generator": "mission"
+   },
+   {
+    "band_m": 190,
+    "share": 0.0,
+    "generator": "mission"
+   },
+   {
+    "band_m": 0,
+    "share": 15.8,
+    "generator": "open"
+   },
+   {
+    "band_m": 10,
+    "share": 18.08,
+    "generator": "open"
+   },
+   {
+    "band_m": 20,
+    "share": 14.32,
+    "generator": "open"
+   },
+   {
+    "band_m": 30,
+    "share": 8.48,
+    "generator": "open"
+   },
+   {
+    "band_m": 40,
+    "share": 5.98,
+    "generator": "open"
+   },
+   {
+    "band_m": 50,
+    "share": 4.58,
+    "generator": "open"
+   },
+   {
+    "band_m": 60,
+    "share": 3.81,
+    "generator": "open"
+   },
+   {
+    "band_m": 70,
+    "share": 3.95,
+    "generator": "open"
+   },
+   {
+    "band_m": 80,
+    "share": 4.47,
+    "generator": "open"
+   },
+   {
+    "band_m": 90,
+    "share": 4.81,
+    "generator": "open"
+   },
+   {
+    "band_m": 100,
+    "share": 4.91,
+    "generator": "open"
+   },
+   {
+    "band_m": 110,
+    "share": 4.59,
+    "generator": "open"
+   },
+   {
+    "band_m": 120,
+    "share": 3.42,
+    "generator": "open"
+   },
+   {
+    "band_m": 130,
+    "share": 1.87,
+    "generator": "open"
+   },
+   {
+    "band_m": 140,
+    "share": 0.78,
+    "generator": "open"
+   },
+   {
+    "band_m": 150,
+    "share": 0.16,
+    "generator": "open"
+   },
+   {
+    "band_m": 160,
+    "share": 0.01,
+    "generator": "open"
+   },
+   {
+    "band_m": 170,
+    "share": 0.0,
+    "generator": "open"
+   },
+   {
+    "band_m": 180,
+    "share": 0.0,
+    "generator": "open"
+   },
+   {
+    "band_m": 190,
+    "share": 0.0,
+    "generator": "open"
+   }
+  ]
+ },
+ "mark": "bar",
+ "encoding": {
+  "x": {
+   "field": "band_m",
+   "type": "ordinal",
+   "title": "height above sea, m (10 m bands)"
+  },
+  "xOffset": {
+   "field": "generator"
+  },
+  "y": {
+   "field": "share",
+   "type": "quantitative",
+   "title": "share of land, %"
+  },
+  "color": {
+   "field": "generator",
+   "type": "nominal",
+   "title": "generator"
+  }
+ }
+}
+```
+
+*Share of land in each 10 m height band, seed 1. Steep is a slope over `rock_slope` (0.8), where the ground shows rock; a cliff is a slope over 1.5. Slopes are measured over 2 m.*
+
+**Cost.** Layer 8 costs little: per LOD 0 surface chunk of a 256 m square on the first mesa column north-east of spawn, one thread, medians of three alternating runs (`cargo run --release -p fate-world --example open_world_bench -- <seed>`, M-series Mac shared with other builds):
+
+| Seed | Median, mission → open | p95, mission → open | Surface chunks in the square | Chunks residency wants there (cap lifted) |
+| --- | --- | --- | --- | --- |
+| 26 | 0.68 → 0.83 ms | 1.10 → 1.39 ms | 293 → 469 | 2,764 → 3,474 |
+| 1 | 0.62 → 0.67 ms | 0.68 → 0.86 ms | 256 → 257 | 2,321 → 3,013 |
+| 2 | 0.73 → 0.71 ms | 0.94 → 1.22 ms | 451 → 383 | 3,212 → 3,123 |
+| 3 | 0.74 → 0.98 ms | 1.25 → 1.45 ms | 477 → 496 | 4,019 → 4,000 |
+
+All within the 2 ms budget. More relief means more chunk layers per column, so residency wants more chunks in shaped ground, up to about 3,500 against the 3,000 cap. Mission hill country already goes over it (seed 3: 4,019 without shaping), and the least recently wanted far chunks are evicted as before. The fourth terrain level (4 m cells from about 700 m, the next FATE-128 PR) is what brings the far rings back under it.
+
+#### The sandbox scene
+
+`world.sandbox` is the open world to play in: the open-world generator for the seed in `data/world_sandbox.ron` (the runners' default `--seed 1` plays it; any other `--seed N` plays world seed N). The pickup starts on the settlement pad facing away from the town and, in the scripted run, drives off the pad into open ground with a slow weave. The golden `world_sandbox` replays 1,800 ticks of it.
+
+![The pickup drives off the settlement pad over rolling uplands towards terraced mesa country](../assets/img/world/fate-128-sandbox-drive.gif)
+
+*`fate-client-native --scene world.sandbox --frames 1500 --record sandbox.mp4`, seconds 10 to 22, Medium, noon. No foliage yet: trees, grass and rocks come in the foliage PR.*
+
+| Terraced mesa, rock risers | Rolling uplands, terraces on the horizon |
+| --- | --- |
+| ![A terraced mesa beyond a grassy rise, with bare rock on its risers](../assets/img/world/fate-128-sandbox-terraces.jpg) | ![The pickup at 73 km/h on rolling grassland, mesa terraces on the horizon](../assets/img/world/fate-128-sandbox-uplands.jpg) |
+
+![3 km around spawn for the sandbox seed: the town in the middle, the settlement in mesa country to the north-east](../assets/img/world/fate-128-map-sandbox-3km.jpg)
+
+*The sandbox seed, 3 km across, 4 m a pixel. The pickup starts at the red ring and heads away from the town (the white dots).*
+
+??? warning "Differences from Plane (FATE-128)"
+    - **Shaping is a flag, not a new generator version.** Raising `GEN_VERSION` would change every new mission world, and their goldens. Layer 8 is chosen by the world (`Generator::open_world`). Saved player worlds do not record it yet: a world save keeps only the generator version, so open-world saves need a `profile` in `WorldMeta` before player worlds use this generator.
+    - **No hydraulic erosion or simulated rivers.** Erosion is the derivative-damped noise above, a pure function of the position, so a chunk is still generated alone, in under the 2 ms budget, the same on every machine. Rivers stay the noise-line rivers of layer 3; valleys follow them.
+    - **Mesas use the existing materials** (dirt over rock). A dry ochre rock material comes with the biome palettes in the foliage PR.
+
+### Roads and tunnels (FATE-128)
+
+The open world (`Generator::open_world`) has a road network made from the seed: asphalt roads between points of interest, cut into hills and filled across valleys, and tunnels where a cut would be too deep. Everything is voxels: a road is the ground shaped to its profile, and a tunnel is carved out of the hill, so both can still be dug, widened, blasted or filled. Mission worlds have no network. Every number is in `data/worldgen.ron` `open_world.roads`, and the code is in `crates/world/src/roads.rs`.
+
+```mermaid
+flowchart LR
+  S["seed"] --> P["points of interest<br/>town, settlement + 5 sites<br/>900 to 2,600 m out, on dry land"]
+  P --> L["links: pairs nearest first,<br/>kept while they join the network<br/>(+1 for a loop)"]
+  L --> A["A* on a 32 m grid<br/>step = length × (1 + 60·grade²)<br/>× 12 if grade > 0.22, × 5 in water"]
+  A --> C["Chaikin ×3,<br/>points every 8 m"]
+  C --> F["profile: 64 m average,<br/>≤ 9 % grade per chord,<br/>ends pinned"]
+  F --> T{"cut > 9 m<br/>for ≥ 40 m?"}
+  T -->|"yes, ≤ 360 m"| TU["tunnel: road straightened<br/>across each mouth,<br/>portal in the cut"]
+  T -->|"no"| CF["cut and fill"]
+  T -->|"tunnel > 360 m"| X["link dropped,<br/>next pair tried"]
+  TU --> V["voxels"]
+  CF --> V
+```
+
+**Where roads go.** A* searches a 32 m grid of ground heights around the two ends. A step costs its length times $1 + k\,g^2$, where $g$ is its grade and $k$ is `slope_cost` (60). A step steeper than `steep_grade` (0.22) costs `steep_cost` (12) times more again, and a step through water costs `water_cost` (4) times more. So roads follow valleys and contour round hills, and they cross a river only where they must. A link that cannot be built (its ends too far apart in height for the grade, or a tunnel longer than 360 m) is dropped, and the next nearest pair is tried until every site is joined.
+
+**The profile.** The ground heights along the road, every 8 m, are averaged over 64 m, kept within what the grade allows from both pinned ends, and then clamped point to point to `max_grade` (9 %) over each pair's own straight distance. A road never climbs more than 9 % anywhere, and it meets the town edge and the settlement pad at their heights. The column carve then sets the ground to the road's height over the 8 m of asphalt and the 1.5 m shoulders (dirt), and blends back to the natural ground over 16 m. Water stops at the road, as if through a culvert, and caves stay 16 m clear of it, so no cave roof gives way under the asphalt.
+
+!!! example "Worked example: one step of the profile"
+    Two road points 8 m apart along a bend are 7.8 m apart in a straight line. The grade allows $0.09 \times 7.8 = 0.70$ m between them. If the averaged ground puts the second point 1.1 m higher, the forward pass lowers it to 0.70 m above the first, and the road is cut 0.4 m into the slope there. If the ground over the next 60 m stays more than 9 m above the road, those points become a tunnel.
+
+**Tunnels.** Where the cut is deeper than `tunnel_depth_m` (9 m) for at least 40 m, the road goes through the hill. The ground above stays, and each chunk carves the tunnel out of its voxels: a cross-section 9 m wide, walls 3.5 m high, an elliptic arch to 6.5 m, and asphalt on the floor. Open gaps under 40 m between two tunnels join them. The road is made straight across each mouth (3 points either side, easing back to the curve over 3 more), and a **tunnel portal** stands in the open cut there: a weathered concrete section 17.5 m long with a 9.4 m arch, its lamp face looking out. Residency loads the chunk layers down to a tunnel's floor under every column it passes.
+
+| Tunnel portal | In the world |
+| --- | --- |
+| ![The tunnel portal model: a weathered concrete arch section with sodium lamp housings and hazard stripes](../assets/img/world/fate-128-tunnel-portal.jpg) | ![The portal at the head of an open cut, the pickup on the asphalt](../assets/img/world/fate-128-roads-portal.jpg) |
+
+*`assets/props/tunnel_portal/`: Codex concept → TRELLIS.2 → Blender (12,000 triangles, 1024 px textures, three `COL_` hulls) → `fate-tools mesh-opt` (LOD levels of 8,486 and 4,342 triangles). The lamp housings have their own emissive material, `lamp_sodium`, for the night lighting.*
+
+![The pickup drives down the open cut, under the tunnel portal and into the tunnel](../assets/img/world/fate-128-roads-tunnel.gif)
+
+*`fate-client-native --scene test.roads.drive --frames 1800 --record roads.mp4`, seconds 7 to 20, Medium, noon. The tunnel's walls are lit by the sky as the open ground is. Shading inside it comes with the lighting work.*
+
+![Inside the tunnel: rock walls, an arched roof and the asphalt floor](../assets/img/world/fate-128-roads-inside.jpg)
+
+| Seed 26 (the sandbox) | Seed 1 | Seed 2 |
+| --- | --- | --- |
+| ![Seed 26's road network: dark asphalt lines between yellow sites, a short tunnel in magenta](../assets/img/world/fate-128-roads-map-26.jpg) | ![Seed 1's road network](../assets/img/world/fate-128-roads-map-1.jpg) | ![Seed 2's road network](../assets/img/world/fate-128-roads-map-2.jpg) |
+
+*6 km around spawn: `worldgen_map <seed> map.png 6000 1000 open`. Roads are dark grey, tunnels magenta, and the seeded sites yellow.*
+
+| Seed | Build | Sites | Roads | Length | Steepest | Deepest open cut | Highest fill | Tunnels | Portals |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 26 | 29 ms | 7 | 6 | 13.1 km | 9.0 % | 8.9 m | 13.9 m | 64 m | 2 |
+| 1 | 7 ms | 7 | 6 | 8.2 km | 9.0 % | 11.4 m | 25.4 m | none | 0 |
+| 2 | 6 ms | 7 | 6 | 8.3 km | 9.0 % | 8.4 m | 10.0 m | none | 0 |
+| 3 | 13 ms | 7 | 6 | 10.9 km | 9.0 % | 10.0 m | 9.4 m | 48 m, 32 m, 200 m, 336 m, 120 m, 48 m | 11 |
+
+*`cargo run --release -p fate-world --example road_stats`. Build is `Generator::open_world`, roads included, on one thread of an M1 Pro shared with other builds. A deep cut shorter than 40 m stays open, so the deepest open cut can pass 9 m. A tunnel's length counts from its first tunnel point to its last.*
+
+**Cost.** Chunk generation in mesa country with the roads (`open_world_bench`, one thread): seed 26 **0.93 ms** median and 1.47 ms p95 (0.83 and 1.39 ms without roads), seed 3 1.08 and 1.55 ms, all within the 2 ms budget. Each column asks the road lookup (a 64 m grid of segments) for the nearest road.
+
+
+**Tests.** `crates/world/tests/roads.rs` checks, for seeds 26, 1 and 2:
+
+- every road's points are at most 8 m apart and no pair is steeper than 9 %;
+- no tunnel is longer than 360 m;
+- at least three quarters of the sites are joined;
+- the ground is asphalt at the road's height away from the town;
+- inside a tunnel the voxels are air at 0.5 to 5.5 m, paved asphalt on the floor and rock above the arch;
+- after a 4 m crater dug into a tunnel wall and a 3 m one in its roof, the floor is still there and the way across the lane is still open;
+- residency loads down to the tunnel floor.
+
+`crates/game/tests/roads.rs` drives the pickup down every road of the sandbox seed, 13 km in all, with a pure-pursuit autopilot (16 m look-ahead at 15 m/s; 10 m at 10 m/s within 40 m of a tunnel). On every road it reaches the far end, never strays 8 m from the centre line, never rolls past `up.y` 0.5, and no wheel centre goes into the ground. `test.roads.drive` (and its golden) drives the first tunnel road from 200 m before the tunnel. `tests/cross_platform.rs` pins the network and the tunnel chunks natively and on wasm32.
+
+??? warning "Differences from Plane (FATE-128)"
+    - **No bridges.** A river crossing is a fill with the water stopped at the road (a culvert). Real bridges would be structures (prefabs), not voxels; they come later if the owner wants them.
+    - **Grip comes from the surface table**, as on the town's roads: asphalt is `TireSurface::Asphalt` in `data/materials.ron`. There is no separate road grip.
+    - **Tunnel lighting** is the portal's emissive lamps. Light inside the tunnel belongs to the day and night lighting work (fate-128-light).
+    - **One road class.** Every road is two-lane asphalt; dirt tracks and highways are a later step.
+
 ### Parameters
 
 --8<-- "reference/generated/worldgen.md"
@@ -702,14 +1127,29 @@ The `perf` CI job checks `[world] gen_chunk_ms` and `spawn_region_s`. The genera
 
 ## Residency
 
-`Residency::update(world, focus)` keeps the chunks around the focus loaded. The wanted set is a quadtree over chunk columns: start from LOD 2 columns (64 m) within 1,024 m, split a column into four LOD 1 children while its nearest point is within 512 m, and those into LOD 0 children within 256 m. Distance is horizontal. The result tiles the ground with no gaps or overlaps (unit test). Each column loads only the layers that `ChunkSource::surface_layers` says can hold the surface. LOD 0 columns within `sync_m` also load the cave layers under them (`ChunkSource::deep_layers`, [Caves](#caves-fate-133)), outside the cap.
+`Residency::update(world, focus)` keeps the chunks around the focus loaded. The wanted set is a quadtree over chunk columns: start from LOD 3 columns (128 m, 4 m cells) within 1,024 m, split a column into four LOD 2 children while its nearest point is within 704 m, those into LOD 1 children within 512 m, and those into LOD 0 children within 256 m. Every number is in `data/residency.ron`. Distance is horizontal. The result tiles the ground with no gaps or overlaps (unit test). Each column loads only the layers that `ChunkSource::surface_layers` says can hold the surface. LOD 0 columns within `sync_m` also load the cave layers under them (`ChunkSource::deep_layers`, [Caves](#caves-fate-133)), outside the cap.
 
 ![Residency wanted set around the origin: LOD 0 inside 256 m, LOD 1 to 512 m, LOD 2 beyond](../assets/img/world/fate-26-residency.svg)
+
+*The wanted set as FATE-26 drew it, before the fourth level: since FATE-128 the far ring is LOD 3 beyond 704 m.*
+
+**The fourth level (FATE-128).** The far ring used to be drawn as LOD 2 (2 m cells) out to 1,024 m. Through the fog, 2 m cells past about 700 m are finer than the view can show ([ADR 0015](../adr/0015-terra-concepts.md)), so `lod3_from_m` splits the far ring **for drawing**: LOD 2 inside 704 m, LOD 3 beyond. One LOD 3 column replaces four LOD 2 columns, with a quarter of their triangles.
+
+Residency keeps two sets. The **wanted set** is what the simulation loads, counts towards the cap and evicts: LOD 2 out to the far ring, exactly as before the split. The **draw set** (`Residency::drawn`) is the same with the split. Its LOD 3 chunks load as extras once the wanted set is all in, on top of the cap, and residency evicts them itself when they leave the draw set. `WorldData::sample` reads LOD 0 to 2 only (`SIM_MAX_LOD`). So nothing the simulation reads, and no chunk it loads or evicts, depends on the split, and every golden replays as it did (`the_split_leaves_the_simulations_chunks_alone` walks a focus across the world with a small cap and compares the loaded LOD 0 to 2 chunks update by update). The split applies only when `lod3_from_m` lies between the middle and the far ring, so scenes that shrink the rings (`[64, 64, 64]` in the tests) are as they were. Skirts close the seams between levels as they do between the others, and the client's stand-in (`standing_in`) covers a chunk changing level with its coarser parent or finer children until the new mesh is ready.
+
+| Around spawn, cap lifted, drawn | LOD 2 to 1,024 m | LOD 3 from 704 m | Change |
+| --- | --- | --- | --- |
+| Chunks drawn, seeds 1 / 2 / 3 | 2,691 / 2,665 / 2,775 | 2,317 / 2,334 / 2,434 | −14 %, −12 %, −12 % |
+| Far-ring chunks (LOD 2 + 3), seed 1 | 812 | 324 + 114 | −46 % |
+| Far-ring triangles, seed 1 | 1.52 M | 0.63 M + 0.27 M | −41 % |
+| Chunks drawn at the settlement, seed 3 (the hilliest) | 3,689 | 3,219 | −13 % |
+
+*`cargo run --release -p fate-world --example far_lod_stats`. The columns compare what is drawn with and without the split. Triangles are of every drawn chunk's render mesh, not only those in view; the numbers in view are in [ADR 0015](../adr/0015-terra-concepts.md#the-fourth-level-fate-128). Memory goes up a little rather than down: the wanted set still holds its LOD 2 chunks for the simulation, and the LOD 3 extras (about 110 to 180 chunks, 72 KB each) come on top.*
 
 - **The synchronous ring** (FATE-124): every wanted chunk whose column is within `sync_m` (96 m) of the focus loads on every call, whatever the budget. That ring covers everything physics reads: the collider radius (48 m), its free margin (8 m), the neighbour chunks the collider meshes need (32 m) and the refresh distance (4 m), 92 m in all. So the simulation never depends on how fast the rest loads. `tests/terrain_stream.rs` drives flat out with every chunk loaded and with nothing beyond the ring, and gets the same hashes. A probe moving at 140 km/h always has a live collider under it.
 - **The rest** loads nearest first, at most `loads_per_update` (64) per call, and within `far_budget` ms when one is set (the web client uses 4 ms on its own clock). These chunks only feed rendering. `update_sync` loads the ring alone; scenes prime with it, so the first frame does not wait for the 1 km set. FATE-27 and FATE-28 move generation onto the job pool through `WorldData::build` and `insert`.
 - The wanted set is recomputed only when the focus has moved more than 4 m since the last time, or the cap is exceeded. While loads are pending, the same list is worked through. Re-scanning the 1 km set every update while a budgeted loader caught up had cost the web client most of each frame.
-- Chunks that leave the wanted set stay cached. When more than 3,000 are resident, plus the cave layers wanted under the focus (`Residency::limit`), the least recently wanted are evicted (LRU).
+- Chunks that leave the wanted set stay cached. When more than 3,000 (`cap`) are resident, plus the cave layers wanted under the focus (`Residency::limit`), the least recently wanted are evicted (LRU).
 - Every change goes to the world's event stream, drained with `WorldData::drain_events`: `Loaded`, `Dirty` and `Evicted`.
 
 ### Bodies outside the collider ring (FATE-139)

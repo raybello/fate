@@ -12,7 +12,9 @@
     countdown_s: 2.0,
     duration_s: None,
     results_s: 5.0,
-    reconnect_s: 30.0,
+    // Short, so a match everyone left closes soon; a player who drops has 5 s
+    // to come back (FATE-57).
+    reconnect_s: 5.0,
     score: (
         wreck: 1.0,
         to_win: None,

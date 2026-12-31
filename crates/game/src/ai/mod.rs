@@ -346,6 +346,15 @@ pub struct Drone {
     pub pos: Vec3,
     /// Velocity, m/s.
     pub vel: Vec3,
+    /// Hit points it spawned with (its kind's, times its area's
+    /// `hp_mult`).
+    pub hp_max: f32,
+    /// Its home's offset from its nest's centre (a patrol moves the centre
+    /// and keeps the offset).
+    pub offset: Vec3,
+    /// Walking a patrol leg home at this pace, m/s, instead of its top
+    /// speed.
+    pub pace_mps: Option<f32>,
 }
 
 /// Damage or an EMP on a drone, from a weapon or an ability. Read and
@@ -475,6 +484,45 @@ pub struct Nest {
     pub state: NestState,
     /// Times it has refilled (each fill draws a new set).
     pub generation: u32,
+    /// A world area's own tuning (FATE-128, [`crate::world_areas`]);
+    /// `None` keeps the file's nest rules.
+    pub area: Option<AreaTuning>,
+}
+
+/// How a world area's nest differs from the file's nest rules (FATE-128).
+#[derive(Clone, Debug, PartialEq)]
+pub struct AreaTuning {
+    /// Drones per fill, fewest and most.
+    pub count: (u32, u32),
+    /// Its drones see a target this far, m (the file's `sight_m` otherwise).
+    pub aggro_m: f32,
+    /// A drone this far from home gives up its chase and goes home, m.
+    pub leash_m: f32,
+    /// A cleared area refills after this long, s.
+    pub respawn_s: f32,
+    /// Hit points times this.
+    pub hp_mult: f32,
+    /// A patrol's loop of centres (empty: it stays put).
+    pub patrol: Vec<Vec3>,
+    /// Seconds on each patrol point.
+    pub leg_s: f32,
+    /// Walking pace between patrol points, m/s.
+    pub pace_mps: f32,
+    /// A kill claims its kind's loot source plus this (`".t2"`: the
+    /// area tier's table, `enemy.hollow_drone.t2`), when that table exists.
+    pub loot_suffix: Option<String>,
+}
+
+/// The loot source a kill of `def` in nest `area` claims: the area tier's
+/// table when it has one, else the kind's own.
+pub fn kill_source(def: &KindDef, area: Option<&AreaTuning>) -> String {
+    if let Some(s) = area.and_then(|a| a.loot_suffix.as_deref()) {
+        let tiered = format!("{}{s}", def.loot);
+        if crate::loot::table(&tiered).is_some() {
+            return tiered;
+        }
+    }
+    def.loot.clone()
 }
 
 /// Every nest. Worldgen places none yet; scenarios and missions add them.
@@ -490,8 +538,16 @@ impl Nests {
             wasp_share,
             state: NestState::Asleep,
             generation: 0,
+            area: None,
         });
         self.0.len() - 1
+    }
+
+    /// Adds a world area's nest (FATE-128) and returns its index.
+    pub fn add_area(&mut self, pos: Vec3, seed: u64, wasp_share: f32, area: AreaTuning) -> usize {
+        let i = self.add(pos, seed, wasp_share);
+        self.0[i].area = Some(area);
+        i
     }
 }
 
@@ -577,6 +633,9 @@ pub fn spawn_drone(world: &mut World, kind: usize, pos: Vec3, nest: Option<usize
                 body,
                 pos,
                 vel: Vec3::ZERO,
+                hp_max: def.hp,
+                offset: Vec3::ZERO,
+                pace_mps: None,
             },
             SimBody(body),
             BodyShapes {
@@ -890,20 +949,42 @@ fn hollow_tick(
                 .length_squared()
                 .total_cmp(&(b.pos - d.pos).length_squared())
         });
+        // A world area's drones see as far as its aggro radius and give up
+        // past its leash (FATE-128).
+        let area = d
+            .nest
+            .and_then(|n| nests.0.get(n))
+            .and_then(|n| n.area.as_ref());
+        let sight_m = area.map_or(r.senses.sight_m, |a| a.aggro_m);
+        let leash_m = area.map(|a| a.leash_m);
+        let from_home = d.pos - d.home;
         // Drones take turns to look: one ray each per `look_s`.
         let look = (now + d.id).is_multiple_of(look_every);
         let sees = |t: &Target| {
-            look && (t.pos - d.pos).length() <= r.senses.sight_m
+            look && (t.pos - d.pos).length() <= sight_m
                 && !blocked(&p.world, d.pos, t.pos + Vec3::new(0.0, 0.5, 0.0))
         };
         match d.brain {
             HollowBrain::Dormant | HollowBrain::Return => {
-                let by_sight = near.filter(|t| sees(t)).map(|t| t.entity);
+                // Pulled back by its leash, it ignores targets until it is
+                // halfway home.
+                let leashed = d.brain == HollowBrain::Return
+                    && d.pace_mps.is_none()
+                    && leash_m.is_some_and(|l| from_home.length() > 0.5 * l);
+                let by_sight = near.filter(|t| !leashed && sees(t)).map(|t| t.entity);
                 let by_noise = heard
                     .iter()
                     .any(|n| (*n - d.pos).length() <= r.senses.gunfire_m)
                     .then(|| near.map(|t| t.entity))
-                    .flatten();
+                    .flatten()
+                    .filter(|_| !leashed);
+                // An area's homes move with its patrol, so only the ground
+                // distance counts there.
+                let home_d = if area.is_some() {
+                    Vec3::new(from_home.x, 0.0, from_home.z).length()
+                } else {
+                    from_home.length()
+                };
                 if let Some(t) = by_sight.or(by_noise) {
                     d.target = Some(t);
                     d.brain = HollowBrain::Alert;
@@ -912,10 +993,11 @@ fn hollow_tick(
                     if let Some(n) = d.nest {
                         nest_alert.entry(n).or_insert(t);
                     }
-                } else if d.brain == HollowBrain::Return && (d.home - d.pos).length() < 2.0 {
+                } else if d.brain == HollowBrain::Return && home_d < 2.0 {
                     d.brain = HollowBrain::Dormant;
                     d.since = now;
                     d.target = None;
+                    d.pace_mps = None;
                 }
             }
             _ => {
@@ -933,8 +1015,9 @@ fn hollow_tick(
                 }
                 let dist = (t.pos - d.pos).length();
                 let lost = now.saturating_sub(d.seen) >= ticks(r.senses.lose_target_s)
-                    || dist > r.senses.give_up_m;
-                let flee = def.flee_below_hp_frac.is_some_and(|f| d.hp < f * def.hp);
+                    || dist > r.senses.give_up_m
+                    || leash_m.is_some_and(|l| from_home.length() > l);
+                let flee = def.flee_below_hp_frac.is_some_and(|f| d.hp < f * d.hp_max);
                 let next = match d.brain {
                     HollowBrain::Alert if now - d.since >= ticks(r.senses.alert_s) => {
                         HollowBrain::Chase
@@ -971,6 +1054,7 @@ fn hollow_tick(
                     d.since = now;
                     if next == HollowBrain::Return {
                         d.target = None;
+                        d.pace_mps = None;
                     }
                 }
             }
@@ -1114,8 +1198,13 @@ fn hollow_tick(
                 _ => None,
             }
         };
+        // A patrol walks home at its pace; anything else runs.
+        let top = match (d.brain, d.pace_mps) {
+            (HollowBrain::Return, Some(v)) => v.min(def.speed_mps),
+            _ => def.speed_mps,
+        };
         let mut want = match goal {
-            Some(g) => steer::seek(d.pos, g, def.speed_mps),
+            Some(g) => steer::seek(d.pos, g, top),
             None => Vec3::ZERO,
         };
         // Close in on a vehicle gently: within `close_in_m` plus its braking
@@ -1161,7 +1250,9 @@ fn hollow_tick(
             && matches!(def.motion, Motion::Ground)
         {
             let home = d.brain == HollowBrain::Return;
-            s.want(&d, def, want, path.filter(|_| !disabled), home, disabled);
+            // A disabled one brakes and stays.
+            let speed = if disabled { 0.0 } else { top };
+            s.want(&d, def, speed, want, path.filter(|_| !disabled), home);
         }
         wants.push(want);
     }
@@ -1334,7 +1425,11 @@ fn hollow_tick(
             stats.rammed += 1;
         }
         if by.is_some() {
-            *ledger.kills.entry(def.loot.clone()).or_default() += 1;
+            let area = d
+                .nest
+                .and_then(|n| nests.0.get(n))
+                .and_then(|n| n.area.as_ref());
+            *ledger.kills.entry(kill_source(def, area)).or_default() += 1;
         }
         killed.write(HollowKilled { drone: e, by });
         if let Some(n) = d.nest
@@ -1371,7 +1466,7 @@ fn hollow_tick(
     for (i, n) in nests.0.iter_mut().enumerate() {
         match &n.state {
             NestState::Cleared(at) => {
-                if spawn::refilled(&r.spawn, *at, now) {
+                if spawn::nest_refilled(&r.spawn, n, *at, now) {
                     n.state = NestState::Asleep;
                     n.generation += 1;
                 }
@@ -1385,7 +1480,27 @@ fn hollow_tick(
                 let far = players
                     .iter()
                     .all(|p| (*p - n.pos).length() > r.spawn.sleep_beyond_m);
-                if quiet && far {
+                if !(quiet && far) {
+                    // A patrol moves on: every drone at rest walks to the
+                    // next point (FATE-128).
+                    if let Some(a) = n.area.as_ref().filter(|a| !a.patrol.is_empty()) {
+                        let leg = ticks(a.leg_s);
+                        if now.is_multiple_of(leg) {
+                            let at = a.patrol[(now / leg) as usize % a.patrol.len()];
+                            for e in alive {
+                                if let Ok((_, mut d)) = drones.get_mut(*e)
+                                    && matches!(d.brain, HollowBrain::Dormant | HollowBrain::Return)
+                                    && (d.brain == HollowBrain::Dormant || d.pace_mps.is_some())
+                                {
+                                    d.home = at + d.offset;
+                                    d.brain = HollowBrain::Return;
+                                    d.since = now;
+                                    d.pace_mps = Some(a.pace_mps);
+                                }
+                            }
+                        }
+                    }
+                } else {
                     for e in alive {
                         if let Ok((_, d)) = drones.get(*e) {
                             if p.world.body_exists(d.body) {
@@ -1401,12 +1516,21 @@ fn hollow_tick(
                 let plan = spawn::plan_nest(&r.spawn, n, &players, &views.0, room);
                 if let Some(points) = plan {
                     room -= points.len() as u32;
+                    let (centre, hp_mult) = (n.pos, n.area.as_ref().map(|a| a.hp_mult));
                     commands.queue(move |world: &mut World| {
                         let alive: Vec<Entity> = points
                             .iter()
                             .map(|&(kind, at)| {
                                 let at = ground_point(world, at, kind);
-                                spawn_drone(world, kind, at, Some(i))
+                                let e = spawn_drone(world, kind, at, Some(i));
+                                if let Some(m) = hp_mult
+                                    && let Some(mut d) = world.get_mut::<Drone>(e)
+                                {
+                                    d.hp *= m;
+                                    d.hp_max = d.hp;
+                                    d.offset = at - centre;
+                                }
+                                e
                             })
                             .collect();
                         world.resource_mut::<Nests>().0[i].state = NestState::Awake(alive);

@@ -10,7 +10,9 @@
     teams: 0,
     join_wait_s: 30.0,
     countdown_s: 1.0,
-    duration_s: None,
+    // Short: the end-to-end test and dev play go from the queue to the
+    // results in about a minute (FATE-61).
+    duration_s: Some(45.0),
     results_s: 5.0,
     reconnect_s: 30.0,
     score: (
@@ -23,4 +25,11 @@
         deg_per_s: 720.0,
         window_ticks: 12,
     ),
+    // What it reports when it ends (FATE-61): the Scrapyard Brawl table until
+    // the MVP activities have their own (FATE-62), and 100 a wreck.
+    results: Some((
+        loot: "activity.scrapyard_brawl",
+        origin: Some("origin.scrap_born"),
+        contribution_per_point: 100.0,
+    )),
 )
