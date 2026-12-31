@@ -119,6 +119,8 @@ impl Layouts {
                         count: None,
                     },
                     sampler(3, wgpu::SamplerBindingType::Comparison),
+                    texture(4, wgpu::TextureViewDimension::D3),
+                    sampler(5, wgpu::SamplerBindingType::Filtering),
                 ],
             ),
             material: make(

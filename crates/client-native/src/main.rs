@@ -210,6 +210,9 @@ struct Args {
     /// Local cycle playback multiplier for captures.
     #[arg(long)]
     time_speed: Option<f64>,
+    /// Local irradiance quality override (off, low or high).
+    #[arg(long)]
+    gi: Option<String>,
     /// With `--frames`: print per-frame CPU and GPU times and render stats as
     /// JSON lines, then a summary (the frame-time capture).
     #[arg(long)]
@@ -620,6 +623,9 @@ impl Client {
         };
         if let Some(time) = time {
             demo.set_time(time);
+        }
+        if let Some(tier) = self.args.irradiance()? {
+            demo.set_irradiance(tier);
         }
         let path = self.settings_path();
         let saved = std::fs::read_to_string(&path).ok();
@@ -1340,6 +1346,7 @@ impl Client {
         let dir = self.save_dir();
         let seed = self.args.seed;
         let time = self.args.time_option()?;
+        let irradiance = self.args.irradiance()?;
         let Some(r) = self.run.as_mut() else {
             return Ok(());
         };
@@ -1356,6 +1363,9 @@ impl Client {
             Demo::with_mode(&mut r.renderer, scene, seed, play).map_err(anyhow::Error::msg)?;
         if let Some(time) = time {
             demo.set_time(time);
+        }
+        if let Some(tier) = irradiance {
+            demo.set_irradiance(tier);
         }
         demo.show_overlay = !r.ui.show_hud;
         if let Some(m) = &r.mixer {
@@ -1402,6 +1412,9 @@ impl Client {
             return Ok(());
         };
         let mut demo = join_server(&mut r.renderer, args, addr, token)?;
+        if let Some(tier) = args.irradiance()? {
+            demo.set_irradiance(tier);
+        }
         demo.show_overlay = !r.ui.show_hud;
         if let Some(m) = &r.mixer {
             demo.attach_audio(m.clone());
@@ -1428,6 +1441,15 @@ impl Client {
 }
 
 impl Args {
+    fn irradiance(&self) -> Result<Option<fate_render::irradiance::Tier>> {
+        self.gi
+            .as_deref()
+            .map(|value| {
+                fate_render::irradiance::Tier::parse(value).context("--gi must be off, low or high")
+            })
+            .transpose()
+    }
+
     fn time_option(&self) -> Result<Option<TimeOption>> {
         let mut time = match (&self.time, self.time_speed) {
             (None, None) => return Ok(None),

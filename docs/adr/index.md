@@ -23,6 +23,7 @@ get an ADR here, linked from their Plane decision item.
 | [0016](0016-sign-in.md) | Sign-in and account recovery (FATE-99) | Proposed |
 | [0017](0017-match-replays.md) | Match replays check themselves: replay format version 4 (FATE-64) | Proposed |
 | [0018](0018-playtest-public-access.md) | Public access for hosted playtests: a Cloudflare Tunnel and WSS (FATE-67) | Proposed |
+| [0019](0019-irradiance-probes.md) | Local irradiance probes (FATE-128) | Proposed |
 
 To write one, copy [the template](0000-template.md) to `NNNN-short-title.md`
 and add it to the table. The nav picks it up by itself (`docs/adr/.pages`

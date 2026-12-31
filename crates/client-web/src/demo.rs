@@ -793,6 +793,7 @@ pub struct Demo {
     pub(crate) draw_treads: bool,
     scenario: String,
     pub(crate) lighting_clock: Option<fate_render::day_night::Clock>,
+    irradiance: Option<fate_render::irradiance::Grid>,
     /// The save, the solo store and the world store (FATE-136).
     persist: persist::ClientPersist,
     frame_ms: f64,
@@ -1528,6 +1529,11 @@ impl SceneLoad {
             draw_treads: true,
             scenario: id.to_string(),
             lighting_clock: (id == "world.sandbox").then(Default::default),
+            irradiance: fate_render::irradiance::Grid::new(if id == "world.sandbox" {
+                fate_render::irradiance::Tier::sandbox_default(r.backend())
+            } else {
+                fate_render::irradiance::Tier::platform_default()
+            }),
             persist: persist::ClientPersist::new(id),
             frame_ms: 16.7,
             aim: fate_core::Vec3::NEG_Z,
@@ -1581,6 +1587,11 @@ impl Demo {
         };
     }
 
+    /// Sets the quality of the local illumination volume.
+    pub fn set_irradiance(&mut self, tier: fate_render::irradiance::Tier) {
+        self.irradiance = fate_render::irradiance::Grid::new(tier);
+    }
+
     /// Builds scenario `id` with `seed` and uploads its meshes to `r`.
     pub fn new(r: &mut Renderer, id: &str, seed: u64) -> Result<Self, String> {
         Self::with_mode(r, id, seed, false)
@@ -1599,6 +1610,9 @@ impl Demo {
             draw_treads: true,
             scenario: id.to_string(),
             lighting_clock: (id == "world.sandbox").then(Default::default),
+            irradiance: fate_render::irradiance::Grid::new(
+                fate_render::irradiance::Tier::platform_default(),
+            ),
             persist: persist::ClientPersist::new(id),
             frame_ms: 16.7,
             aim: fate_core::Vec3::NEG_Z,
@@ -1685,6 +1699,9 @@ impl Demo {
                 draw_treads: true,
                 scenario: id.to_string(),
                 lighting_clock: (id == "world.sandbox").then(Default::default),
+                irradiance: fate_render::irradiance::Grid::new(
+                    fate_render::irradiance::Tier::platform_default(),
+                ),
                 persist: persist::ClientPersist::new(id),
                 frame_ms: 16.7,
                 aim: fate_core::Vec3::NEG_Z,
@@ -1819,6 +1836,9 @@ impl Demo {
             draw_treads: true,
             scenario: id.to_string(),
             lighting_clock: (id == "world.sandbox").then(Default::default),
+            irradiance: fate_render::irradiance::Grid::new(
+                fate_render::irradiance::Tier::platform_default(),
+            ),
             persist: persist::ClientPersist::new(id),
             frame_ms: 16.7,
             aim: fate_core::Vec3::NEG_Z,
@@ -3907,6 +3927,25 @@ impl Demo {
         drop(p);
         let _p = phase("draw_list");
         let mut f = r.begin_frame(&cam);
+        if let Some(probes) = &mut self.irradiance
+            && let Some(physics) = self.app.world.get_resource::<fate_game::physics::Physics>()
+        {
+            use fate_sim::PhysicsWorld as _;
+            let focus = cam.eye;
+            let filter = fate_sim::QueryFilter {
+                groups: fate_sim::CollisionGroups::new(
+                    fate_sim::groups::ALL,
+                    fate_sim::groups::TERRAIN,
+                ),
+                ..Default::default()
+            };
+            probes.shade(&mut f, focus, origin, |pos, dir, length| {
+                physics
+                    .world
+                    .raycast(pos, dir, length, filter)
+                    .map(|hit| hit.toi)
+            });
+        }
         if r.lighting.headlight > 0.0
             && let Some(pose) = root.and_then(|e| shown(&self.app.world, e))
         {
