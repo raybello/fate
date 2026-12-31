@@ -144,3 +144,159 @@ impl FoliageView {
         }
     }
 }
+
+/// Grass cells built per frame at most (each about 300 generator samples,
+/// 2 to 3 ms).
+const GRASS_CELLS_PER_FRAME: usize = 1;
+
+/// The open world's grass (FATE-128), the client's alone: tufts of crossed
+/// blades near the camera, on grass ground and off the roads, thinned and
+/// faded by the preset, swaying in the wind, gone where a dig reached.
+#[derive(Default)]
+pub struct GrassView {
+    mesh: Option<fate_render::MeshId>,
+    materials: [Option<fate_render::MaterialId>; 3],
+    cells: BTreeMap<FoliageCell, Arc<Vec<fate_world::foliage::GrassTuft>>>,
+    edits_seen: usize,
+    batch: [Vec<Mat4>; 3],
+    /// Tufts drawn last frame.
+    pub drawn: usize,
+}
+
+/// A tuft: nine thin blades, 1 m tall, leaning out from a small clump, each
+/// with both faces (so no back face goes dark) and normals up, so it lights
+/// like the ground under it.
+fn tuft_mesh() -> fate_world::MeshData {
+    let mut m = fate_world::MeshData::default();
+    for k in 0..9u32 {
+        let a = k as f32 * 2.399_963; // the golden angle, so the blades spread
+        let r = 0.04 + 0.11 * ((k * 7) % 9) as f32 / 9.0;
+        let (c, s) = (a.cos(), a.sin());
+        let root = [c * r, 0.0, s * r];
+        let lean = 0.18 + 0.1 * ((k * 5) % 9) as f32 / 9.0;
+        let tip = [
+            c * (r + lean),
+            0.75 + 0.25 * ((k * 4) % 9) as f32 / 9.0,
+            s * (r + lean),
+        ];
+        // The blade's width runs across the lean.
+        let (wx, wz) = (-s * 0.035, c * 0.035);
+        let base = m.positions.len() as u32;
+        for (p, u, v) in [
+            ([root[0] - wx, 0.0, root[2] - wz], 0.0, 1.0),
+            ([root[0] + wx, 0.0, root[2] + wz], 1.0, 1.0),
+            (tip, 0.5, 0.0),
+        ] {
+            m.positions.push(p);
+            m.normals.push([0.0, 1.0, 0.0]);
+            m.uvs.push([u, v]);
+        }
+        m.indices
+            .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 1]);
+    }
+    m
+}
+
+impl GrassView {
+    /// Builds the cells near `eye` (local) and gathers this frame's tufts.
+    pub fn frame(&mut self, r: &mut Renderer, app: &fate_core::App, eye: Vec3) {
+        let Some(foliage) = app.world.get_resource::<Foliage>() else {
+            return;
+        };
+        let preset = GraphicsTable::builtin().preset(r.preset());
+        let (far, density) = (preset.grass_distance_m, preset.grass_density);
+        for b in &mut self.batch {
+            b.clear();
+        }
+        self.drawn = 0;
+        if far <= 0.0 || density <= 0.0 {
+            return;
+        }
+        let gp = &FoliageParams::builtin().grass;
+        if self.mesh.is_none() {
+            self.mesh = Some(r.upload_mesh(&tuft_mesh()));
+            for (slot, c) in self
+                .materials
+                .iter_mut()
+                .zip([gp.plains, gp.hills, gp.mesa])
+            {
+                let mut m = fate_render::MaterialDesc::solid([c.0, c.1, c.2]);
+                m.roughness = 0.9;
+                *slot = Some(r.upload_material(&m));
+            }
+        }
+        // New edits: the cells they touch are placed again.
+        let edits: &[fate_world::Edit] = app
+            .world
+            .get_resource::<fate_game::terrain::Terrain>()
+            .map_or(&[], |t| &t.world.edits);
+        for e in &edits[self.edits_seen.min(edits.len())..] {
+            let at = e.pos.chunk.as_vec3() * fate_core::CHUNK_SIZE + e.pos.local;
+            let ext = e.half_extent();
+            let (x0, z0) = ((at.x - ext.x) / gp.cell_m, (at.z - ext.z) / gp.cell_m);
+            let (x1, z1) = ((at.x + ext.x) / gp.cell_m, (at.z + ext.z) / gp.cell_m);
+            for cz in z0.floor() as i64..=z1.floor() as i64 {
+                for cx in x0.floor() as i64..=x1.floor() as i64 {
+                    self.cells.remove(&(cx, cz));
+                }
+            }
+        }
+        self.edits_seen = edits.len();
+        let origin = *app.world.resource::<WorldOrigin>();
+        let at = origin.to_world(eye);
+        let at = at.chunk.as_vec3() * fate_core::CHUNK_SIZE + at.local;
+        let cell = |v: f32| (v / gp.cell_m).floor() as i64;
+        let mut built = 0;
+        for cz in cell(at.z - far)..=cell(at.z + far) {
+            for cx in cell(at.x - far)..=cell(at.x + far) {
+                let key = (cx, cz);
+                if let std::collections::btree_map::Entry::Vacant(slot) = self.cells.entry(key) {
+                    if built >= GRASS_CELLS_PER_FRAME {
+                        continue;
+                    }
+                    built += 1;
+                    let tufts = fate_world::foliage::grass_cell(&foliage.generator, gp, key, edits);
+                    slot.insert(Arc::new(tufts));
+                }
+                for (i, t) in self.cells[&key].iter().enumerate() {
+                    let d = ((t.pos.x - at.x).powi(2) + (t.pos.z - at.z).powi(2)).sqrt();
+                    if d > far || keep_value(key, i) > density {
+                        continue;
+                    }
+                    // Fade out over the last 30 % by shrinking.
+                    let fade = 1.0 - fate_world::noise::smoothstep(far * 0.7, far, d);
+                    let h = t.height * fade;
+                    let local = origin.to_local(fate_core::WorldPos::new(
+                        fate_world::voxel::I64Vec3::ZERO,
+                        t.pos,
+                    ));
+                    self.batch[t.colour as usize].push(Mat4::from_scale_rotation_translation(
+                        Vec3::new(h, h, h),
+                        Quat::from_rotation_y(t.yaw),
+                        local,
+                    ));
+                    self.drawn += 1;
+                }
+            }
+        }
+        if self.cells.len() > CELL_CACHE {
+            self.cells.clear();
+        }
+    }
+
+    /// Draws this frame's tufts.
+    pub fn draw(&self, f: &mut Frame) {
+        let Some(mesh) = self.mesh else {
+            return;
+        };
+        let sway = FoliageParams::builtin().grass.sway_m;
+        for (k, transforms) in self.batch.iter().enumerate() {
+            let Some(mat) = self.materials[k] else {
+                continue;
+            };
+            for t in transforms {
+                f.draw_foliage(mesh, mat, *t, sway, [1.0; 3]);
+            }
+        }
+    }
+}

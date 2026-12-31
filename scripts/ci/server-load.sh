@@ -37,7 +37,7 @@ else
 fi
 
 python3 - <<'PY'
-import json, os, sys
+import json, os, subprocess, sys
 
 def load(name):
     try:
@@ -92,7 +92,12 @@ def cpu_model():
                 return line.split(":", 1)[1].strip()
     except OSError:
         pass
-    return "unknown CPU"
+    try:
+        # macOS has no /proc.
+        name = subprocess.run(["sysctl", "-n", "machdep.cpu.brand_string"], capture_output=True, text=True).stdout.strip()
+        return name or "unknown CPU"
+    except OSError:
+        return "unknown CPU"
 
 out = [f"## Server load: {new['bots']} bots, {new['ticks']} ticks", "", f"CPU: {cpu_model()}, {os.cpu_count()} logical cores.", "",
        "| | This build | Baseline | Budget (perf-budgets.toml) | |", "| --- | --- | --- | --- | --- |"]

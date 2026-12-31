@@ -165,3 +165,38 @@ fn variants_keep_to_their_own_areas() {
         "{pure} blocks mostly one variant, {mixed} mixed"
     );
 }
+
+#[test]
+fn grass_grows_on_grass_and_keeps_off_roads() {
+    use fate_world::foliage::grass_cell;
+    let p = FoliageParams::builtin();
+    assert!(grass_cell(&Generator::new(1), &p.grass, (3, 3), &[]).is_empty());
+    let g = Generator::open_world(26);
+    let roads = g.roads().expect("roads");
+    let mut n = 0;
+    for cz in -20..-10 {
+        for cx in -5..5 {
+            for t in grass_cell(&g, &p.grass, (cx, cz), &[]) {
+                let col = g.column(t.pos.x, t.pos.z);
+                assert!(matches!(col.surface, Material::Grass | Material::Dirt));
+                if let Some(h) = roads.nearest(Vec2::new(t.pos.x, t.pos.z)) {
+                    assert!(h.dist >= p.grass.road_clear_m);
+                }
+                n += 1;
+            }
+        }
+    }
+    assert!(n > 1000, "only {n} tufts");
+    // A dig takes the tufts it reaches.
+    let cell = (0, -15);
+    let all = grass_cell(&g, &p.grass, cell, &[]);
+    let t = all[all.len() / 2];
+    let dig = Edit::sphere(
+        WorldPos::new(I64Vec3::ZERO, t.pos),
+        1.5,
+        EditOp::Remove,
+        Material::Air,
+    );
+    let left = grass_cell(&g, &p.grass, cell, &[dig]);
+    assert!(left.len() < all.len() && !left.contains(&t));
+}
