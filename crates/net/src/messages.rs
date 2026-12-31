@@ -13,7 +13,8 @@ use crate::entity::NetId;
 /// 3: `Event::WorldState`; 4: `Event::ActivityState`, appended, so every older
 /// event keeps its bytes; 5: `Event::Loadout` and `Event::Notice`, appended
 /// after it; 6: `Event::Spawn` says where the vehicle is, and the world in
-/// `Event::WorldState` names its terrain colliders and soil clumps). Bump it
+/// `Event::WorldState` names its terrain colliders and soil clumps, and its
+/// physics snapshot keeps the joints' pending island edits). Bump it
 /// on any change to the layouts in this crate; the data in `data/net.ron` is
 /// covered by the build hash.
 pub const PROTOCOL_VERSION: u16 = 6;
