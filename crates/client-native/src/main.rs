@@ -64,6 +64,7 @@ mod nav_capture;
 mod orbit_capture;
 mod perf_capture;
 mod pipes_capture;
+mod postfx_capture;
 mod pumps_capture;
 mod quarry_capture;
 mod replay_viewer;
@@ -177,6 +178,14 @@ struct Args {
     /// numbers to this JSON file, then exit (FATE-137).
     #[arg(long, value_name = "JSON")]
     water_gpu: Option<PathBuf>,
+    /// Time the post-processing stack across the busiest scenes and write the
+    /// numbers to this JSON file, then exit.
+    #[arg(long, value_name = "JSON")]
+    postfx_gpu: Option<PathBuf>,
+    /// Capture before/after post-processing stills headless into this folder,
+    /// then exit.
+    #[arg(long, value_name = "DIR")]
+    postfx_capture: Option<PathBuf>,
     /// Draw no water (FATE-137), for before-and-after captures and
     /// frame-time comparisons.
     #[arg(long)]
@@ -1616,6 +1625,26 @@ fn main() -> Result<()> {
             .and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?)))
             .context("--size must be WIDTHxHEIGHT")?;
         return water_capture::gpu(p, size, args.frames.unwrap_or(60));
+    }
+    if let Some(p) = &args.postfx_gpu {
+        let size = args
+            .size
+            .split_once('x')
+            .and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?)))
+            .context("--size must be WIDTHxHEIGHT")?;
+        let preset =
+            PresetId::parse(&args.preset).context("--preset must be low, medium or high")?;
+        return postfx_capture::gpu(p, size, preset, args.frames.unwrap_or(30));
+    }
+    if let Some(dir) = &args.postfx_capture {
+        let size = args
+            .size
+            .split_once('x')
+            .and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?)))
+            .context("--size must be WIDTHxHEIGHT")?;
+        let preset =
+            PresetId::parse(&args.preset).context("--preset must be low, medium or high")?;
+        return postfx_capture::run(dir, size, preset);
     }
     if let Some(dir) = &args.world_capture {
         return world_capture::run(dir);

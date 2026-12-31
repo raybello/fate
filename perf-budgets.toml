@@ -211,6 +211,11 @@ garage_frame_ms = 16.7
 water_ms_metal = 1.0
 water_ratio_lavapipe = { value = 1.2, enforce = false }
 water_draws = 60
+# Post-processing stack (gameplay, 1080p): `fate-client-native --postfx-gpu`
+# across world.sandbox (night), activity.scrapyard_brawl (12 vehicles) and
+# test.m1.autoplay. Desktop reference budget is 1.5 ms; web budget is 2.5 ms.
+post_ms_metal = 1.5
+post_ms_web = { value = 2.5, enforce = false }
 
 [web]
 # Browser client, gzip -9 of the wasm-bindgen output. scripts/ci/wasm-size.sh
