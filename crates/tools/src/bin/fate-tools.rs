@@ -386,8 +386,9 @@ fn mesh_opt_cmd(args: Vec<String>) -> Result<ExitCode> {
     // Each model on its own, a few at a time, reported in order.
     let run = |(glb, class): &(PathBuf, &str)| {
         let budget = b.class(class).max_triangles as u64;
-        let steps = lods.class(class);
-        fate_tools::mesh_opt::optimise_file(glb, Some(budget), &b.mesh_opt, steps, lods)
+        // The class's levels, and a structure's far version (FATE-128).
+        let steps = lods.steps(&glb.to_string_lossy());
+        fate_tools::mesh_opt::optimise_file(glb, Some(budget), &b.mesh_opt, &steps, lods)
     };
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
     let next = std::sync::atomic::AtomicUsize::new(0);

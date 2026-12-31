@@ -68,17 +68,47 @@ struct ResidencyFile {
     cap: usize,
     sync_m: f32,
     loads_per_update: usize,
+    #[serde(default)]
+    client_budget_ms: ClientBudget,
+}
+
+/// A client's streaming budget per platform, ms (FATE-128).
+#[derive(Copy, Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClientBudget {
+    /// Desktop clients.
+    pub native: f32,
+    /// The browser.
+    pub web: f32,
+}
+
+impl Default for ClientBudget {
+    fn default() -> Self {
+        Self {
+            native: 3.0,
+            web: 2.0,
+        }
+    }
+}
+
+/// The clients' streaming budgets from `data/residency.ron` (FATE-128).
+pub fn client_budget() -> ClientBudget {
+    residency_file().client_budget_ms
+}
+
+fn residency_file() -> &'static ResidencyFile {
+    static F: OnceLock<ResidencyFile> = OnceLock::new();
+    F.get_or_init(|| {
+        let f: ResidencyFile = ron::from_str(include_str!("../../../data/residency.ron"))
+            .expect("data/residency.ron is valid");
+        assert_eq!(f.version, 1, "data/residency.ron: unsupported version");
+        f
+    })
 }
 
 impl Default for ResidencyConfig {
     fn default() -> Self {
-        static F: OnceLock<ResidencyFile> = OnceLock::new();
-        let f = F.get_or_init(|| {
-            let f: ResidencyFile = ron::from_str(include_str!("../../../data/residency.ron"))
-                .expect("data/residency.ron is valid");
-            assert_eq!(f.version, 1, "data/residency.ron: unsupported version");
-            f
-        });
+        let f = residency_file();
         Self {
             rings: f.rings,
             lod3_from_m: f.lod3_from_m,
@@ -119,6 +149,44 @@ fn layers_of(world: &WorldData, x: i64, z: i64, lod: u8, near: bool) -> (i64, i6
     }
 }
 
+/// The generator's time for column layers in one budgeted refresh
+/// (FATE-128). Only the time spent asking the generator counts, not the
+/// walk over cached columns before it: counting that used the slice up
+/// before the first far column, so new far columns never came in.
+struct LayerSlice {
+    clock: fn() -> f64,
+    ms: f64,
+    spent: f64,
+}
+
+impl LayerSlice {
+    fn new((clock, ms): (fn() -> f64, f32)) -> Self {
+        Self {
+            clock,
+            ms: f64::from(ms),
+            spent: 0.0,
+        }
+    }
+
+    /// The column's layers, or `None` once the slice is used up.
+    fn layers(
+        &mut self,
+        world: &WorldData,
+        x: i64,
+        z: i64,
+        lod: u8,
+        near: bool,
+    ) -> Option<(i64, i64)> {
+        if self.spent >= self.ms {
+            return None;
+        }
+        let t = (self.clock)();
+        let v = layers_of(world, x, z, lod, near);
+        self.spent += (self.clock)() - t;
+        Some(v)
+    }
+}
+
 /// Most LOD 3 extras (FATE-128) loaded per update: about 2 ms on the job
 /// pool natively, so a refresh never stalls a frame.
 pub const EXTRA_LOADS_PER_UPDATE: usize = 16;
@@ -152,7 +220,7 @@ pub struct Residency {
     last: Option<(WorldPos, bool)>,
     /// Each column's surface layers, from the generator (FATE-131): the
     /// wanted set asks for thousands every 4 m of travel, which cost up to
-    /// 46 ms a refresh. Only columns the last refresh wanted are kept.
+    /// 46 ms a refresh. Only columns the last refresh wanted or drew are kept.
     layers: BTreeMap<(i64, i64, u8, bool), (i64, i64)>,
     /// Cave layers in the wanted set (FATE-133): loaded on top of the cap.
     deep: usize,
@@ -162,6 +230,16 @@ pub struct Residency {
     /// Its LOD 3 chunks: loaded for drawing only, on top of the cap, after
     /// the wanted set's loads, and never read by the simulation.
     extra: Vec<ChunkCoord>,
+    /// The columns whose layers a budgeted refresh left for later
+    /// (FATE-128). Later updates work them out within their budgets, and
+    /// refresh once they are all in.
+    layers_pending: Vec<(i64, i64, u8, bool)>,
+    /// The cached columns the last wanted-set walk did not reach, for the
+    /// draw set to take what it draws from (FATE-128).
+    layers_spare: BTreeMap<(i64, i64, u8, bool), (i64, i64)>,
+    /// Where the client's camera looks, flat (FATE-128): far loads in view
+    /// go first. Rendering only; `None` loads nearest first.
+    pub view_dir: Option<fate_core::Vec2>,
 }
 
 /// How far [`Residency::update_sync_sliced`] has got.
@@ -195,8 +273,10 @@ impl Residency {
 
     /// The wanted chunks around `focus`, nearest first.
     pub fn wanted_set(&self, world: &WorldData, focus: WorldPos) -> Vec<ChunkCoord> {
-        self.wanted_columns(focus, |x, z, lod, near| layers_of(world, x, z, lod, near))
-            .0
+        self.wanted_columns(focus, |x, z, lod, near, _| {
+            Some(layers_of(world, x, z, lod, near))
+        })
+        .0
     }
 
     /// Most chunks kept loaded now: the cap, plus the cave layers under the
@@ -236,14 +316,40 @@ impl Residency {
     ) -> (Vec<ChunkCoord>, usize) {
         let mut cache = std::mem::take(&mut self.layers);
         let mut kept = BTreeMap::new();
-        let out = self.wanted_columns(focus, |x, z, lod, near| {
-            let v = cache
-                .remove(&(x, z, lod, near))
-                .unwrap_or_else(|| layers_of(world, x, z, lod, near));
-            kept.insert((x, z, lod, near), v);
-            v
+        // With a time budget (the clients, FATE-128), the layers of columns
+        // beyond the synchronous ring that are not cached yet are worked
+        // out only while the generator's time this refresh allows
+        // ([`LayerSlice`]); the rest wait for the next refresh. Without one (headless, the server) every column is, as
+        // before.
+        let mut slice = self.config.far_budget.map(LayerSlice::new);
+        let sync = self.config.sync_m;
+        let mut deferred = Vec::new();
+        let out = self.wanted_columns(focus, |x, z, lod, near, d| {
+            let key = (x, z, lod, near);
+            let v = match cache.remove(&key) {
+                Some(v) => v,
+                None => match slice.as_mut().filter(|_| d > sync) {
+                    Some(slice) => match slice.layers(world, x, z, lod, near) {
+                        Some(v) => v,
+                        None => {
+                            deferred.push(key);
+                            return None;
+                        }
+                    },
+                    None => layers_of(world, x, z, lod, near),
+                },
+            };
+            kept.insert(key, v);
+            Some(v)
         });
+        // The columns not walked stay for the draw set ([`Self::draw_set`]),
+        // which keeps those it draws: the wanted set never asks for LOD 3
+        // columns or the LOD 2 ones past its cap, and asking the generator
+        // for every one again each refresh cost the web client 13 ms every
+        // 4 m (FATE-128).
         self.layers = kept;
+        self.layers_spare = cache;
+        self.layers_pending = deferred;
         out
     }
 
@@ -255,7 +361,7 @@ impl Residency {
     fn wanted_columns(
         &self,
         focus: WorldPos,
-        mut layers: impl FnMut(i64, i64, u8, bool) -> (i64, i64),
+        mut layers: impl FnMut(i64, i64, u8, bool, f32) -> Option<(i64, i64)>,
     ) -> (Vec<ChunkCoord>, usize) {
         let cols = self.columns(focus, false);
         let sync = self.config.sync_m;
@@ -265,9 +371,16 @@ impl Residency {
             if surface == self.config.cap {
                 break;
             }
-            let (lo, hi) = layers(x, z, lod, false);
+            // A column whose layers are not known yet (a budgeted refresh,
+            // FATE-128) waits for a later refresh. It counts as one surface
+            // chunk towards the cap, so the walk stops about where it will
+            // when it is in, not at columns past the cap.
+            let Some((lo, hi)) = layers(x, z, lod, false, d) else {
+                surface += 1;
+                continue;
+            };
             if lod == 0 && d <= sync {
-                let (dlo, _) = layers(x, z, lod, true);
+                let (dlo, _) = layers(x, z, lod, true, d).unwrap_or((lo, lo));
                 for y in dlo..lo {
                     out.push(ChunkCoord::at_lod(x, y, z, lod));
                     deep += 1;
@@ -351,18 +464,55 @@ impl Residency {
     }
 
     /// The draw set around `focus` and its LOD 3 chunks (FATE-128), with
-    /// the column layers from the cache (or the generator).
+    /// the column layers from the cache (or the generator). With a time
+    /// budget, columns not cached yet are worked out only within a
+    /// [`LayerSlice`] of their own, and the rest wait for the next refresh,
+    /// as in [`Self::wanted_set_cached`]. Only the LOD 3 columns drawn stay
+    /// cached.
     fn draw_set(&mut self, world: &WorldData, focus: WorldPos) {
         self.drawn.clear();
         self.extra.clear();
-        if self.config.top_lod() != 3 {
-            return;
+        let mut spare = std::mem::take(&mut self.layers_spare);
+        if self.config.top_lod() == 3 {
+            self.draw_columns(world, focus, &mut spare);
         }
+        // A refresh that left columns for later keeps every cached column
+        // until one finishes: the next walk may reach farther.
+        if !self.layers_pending.is_empty() {
+            for (k, v) in spare {
+                self.layers.entry(k).or_insert(v);
+            }
+        }
+    }
+
+    fn draw_columns(
+        &mut self,
+        world: &WorldData,
+        focus: WorldPos,
+        spare: &mut BTreeMap<(i64, i64, u8, bool), (i64, i64)>,
+    ) {
+        let mut slice = self.config.far_budget.map(LayerSlice::new);
         for (_, x, z, lod) in self.columns(focus, true) {
-            let (lo, hi) = *self
+            let key = (x, z, lod, false);
+            let (lo, hi) = match self
                 .layers
-                .entry((x, z, lod, false))
-                .or_insert_with(|| layers_of(world, x, z, lod, false));
+                .get(&key)
+                .copied()
+                .or_else(|| spare.remove(&key))
+            {
+                Some(v) => v,
+                None => match slice.as_mut() {
+                    Some(slice) => match slice.layers(world, x, z, lod, false) {
+                        Some(v) => v,
+                        None => {
+                            self.layers_pending.push(key);
+                            continue;
+                        }
+                    },
+                    None => layers_of(world, x, z, lod, false),
+                },
+            };
+            self.layers.insert(key, (lo, hi));
             for y in lo..=hi {
                 let c = ChunkCoord::at_lod(x, y, z, lod);
                 self.drawn.push(c);
@@ -370,6 +520,39 @@ impl Residency {
                     self.extra.push(c);
                 }
             }
+        }
+    }
+
+    /// Works out the layers of the columns a refresh left for later, within
+    /// the budget, into the cache. Returns whether they are all in.
+    fn fill_pending_layers(&mut self, world: &WorldData) -> bool {
+        let Some(budget) = self.config.far_budget else {
+            self.layers_pending.clear();
+            return true;
+        };
+        let mut slice = LayerSlice::new(budget);
+        while let Some(&(x, z, lod, near)) = self.layers_pending.last() {
+            let Some(v) = slice.layers(world, x, z, lod, near) else {
+                return false;
+            };
+            self.layers.insert((x, z, lod, near), v);
+            self.layers_pending.pop();
+        }
+        true
+    }
+
+    /// Builds `picks` on the job pool and inserts them in order.
+    fn build_insert(&self, world: &mut WorldData, picks: &[ChunkCoord]) {
+        if picks.is_empty() {
+            return;
+        }
+        let built = {
+            let _p = fate_core::prof::span("residency build");
+            let w: &WorldData = world;
+            fate_core::JobPool::for_sync().scope_map(picks.len(), |i| w.build(picks[i]))
+        };
+        for (c, chunk) in picks.iter().zip(built) {
+            world.insert(*c, chunk);
         }
     }
 
@@ -513,11 +696,20 @@ impl Residency {
         // loads are pending the same list is worked through: recomputing
         // the 1 km set every update while a budgeted loader caught up cost
         // the web client most of each frame (FATE-124).
-        let (refresh, pending) = match self.last {
-            None => (true, false),
+        // Columns a refresh left for later are worked out within the budget
+        // without walking the whole set again, and the set is refreshed
+        // once they are all in: retrying the refresh walked the 1 km set
+        // every frame, as the web's few columns a frame came in (FATE-128).
+        let retry = !self.layers_pending.is_empty() && self.fill_pending_layers(world);
+        // A refresh only to take the columns in is made where the one
+        // that left them was: from the focus now, a little on, more columns
+        // would come into range, and be left for later again.
+        let (refresh, pending, walk_at) = match self.last {
+            None => (true, false, focus),
             Some((at, pending)) => {
                 let d = (focus.chunk - at.chunk).as_vec3() * CHUNK_SIZE + focus.local - at.local;
-                (d.length() > REFRESH_M || self.over_cap(world), pending)
+                let (a, b) = (d.length() > REFRESH_M, self.over_cap(world));
+                (a || b || retry, pending, if a || b { focus } else { at })
             }
         };
         if !refresh && !pending {
@@ -529,12 +721,14 @@ impl Residency {
         let at = if refresh {
             self.generation += 1;
             let _p = fate_core::prof::span("residency wanted");
-            (self.wanted, self.deep) = self.wanted_set_cached(world, focus);
+            (self.wanted, self.deep) = self.wanted_set_cached(world, walk_at);
             for c in &self.wanted {
                 self.last_wanted.insert(*c, self.generation);
             }
-            self.draw_set(world, focus);
-            focus
+            self.draw_set(world, walk_at);
+            // Nearest first: the list is taken from its end.
+            self.layers_pending.reverse();
+            walk_at
         } else {
             self.last.map_or(focus, |(at, _)| at)
         };
@@ -590,31 +784,59 @@ impl Residency {
             stats.loaded += picks.len();
             return self.finish(world, at, stats, far, t0);
         }
-        // The synchronous ring first, whatever the budget.
-        for c in &self.wanted {
-            if near(c) && !world.is_loaded(*c) {
-                world.load(*c);
-                stats.loaded += 1;
-            }
-        }
-        // Then the rest, nearest first, within the count and time budgets.
+        // The synchronous ring first, whatever the budget, built on the
+        // job pool (FATE-128).
+        let ring: Vec<ChunkCoord> = self
+            .wanted
+            .iter()
+            .filter(|c| near(c) && !world.is_loaded(**c))
+            .copied()
+            .collect();
+        self.build_insert(world, &ring);
+        stats.loaded += ring.len();
+        // Then the rest within the count and time budgets: nearest first,
+        // those in the camera's view ahead of those behind it, a batch the
+        // job pool's size at a time.
+        let mut far_picks: Vec<(f32, ChunkCoord)> = self
+            .wanted
+            .iter()
+            .filter(|c| !world.is_loaded(**c))
+            .map(|c| {
+                let m = c.min_lod0() - I64Vec3::new(focus.chunk.x, 0, focus.chunk.z);
+                let half = c.size() * 0.5;
+                let to = fate_core::Vec2::new(
+                    m.x as f32 * CHUNK_SIZE + half - focus.local.x,
+                    m.z as f32 * CHUNK_SIZE + half - focus.local.z,
+                );
+                let d = to.length();
+                let facing = self
+                    .view_dir
+                    .map_or(0.0, |v| (v.dot(to) / d.max(1e-3)).max(0.0));
+                (d * (1.0 - 0.4 * facing), *c)
+            })
+            .collect();
+        far_picks.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        let batch = fate_core::JobPool::for_sync().threads().max(1);
         let mut far_loads = 0;
-        for c in &self.wanted {
-            if world.is_loaded(*c) {
-                continue;
-            }
+        let mut next = 0;
+        while next < far_picks.len() {
             let over_time = match (self.config.far_budget, t0) {
                 (Some((clock, ms)), Some(t0)) => clock() - t0 >= ms as f64,
                 _ => false,
             };
             if !far || far_loads >= self.config.loads_per_update || over_time {
-                stats.pending += 1;
-                continue;
+                break;
             }
-            world.load(*c);
-            stats.loaded += 1;
-            far_loads += 1;
+            let n = batch
+                .min(far_picks.len() - next)
+                .min(self.config.loads_per_update - far_loads);
+            let picks: Vec<ChunkCoord> = far_picks[next..next + n].iter().map(|p| p.1).collect();
+            self.build_insert(world, &picks);
+            next += n;
+            far_loads += n;
+            stats.loaded += n;
         }
+        stats.pending += far_picks.len() - next;
         self.finish(world, at, stats, far, t0)
     }
 
@@ -814,6 +1036,121 @@ mod tests {
             last = n;
         }
         assert!(last > 0, "the extras load in the end");
+    }
+
+    /// FATE-128: with a time budget, a refresh works out new columns'
+    /// layers only while the clock allows, but always the synchronous
+    /// ring's, so physics never waits; later updates fill in the rest.
+    #[test]
+    fn a_budgeted_refresh_defers_far_columns_but_not_the_ring() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NOW: AtomicU64 = AtomicU64::new(0);
+        // A clock that moves 0.25 ms each time it is read.
+        fn clock() -> f64 {
+            NOW.fetch_add(1, Ordering::Relaxed) as f64 * 0.25
+        }
+        let mut w = flat();
+        let focus = WorldPos::new(I64Vec3::ZERO, Vec3::new(5.0, 0.0, 9.0));
+        let mut r = Residency::new(ResidencyConfig {
+            far_budget: Some((clock, 3.0)),
+            ..Default::default()
+        });
+        r.update(&mut w, focus);
+        let full = Residency::default().wanted_set(&w, focus).len();
+        assert!(r.wanted().len() < full, "far columns deferred");
+        // Every synchronous chunk is wanted and loaded at once.
+        for c in Residency::default().wanted_set(&w, focus) {
+            if r.is_near(focus, &c) {
+                assert!(w.is_loaded(c), "{c:?} in the ring not loaded");
+            }
+        }
+        for _ in 0..400 {
+            r.update(&mut w, focus);
+        }
+        assert_eq!(r.wanted().len(), full, "the rest fills in");
+        // And the draw set's far ring, in slices of its own.
+        assert!(r.layers_pending.is_empty(), "the draw set fills in");
+        let mut whole = Residency::default();
+        whole.update(&mut flat(), focus);
+        assert_eq!(r.drawn(), whole.drawn());
+    }
+
+    /// FATE-128: a refresh keeps the draw set's LOD 3 column layers, so
+    /// moving on asks the generator only for the columns that came into
+    /// range, not the whole far ring again.
+    #[test]
+    fn the_draw_sets_far_layers_stay_cached() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static ASKED: AtomicUsize = AtomicUsize::new(0);
+        struct Counting(FlatSource);
+        impl crate::ChunkSource for Counting {
+            fn chunk(&self, c: ChunkCoord) -> crate::Chunk {
+                self.0.chunk(c)
+            }
+            fn surface_layers(&self, x: i64, z: i64, lod: u8) -> (i64, i64) {
+                if lod == 3 {
+                    ASKED.fetch_add(1, Ordering::Relaxed);
+                }
+                self.0.surface_layers(x, z, lod)
+            }
+        }
+        let mut w = WorldData::new(
+            1,
+            Box::new(Counting(FlatSource {
+                height: 2.0,
+                material: Material::Dirt,
+            })),
+        );
+        let mut r = Residency::default();
+        assert_eq!(r.config.top_lod(), 3);
+        let focus = WorldPos::new(I64Vec3::ZERO, Vec3::new(5.0, 0.0, 9.0));
+        r.update(&mut w, focus);
+        let first = ASKED.swap(0, Ordering::Relaxed);
+        assert!(first > 0);
+        let moved = WorldPos::new(I64Vec3::ZERO, Vec3::new(5.0 + 2.0 * REFRESH_M, 0.0, 9.0));
+        r.update(&mut w, moved);
+        let again = ASKED.load(Ordering::Relaxed);
+        assert!(
+            again < first / 10,
+            "{first} LOD 3 columns, then {again} asked again"
+        );
+        // Only the LOD 3 columns drawn stay cached.
+        let drawn: std::collections::BTreeSet<(i64, i64)> = r
+            .drawn()
+            .iter()
+            .filter(|c| c.lod == 3)
+            .map(|c| (c.x, c.z))
+            .collect();
+        assert_eq!(r.layers.keys().filter(|k| k.2 == 3).count(), drawn.len());
+    }
+
+    /// FATE-128: far chunks in the camera's view load before those behind.
+    #[test]
+    fn far_loads_in_view_go_first() {
+        fn clock() -> f64 {
+            0.0
+        }
+        let mut w = flat();
+        let focus = WorldPos::new(I64Vec3::ZERO, Vec3::new(5.0, 0.0, 9.0));
+        let mut r = Residency::new(ResidencyConfig {
+            far_budget: Some((clock, 1e9)),
+            loads_per_update: 200,
+            ..Default::default()
+        });
+        r.view_dir = Some(fate_core::Vec2::X);
+        r.update(&mut w, focus);
+        let (mut ahead, mut behind) = (0, 0);
+        for (c, _) in w.chunks() {
+            let m = c.min_lod0().as_vec3() * CHUNK_SIZE;
+            if (m.x - 5.0).abs() > 150.0 {
+                if m.x > 5.0 {
+                    ahead += 1;
+                } else {
+                    behind += 1;
+                }
+            }
+        }
+        assert!(ahead > behind, "{ahead} ahead, {behind} behind");
     }
 
     #[test]

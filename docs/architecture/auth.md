@@ -106,7 +106,7 @@ Without them the game plays on its solo store as before.
 
 `scripts/web-sign-in.sh` runs it all in headless Chrome: a local
 SpacetimeDB, `fate-auth --dev`, and two browser profiles. CI runs it as the
-optional `web sign-in (headless Chrome)` job. Measured locally:
+optional `web isolation and sign-in (headless Chrome)` job. Measured locally:
 
 | Check | Result |
 | --- | --- |
