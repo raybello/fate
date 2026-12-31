@@ -138,6 +138,7 @@ year, so a returning player downloads only what a release changed.
 flowchart LR
   P["/play/<br/>index.html, coi.js, coi-sw.js<br/><b>no-cache</b>"] --> J["h/fate_client_web.&lt;hash&gt;.js"]
   J --> W["h/fate_client_web_bg.&lt;hash&gt;.wasm"]
+  P -.->|"online play only"| L["h/fate_lobby_web.&lt;hash&gt;.js and its wasm"]
   P -->|data-pak| I["h/fate.&lt;hash&gt;.pak (index)"]
   I --> V["h/fate-vol.&lt;hash&gt;.pak"]
   F["fate.pak (same index)<br/><b>no-cache</b>"] -.->|"only if a deploy removed a volume"| V

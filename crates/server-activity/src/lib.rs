@@ -35,8 +35,8 @@ pub const INTERNAL_DEPS: &[&str] = &[
     fate_net::CRATE_NAME,
     fate_replay::CRATE_NAME,
     fate_meta::CRATE_NAME,
-    fate_transport::CRATE_NAME,
     fate_meta_spacetime::CRATE_NAME,
+    fate_transport::CRATE_NAME,
 ];
 
 /// The version line `--version` prints.

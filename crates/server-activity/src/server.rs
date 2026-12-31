@@ -426,6 +426,7 @@ impl ActivityServer {
             link.send(&Arc::new(Snapshot {
                 tick: done,
                 phase: self.lifecycle.phase(),
+                playing: self.lifecycle.playing(),
                 changes,
                 replicas: replicas(world),
                 hits,
@@ -473,6 +474,10 @@ impl ActivityServer {
                     let account = pass.token.0;
                     match self.sessions.join(conn, pass, t, open) {
                         Ok((joined, replaced)) => {
+                            // Not when they come back: that could go on.
+                            if !joined.rejoined {
+                                self.lifecycle.joined(t);
+                            }
                             self.seated[joined.slot] = account;
                             self.log_session(t, joined.slot, SessionKind::Join);
                             if !joined.rejoined {

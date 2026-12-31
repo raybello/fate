@@ -119,6 +119,10 @@ fn layers_of(world: &WorldData, x: i64, z: i64, lod: u8, near: bool) -> (i64, i6
     }
 }
 
+/// Most LOD 3 extras (FATE-128) loaded per update: about 2 ms on the job
+/// pool natively, so a refresh never stalls a frame.
+pub const EXTRA_LOADS_PER_UPDATE: usize = 16;
+
 /// How far the focus may move, in metres, before [`Residency::update`]
 /// recomputes the wanted set.
 pub const REFRESH_M: f32 = 4.0;
@@ -369,10 +373,13 @@ impl Residency {
         }
     }
 
-    /// Loads up to `budget` missing LOD 3 extras, nearest first, and evicts
-    /// the LOD 3 chunks no longer drawn. Only once the wanted set is all in,
-    /// so the simulation's loads never wait for them.
-    fn load_extras(&mut self, world: &mut WorldData, budget: usize) {
+    /// Evicts the LOD 3 chunks no longer drawn and loads missing extras,
+    /// nearest first, only once the wanted set is all in, so the
+    /// simulation's loads never wait for them. At most
+    /// [`EXTRA_LOADS_PER_UPDATE`] an update, built on the job pool like the
+    /// far loads, and with a `far_budget` (the web) only while its clock
+    /// allows, from `t0`.
+    fn load_extras(&mut self, world: &mut WorldData, t0: Option<f64>) {
         let keep: BTreeSet<ChunkCoord> = self.extra.iter().copied().collect();
         let stale: Vec<ChunkCoord> = world
             .chunks()
@@ -382,14 +389,30 @@ impl Residency {
         for c in stale {
             world.evict(c);
         }
-        let mut left = budget;
-        for c in &self.extra {
-            if left == 0 {
-                break;
+        let picks: Vec<ChunkCoord> = self
+            .extra
+            .iter()
+            .filter(|c| !world.is_loaded(**c))
+            .take(EXTRA_LOADS_PER_UPDATE)
+            .copied()
+            .collect();
+        match (self.config.far_budget, t0) {
+            (Some((clock, ms)), Some(t0)) => {
+                for c in picks {
+                    if clock() - t0 >= ms as f64 {
+                        break;
+                    }
+                    world.load(c);
+                }
             }
-            if !world.is_loaded(*c) {
-                world.load(*c);
-                left -= 1;
+            _ => {
+                let built = {
+                    let w: &WorldData = world;
+                    fate_core::JobPool::for_sync().scope_map(picks.len(), |i| w.build(picks[i]))
+                };
+                for (c, chunk) in picks.iter().zip(built) {
+                    world.insert(*c, chunk);
+                }
             }
         }
     }
@@ -565,7 +588,7 @@ impl Residency {
             }
             drop(p);
             stats.loaded += picks.len();
-            return self.finish(world, at, stats);
+            return self.finish(world, at, stats, far, t0);
         }
         // The synchronous ring first, whatever the budget.
         for c in &self.wanted {
@@ -592,7 +615,7 @@ impl Residency {
             stats.loaded += 1;
             far_loads += 1;
         }
-        self.finish(world, at, stats)
+        self.finish(world, at, stats, far, t0)
     }
 
     /// Records where the update was and whether loads were left, and evicts
@@ -602,14 +625,16 @@ impl Residency {
         world: &mut WorldData,
         at: WorldPos,
         mut stats: ResidencyStats,
+        far: bool,
+        t0: Option<f64>,
     ) -> ResidencyStats {
         // The draw set's LOD 3 extras (FATE-128), once the simulation's
         // chunks are all in. They never count towards the cap, and the
         // eviction below never looks at them, so the simulation's chunks
         // load and leave exactly as without them.
-        if stats.pending == 0 && !self.extra.is_empty() {
+        if far && stats.pending == 0 && !self.extra.is_empty() {
             let _p = fate_core::prof::span("residency extras");
-            self.load_extras(world, self.config.loads_per_update);
+            self.load_extras(world, t0);
             let left = self.extra.iter().filter(|c| !world.is_loaded(**c)).count();
             self.last = Some((at, left > 0));
         } else {
@@ -763,6 +788,32 @@ mod tests {
             saw_extras |= wa.chunks().any(|(c, _)| c.lod == 3);
         }
         assert!(saw_extras, "the LOD 3 extras loaded");
+    }
+
+    /// The LOD 3 extras never stall a frame: none while priming
+    /// (`update_sync`), at most `EXTRA_LOADS_PER_UPDATE` an update.
+    #[test]
+    fn extras_load_a_few_at_a_time() {
+        let mut w = flat();
+        let focus = WorldPos::new(I64Vec3::ZERO, Vec3::new(5.0, 0.0, 9.0));
+        let mut r = Residency::new(ResidencyConfig {
+            loads_per_update: usize::MAX,
+            ..Default::default()
+        });
+        r.update_sync(&mut w, focus);
+        assert_eq!(w.chunks().filter(|(c, _)| c.lod == 3).count(), 0);
+        let mut last = 0;
+        for _ in 0..4 {
+            r.update(&mut w, focus);
+            let n = w.chunks().filter(|(c, _)| c.lod == 3).count();
+            assert!(
+                n - last <= EXTRA_LOADS_PER_UPDATE,
+                "{} in one update",
+                n - last
+            );
+            last = n;
+        }
+        assert!(last > 0, "the extras load in the end");
     }
 
     #[test]
