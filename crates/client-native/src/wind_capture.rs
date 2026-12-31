@@ -1,0 +1,165 @@
+//! `--wind-capture <dir>` (FATE-128 motion): the wind in the open world,
+//! headless in `world.sandbox` at the High preset. Writes into `<dir>`:
+//!
+//! - `wind-<calm|breeze|gale>.gif` (480 × 270, 15 fps, 3 s): the plains
+//!   roadside with the most trees, from the road, in no wind, the default
+//!   breeze (`data/wind.ron`) and a 16 m/s gale with strong gusts;
+//! - `wind-grass-<breeze|gale>.gif`: low over the grass beside the road;
+//! - `wind-<calm|breeze|gale>.png` (1280 × 720): a still of each.
+//!
+//! Frames advance by exactly 1/60 s, so the captures repeat.
+
+use std::path::Path;
+
+use anyhow::{Context, Result};
+use fate_core::{InputFrame, Vec2, Vec3};
+use fate_game::foliage::Foliage;
+use fate_render::day_night::TimeOption;
+use fate_render::wind::{Wind, WindParams};
+use fate_render::{RenderConfig, Renderer};
+use fate_world::foliage::{FoliageKind, FoliageParams, cell_of, scatter_cell};
+use fate_world::worldgen::{Biome, Generator};
+
+use crate::demo::{Demo, LiveInput};
+use crate::world_capture::{View, aim, on_road, record, settle};
+
+/// The winds captured: name and wind.
+fn winds() -> [(&'static str, Wind); 3] {
+    let breeze = WindParams::builtin().default;
+    [
+        (
+            "calm",
+            Wind {
+                speed_mps: 0.0,
+                gust: 0.0,
+                ..breeze
+            },
+        ),
+        ("breeze", breeze),
+        (
+            "gale",
+            Wind {
+                speed_mps: 16.0,
+                gust: 0.8,
+                ..breeze
+            },
+        ),
+    ]
+}
+
+/// Trees within `r` m of `p` (x, z).
+fn trees_near(g: &Generator, fp: &FoliageParams, p: Vec2, r: f32) -> usize {
+    let (a, b) = (cell_of(fp, p.x - r, p.y - r), cell_of(fp, p.x + r, p.y + r));
+    let mut n = 0;
+    for cx in a.0..=b.0 {
+        for cz in a.1..=b.1 {
+            n += scatter_cell(g, fp, (cx, cz))
+                .iter()
+                .filter(|f| fp.species[f.species as usize].kind == FoliageKind::Tree)
+                .filter(|f| {
+                    let at = f.pos.chunk.as_vec3() * fate_core::CHUNK_SIZE + f.pos.local;
+                    (Vec2::new(at.x, at.z) - p).length() < r
+                })
+                .count();
+        }
+    }
+    n
+}
+
+/// The plains roadside with the most trees on one side: (road point, road
+/// direction, the side the trees are on).
+fn woodland(g: &Generator) -> Result<(Vec3, Vec2, Vec2)> {
+    let net = g.roads().context("an open world")?;
+    let fp = FoliageParams::builtin();
+    let mut best: Option<(usize, Vec2, Vec2)> = None;
+    for road in &net.roads {
+        for p in road.points.iter().step_by(12) {
+            if p.tunnel || g.column(p.pos.x, p.pos.y).biome != Biome::Plains {
+                continue;
+            }
+            let (_, dir) = on_road(g, p.pos).context("a road")?;
+            for side in [Vec2::new(-dir.y, dir.x), Vec2::new(dir.y, -dir.x)] {
+                let n = trees_near(g, fp, p.pos + side * 30.0, 22.0);
+                if best.is_none_or(|b| n > b.0) {
+                    best = Some((n, p.pos, side));
+                }
+            }
+        }
+    }
+    let (n, at, side) = best.context("a plains road")?;
+    println!("woodland: {n} trees");
+    let (car, dir) = on_road(g, at).context("a road")?;
+    Ok((car, dir, side))
+}
+
+/// Captures the woodland and the grass in each wind.
+pub fn run(out: &Path) -> Result<()> {
+    std::fs::create_dir_all(out).with_context(|| format!("create {}", out.display()))?;
+    let mut cfg = RenderConfig::new(1280, 720);
+    cfg.vsync = false;
+    cfg.preset = fate_render::PresetId::High;
+    let mut r = pollster::block_on(Renderer::headless(cfg))?;
+    let mut d = Demo::with_mode(&mut r, "world.sandbox", 1, true).map_err(anyhow::Error::msg)?;
+    d.show_overlay = false;
+    for _ in 0..60 {
+        d.app
+            .world
+            .insert_resource(LiveInput(InputFrame::default()));
+        let _ = d.frame(&mut r, fate_core::DT_F64, "");
+    }
+    let g = d.app.world.resource::<Foliage>().generator.clone();
+    let (car, dir, side) = woodland(&g)?;
+    d.set_time(TimeOption::parse("10.5").context("an hour")?);
+    let trees = View {
+        name: "trees".into(),
+        car: car - Vec3::new(dir.x, 0.0, dir.y) * 14.0,
+        heading: dir,
+        target: car + Vec3::new(side.x, 0.0, side.y) * 26.0 + Vec3::Y * 5.0,
+        from: (-side + dir * 0.35).normalize(),
+        distance: 34.0,
+        pitch: 0.1,
+    };
+    let grass = View {
+        name: "grass".into(),
+        car: trees.car,
+        heading: dir,
+        target: car + Vec3::new(side.x, 0.0, side.y) * 11.0 + Vec3::Y * 0.4,
+        from: (-side + dir * 0.6).normalize(),
+        distance: 9.0,
+        pitch: 0.22,
+    };
+    settle(&mut r, &mut d, trees.car, trees.heading, 120)?;
+    for (name, wind) in winds() {
+        r.set_wind(wind);
+        aim(&mut d, &trees);
+        for _ in 0..120 {
+            let _ = d.frame(&mut r, fate_core::DT_F64, "");
+        }
+        let f = d.frame(&mut r, fate_core::DT_F64, "");
+        let img = r.capture(f);
+        let png = out.join(format!("wind-{name}.png"));
+        crate::save_png(&png, &img)?;
+        println!("wrote {}", png.display());
+        record(
+            &mut r,
+            &mut d,
+            &out.join(format!("wind-{name}.gif")),
+            180,
+            |_, _| {},
+        )?;
+        if name != "calm" {
+            aim(&mut d, &grass);
+            for _ in 0..60 {
+                let _ = d.frame(&mut r, fate_core::DT_F64, "");
+            }
+            record(
+                &mut r,
+                &mut d,
+                &out.join(format!("wind-grass-{name}.gif")),
+                180,
+                |_, _| {},
+            )?;
+        }
+    }
+    Ok(())
+}

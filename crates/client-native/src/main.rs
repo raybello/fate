@@ -73,6 +73,7 @@ mod tread_capture;
 mod vfx_capture;
 mod visual_smoke;
 mod water_capture;
+mod wind_capture;
 mod workbench_capture;
 mod world_capture;
 
@@ -190,6 +191,11 @@ struct Args {
     /// into this folder, then exit (FATE-128).
     #[arg(long, value_name = "DIR")]
     world_capture: Option<PathBuf>,
+    /// Capture the open world's trees and grass in no wind, a breeze and a
+    /// gale (GIFs and stills) headless into this folder, then exit
+    /// (FATE-128 motion).
+    #[arg(long, value_name = "DIR")]
+    wind_capture: Option<PathBuf>,
     /// Capture placed structures at range from a height in the world
     /// sandbox and Mission 1, near and far versions, with their cost, into
     /// this folder, then exit (FATE-128).
@@ -1616,6 +1622,9 @@ fn main() -> Result<()> {
             .and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?)))
             .context("--size must be WIDTHxHEIGHT")?;
         return water_capture::gpu(p, size, args.frames.unwrap_or(60));
+    }
+    if let Some(dir) = &args.wind_capture {
+        return wind_capture::run(dir);
     }
     if let Some(dir) = &args.world_capture {
         return world_capture::run(dir);
