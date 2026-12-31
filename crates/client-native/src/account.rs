@@ -198,9 +198,49 @@ pub struct Provider {
     pub issuer: String,
     /// The OAuth client id.
     pub client: String,
+    /// The loopback port the provider redirects to: 0 for any free one (the
+    /// dev provider takes any), or the one registered with a provider that
+    /// wants the exact callback URL (Auth0, docs/guides/sign-in-provider.md).
+    pub port: u16,
+}
+
+/// A value baked in at build time (`FATE_OIDC_*`, set by the release
+/// workflow from repository variables); an empty one counts as unset.
+fn built(value: Option<&'static str>) -> Option<&'static str> {
+    value.filter(|v| !v.trim().is_empty())
 }
 
 impl Provider {
+    /// The provider this build was made for: the flags, else the
+    /// `FATE_OIDC_ISSUER`, `FATE_OIDC_DESKTOP_CLIENT` and
+    /// `FATE_OIDC_LOOPBACK_PORT` the build was made with, else the dev
+    /// provider's client id and any port. `None` without an issuer.
+    pub fn configured(
+        issuer: Option<&str>,
+        client: Option<&str>,
+        port: Option<u16>,
+    ) -> Result<Option<Self>> {
+        let Some(issuer) = issuer.or(built(option_env!("FATE_OIDC_ISSUER"))) else {
+            return Ok(None);
+        };
+        let port = match (port, built(option_env!("FATE_OIDC_LOOPBACK_PORT"))) {
+            (Some(p), _) => p,
+            (None, Some(p)) => p
+                .trim()
+                .parse()
+                .with_context(|| format!("FATE_OIDC_LOOPBACK_PORT {p:?} is not a port"))?,
+            (None, None) => 0,
+        };
+        Ok(Some(Self {
+            issuer: issuer.to_string(),
+            client: client
+                .or(built(option_env!("FATE_OIDC_DESKTOP_CLIENT")))
+                .unwrap_or("fate-desktop")
+                .to_string(),
+            port,
+        }))
+    }
+
     /// Signs in with the provider in the system browser and returns its
     /// id_token: the code flow with PKCE and a loopback redirect.
     /// `open` opens a URL (the browser; tests drive it themselves).
@@ -221,7 +261,12 @@ impl Provider {
                 .with_context(|| format!("no {k} in the provider's discovery"))
         };
         let (authorize, token_url) = (field("authorization_endpoint")?, field("token_endpoint")?);
-        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let listener = TcpListener::bind(("127.0.0.1", self.port)).with_context(|| {
+            format!(
+                "the sign-in's loopback port 127.0.0.1:{} is taken: close what uses it and try again",
+                self.port
+            )
+        })?;
         let redirect = format!(
             "http://127.0.0.1:{}/callback",
             listener.local_addr()?.port()
@@ -330,6 +375,22 @@ mod tests {
     use super::*;
     use std::cell::RefCell;
 
+    #[test]
+    fn the_flags_choose_the_provider_over_the_build() {
+        let p = Provider::configured(
+            Some("https://fate.us.auth0.com/"),
+            Some("abc123"),
+            Some(47120),
+        )
+        .unwrap()
+        .expect("an issuer");
+        assert_eq!(p.issuer, "https://fate.us.auth0.com/");
+        assert_eq!(p.client, "abc123");
+        assert_eq!(p.port, 47120);
+        assert_eq!(built(Some("  ")), None);
+        assert_eq!(built(Some("x")), Some("x"));
+    }
+
     /// A token store in memory.
     #[derive(Default)]
     pub struct Memory(pub RefCell<Option<String>>);
@@ -397,6 +458,7 @@ mod tests {
         let provider = Provider {
             issuer,
             client: "fate-desktop".into(),
+            port: 0,
         };
         let email = format!("desk-{}@example.test", std::process::id());
         // A browser stand-in: follows the authorize URL, submits the dev form.

@@ -178,6 +178,105 @@ fn the_next_player_of_a_slot_does_not_inherit_a_vehicle() {
     assert_eq!(class_at(35), PICKUP);
 }
 
+/// After the start (FATE-60): a late joiner drives the vehicle they
+/// brought, the next player of that slot gets the scene's back, and the
+/// replay of the match, with its loadouts mid-match, verifies.
+#[test]
+fn a_late_joiner_drives_their_own_vehicle() {
+    use bevy_ecs::world::World;
+    use fate_server_activity::link::{ConnId, Reply};
+    use fate_server_activity::{Link, LinkEvent, Snapshot};
+    struct Script(Vec<(u32, LinkEvent)>, u32);
+    impl Link for Script {
+        fn receive(&mut self, out: &mut Vec<LinkEvent>) {
+            let now = self.1;
+            out.extend(self.0.iter().filter(|e| e.0 == now).map(|e| e.1.clone()));
+            self.1 += 1;
+        }
+        fn reply(&mut self, _: ConnId, _: Reply) {}
+        fn send(&mut self, _: &std::sync::Arc<Snapshot>) {}
+    }
+    let mut def = activity::find("activity.net_duel").expect("the duel");
+    def.reconnect_s = 0.1;
+    def.countdown_s = 0.5;
+    def.duration_s = Some(12.0);
+    def.results_s = 0.5;
+    assert!(def.late_join);
+    let mut server = ActivityServer::with_rules(&def, rules_for(&def), 1).expect("activity");
+    server.record_match(9, &def.id, 0);
+    // The duel's own vehicles have no guns, so only their class is read.
+    let class_of = |world: &World, slot: usize| {
+        let v = fate_game::match_vehicle::vehicle_of(world, slot).expect("a vehicle");
+        let e = world.resource::<fate_game::vehicle::Vehicles>().0[v].entity;
+        let class = world.get::<fate_game::vehicle::Vehicle>(e).expect("its id");
+        class.id.clone()
+    };
+    let scene = class_of(&server.host().app.world, 1);
+    let join = |n, pass| LinkEvent::Join {
+        conn: ConnId(n),
+        pass,
+    };
+    let late = Pass {
+        vehicle: Some(21),
+        brought: Some(garage_vehicle(21, POLICE, &[(HOOD, MG)]).into()),
+        ..Pass::local(3)
+    };
+    let mut link = Script(
+        vec![
+            (0, join(1, Pass::local(1))),
+            (0, join(2, Pass::local(2))),
+            (200, LinkEvent::Lost(ConnId(2))),
+            (300, join(3, late)),
+            (420, LinkEvent::Lost(ConnId(3))),
+            (520, join(4, Pass::local(4))),
+        ],
+        0,
+    );
+    fn at<'a>(server: &'a mut ActivityServer, link: &mut impl Link, ticks: u32) -> &'a World {
+        while server.next_tick() < ticks {
+            server.tick(link);
+        }
+        assert!(server.phase().playing(), "still playing at {ticks}");
+        &server.host().app.world
+    }
+    assert_eq!(class_of(at(&mut server, &mut link, 250), 1), scene);
+    let (class, weapons, health) = driven(at(&mut server, &mut link, 360), 1);
+    assert_eq!(
+        (class.as_str(), weapons),
+        (POLICE, gun(MG)),
+        "the late joiner's own"
+    );
+    assert!(
+        (health - 0.8).abs() < 0.01,
+        "worn as in the garage: {health}"
+    );
+    let world = at(&mut server, &mut link, 560);
+    assert_eq!(
+        class_of(world, 1),
+        scene,
+        "the next player does not inherit it"
+    );
+    while !server.closed() {
+        server.tick(&mut link);
+    }
+
+    let bytes = server.finish().0.to_bytes().expect("encodes");
+    let replay = Replay::from_bytes(&bytes).expect("decodes");
+    let ticks_built: Vec<u32> = replay.loadouts.iter().map(|l| l.0).collect();
+    assert_eq!(
+        ticks_built.len(),
+        2,
+        "the late joiner's, then the scene's back"
+    );
+    assert!(ticks_built.iter().all(|&t| t > 0), "{ticks_built:?}");
+    let checkpoints = replay.match_log.as_ref().map_or(0, |l| l.checkpoints.len());
+    let ticks = replay.ticks();
+    assert_eq!(
+        verify(replay, &mut |_, _| {}).expect("runs"),
+        Verdict::Clean { checkpoints, ticks }
+    );
+}
+
 struct Client {
     link: NativeClient,
     net: NetPlay,
@@ -211,7 +310,7 @@ impl Client {
 /// Three real clients over WebTransport with signed tokens. The second joins
 /// after the first is in, so the first swaps a vehicle in a live world. The
 /// third joins once the match runs: it takes the server's world, swapped
-/// vehicles and all, and its own vehicle stays home.
+/// vehicles and all, and drives its own vehicle too.
 #[test]
 fn native_clients_see_each_other_in_their_own_vehicles() {
     let key = SigningKey::from_bytes(&[9; 32]);
@@ -286,7 +385,7 @@ fn native_clients_see_each_other_in_their_own_vehicles() {
     }
     assert!(clients[2].net.world_loaded().is_some());
 
-    let want = [(SEDAN, gun(MG)), (POLICE, vec![]), (PICKUP, vec![])];
+    let want = [(SEDAN, gun(MG)), (POLICE, vec![]), (SEDAN, vec![])];
     let worlds =
         std::iter::once(&server.host().app.world).chain(clients.iter().map(|c| &c.host.app.world));
     for (w, world) in worlds.enumerate() {
@@ -297,9 +396,8 @@ fn native_clients_see_each_other_in_their_own_vehicles() {
                 (*class, weapons),
                 "world {w}, slot {slot}"
             );
-            let share = if slot == 2 { 1.0 } else { 0.8 };
             assert!(
-                (health - share).abs() < 0.05,
+                (health - 0.8).abs() < 0.05,
                 "world {w}, slot {slot}: {health}"
             );
         }
@@ -315,10 +413,10 @@ fn native_clients_see_each_other_in_their_own_vehicles() {
             o.last_error_m
         );
     }
-    assert!(clients[0].notices.is_empty() && clients[1].notices.is_empty());
-    assert_eq!(
-        clients[2].notices,
-        ["Car 13 stays home: the match is under way. You drive a stock vehicle."]
+    assert!(
+        clients.iter().all(|c| c.notices.is_empty()),
+        "{:?}",
+        clients.iter().map(|c| &c.notices).collect::<Vec<_>>()
     );
     let lost: Vec<_> = server.standings().iter().map(|s| s.vehicle).collect();
     assert_eq!(lost, [Some(11), Some(12), Some(13)]);
