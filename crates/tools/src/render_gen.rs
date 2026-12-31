@@ -76,16 +76,25 @@ pub fn render_graphics(t: &GraphicsTable) -> Vec<GeneratedFile> {
     row(&mut table, "VFX particle density", &|p| {
         format!("{}%", (p.vfx_density * 100.0).round() as u32)
     });
+    row(&mut table, "Structures' far version from (m)", &|p| {
+        format!("{}", p.structure_far_m)
+    });
+    row(&mut table, "Structures drawn to (m)", &|p| {
+        format!("{}", p.structure_draw_m)
+    });
     let _ = writeln!(
         table,
         "\nWebGL2 caps: at most {} cascades and {} particles, CPU-fed particles, no MSAA. \
-         Cascade split λ = {}. Bloom threshold {}, knee {}, intensity {}.",
+         Cascade split λ = {}. Bloom threshold {}, knee {}, intensity {}. \
+         A structure dithers to its far version across {:.0} % of its switch distance, and out \
+         across the same share before its draw distance.",
         t.webgl2_max_cascades,
         t.webgl2_max_particles,
         t.cascade_lambda,
         t.bloom_threshold,
         t.bloom_knee,
-        t.bloom_intensity
+        t.bloom_intensity,
+        t.structure_fade * 100.0
     );
 
     // Cascade ranges as a Vega-Lite bar chart, one row per preset.
@@ -223,6 +232,23 @@ fn render_model_lods(t: &ModelLods) -> GeneratedFile {
             );
         }
     }
+    let _ = writeln!(
+        out,
+        "| far version | {} | {:.0} % | {:.0} mm | the preset's `structure_far_m` (Medium {} m) |",
+        t.prop.len() + 1,
+        t.far.triangles * 100.0,
+        t.far.error_m * 1000.0,
+        t.far.distance_m
+    );
+    let _ = writeln!(
+        out,
+        "\nThe far version is for {}.",
+        t.far_models
+            .iter()
+            .map(|m| format!("`{m}`"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
     let _ = writeln!(
         out,
         "\nA mesh under {} triangles gets no chain, and a level is kept only with at most {:.0} % of the triangles of the one before it.",

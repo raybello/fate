@@ -41,6 +41,15 @@ pub struct ModelLods {
     pub enemy: Vec<LodStep>,
     /// `assets/weapons/`.
     pub weapon: Vec<LodStep>,
+    /// The far version of a placed structure (FATE-128): one more level,
+    /// after its class's, for the models in [`Self::far_models`]. Its
+    /// `distance_m` is the Medium preset's; the renderer switches at the
+    /// preset's `structure_far_m` (`data/graphics.ron`).
+    pub far: LodStep,
+    /// The `assets/props/<name>/` folders that get [`Self::far`]: the camp,
+    /// garage, pump stations, settlement buildings, tunnel portals and
+    /// large props.
+    pub far_models: Vec<String>,
 }
 
 /// `data/model_lods.ron`, compiled in.
@@ -78,6 +87,20 @@ impl ModelLods {
                 last = *s;
             }
         }
+        let last = t.prop.last().copied().unwrap_or(LodStep {
+            triangles: 1.0,
+            error_m: 0.0,
+            distance_m: 0.0,
+        });
+        if t.far.triangles >= last.triangles
+            || t.far.triangles <= 0.0
+            || t.far.error_m <= last.error_m
+            || t.far.distance_m <= last.distance_m
+        {
+            return Err(
+                "far: needs fewer triangles, a larger error and a larger distance than the last prop level".into(),
+            );
+        }
         Ok(t)
     }
 
@@ -107,7 +130,33 @@ impl ModelLods {
         }
     }
 
-    /// The levels of the model at repo path `path`, by its folder.
+    /// The levels of the model at repo path `path`: its class's, then the
+    /// far version for a structure in [`Self::far_models`].
+    pub fn steps(&self, path: &str) -> Vec<LodStep> {
+        let mut out = self.for_path(path).to_vec();
+        if self.is_far_model(path) {
+            out.push(self.far);
+        }
+        out
+    }
+
+    /// Whether the model at repo path `path` gets the far version.
+    pub fn is_far_model(&self, path: &str) -> bool {
+        let p = path.replace('\\', "/");
+        p.split("assets/props/")
+            .nth(1)
+            .and_then(|rest| rest.split('/').next())
+            .is_some_and(|name| self.far_models.iter().any(|m| m == name))
+    }
+
+    /// The level number of the far version of the model at `path`, if it
+    /// has one (levels count from 1).
+    pub fn far_level(&self, path: &str) -> Option<u8> {
+        self.is_far_model(path)
+            .then(|| self.for_path(path).len() as u8 + 1)
+    }
+
+    /// The class levels of the model at repo path `path`, by its folder.
     pub fn for_path(&self, path: &str) -> &[LodStep] {
         self.class(if path.contains("assets/vehicles/") {
             "vehicle"
@@ -132,6 +181,31 @@ mod tests {
         assert_eq!(t.for_path("assets/weapons/mg_heavy/mg_heavy.glb"), t.weapon);
         assert_eq!(t.for_path("assets/enemies/x/x.glb"), t.enemy);
         assert_eq!(t.for_path("assets/props/x/x.glb"), t.prop);
+    }
+
+    #[test]
+    fn structures_get_the_far_version_and_foliage_does_not() {
+        let t = ModelLods::builtin();
+        let portal = "assets/props/tunnel_portal/tunnel_portal.glb";
+        assert!(t.is_far_model(portal));
+        assert_eq!(t.steps(portal).len(), t.prop.len() + 1);
+        assert_eq!(*t.steps(portal).last().unwrap(), t.far);
+        assert_eq!(t.far_level(portal), Some(t.prop.len() as u8 + 1));
+        for other in [
+            "assets/props/tree_pine/tree_pine.glb",
+            "assets/props/rock_boulder/rock_boulder.glb",
+            "assets/vehicles/pickup/pickup.glb",
+        ] {
+            assert!(!t.is_far_model(other), "{other}");
+            assert_eq!(t.steps(other), t.for_path(other));
+            assert_eq!(t.far_level(other), None);
+        }
+        // Every listed structure has a model.
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/props");
+        for m in &t.far_models {
+            let f = format!("{root}/{m}/{m}.glb");
+            assert!(std::path::Path::new(&f).exists(), "{f}");
+        }
     }
 
     #[test]

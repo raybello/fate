@@ -789,6 +789,9 @@ pub fn attach_world_store(
         _ => store.create_world(seed, GEN_VERSION, WorldKind::PlayerWorld, profile)?,
     };
     let saved = SavedWorld::open(store, &id)?;
+    // The store's time, for timed world rules (FATE-128: loot caches
+    // refill by it). A local store has none.
+    crate::world_caches::read_store_clock(&mut app.world, store);
     let rebuilt = {
         let mut t = app.world.resource_mut::<Terrain>();
         let attached = t.world.attach_save(saved);
@@ -825,6 +828,9 @@ pub fn save_world_now(
     store: &mut dyn fate_world::persist::WorldStore,
 ) -> Result<(), fate_world::persist::StoreError> {
     let rules = fate_world::persist::SaveRules::builtin();
+    // Read the store's time again, so the ticks in between never drift far
+    // from it (FATE-128).
+    crate::world_caches::read_store_clock(&mut app.world, store);
     match app.world.get_resource_mut::<Terrain>() {
         Some(mut t) => t.world.save_now(store, rules),
         None => Ok(()),

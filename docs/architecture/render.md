@@ -260,6 +260,12 @@ to about 256 m. The rings are loaded and meshed either way. The web client
 takes `?far=off` (or `far=on`) to compare. [ADR 0015](../adr/0015-terra-concepts.md)
 has the pictures and the cost.
 
+Placed structures (the camp, garage, pump stations, tunnel portals, large
+props) match it: past the preset's `structure_far_m` they draw a far
+version from the import flow, and they stop, dithered out, at its
+`structure_draw_m`, where the far ground ends
+([far versions](../specs/mesh-optimisation.md#far-versions-of-placed-structures)).
+
 ## Sky and fog
 
 The sky is a full-screen triangle drawn at the far plane after the opaque

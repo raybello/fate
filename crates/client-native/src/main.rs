@@ -66,6 +66,7 @@ mod pipes_capture;
 mod pumps_capture;
 mod quarry_capture;
 mod replay_viewer;
+mod structures_capture;
 mod terrain_capture;
 mod tread_capture;
 mod vfx_capture;
@@ -182,6 +183,11 @@ struct Args {
     /// costs, into this folder, then exit (FATE-128).
     #[arg(long, value_name = "DIR")]
     far_capture: Option<PathBuf>,
+    /// Capture placed structures at range from a height in the world
+    /// sandbox and Mission 1, near and far versions, with their cost, into
+    /// this folder, then exit (FATE-128).
+    #[arg(long, value_name = "DIR")]
+    structures_capture: Option<PathBuf>,
     /// Draw the navmesh over the terrain (FATE-126): polygon edges in cyan,
     /// walls and drops in orange.
     #[arg(long)]
@@ -1594,6 +1600,9 @@ fn main() -> Result<()> {
             .and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?)))
             .context("--size must be WIDTHxHEIGHT")?;
         return water_capture::gpu(p, size, args.frames.unwrap_or(60));
+    }
+    if let Some(dir) = &args.structures_capture {
+        return structures_capture::run(dir, args.frames.unwrap_or(60));
     }
     if let Some(dir) = &args.far_capture {
         return far_capture::run(dir, args.frames.unwrap_or(60));

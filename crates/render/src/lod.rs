@@ -95,6 +95,7 @@ fn merge_lods(m: &mut Merged, parts: &[MergeInput<'_>], top: u8) {
             indices: Vec::new(),
             deviation_m: 0.0,
             distance_m: 0.0,
+            far: false,
         };
         let mut base = 0u32;
         let mut any = false;
@@ -129,6 +130,9 @@ pub struct LodRange {
     pub distance_m: f32,
     /// How far the level strays from the full mesh, m.
     pub deviation_m: f32,
+    /// A structure's far version (FATE-128): [`select`] passes it by, and
+    /// [`far_draws`] switches to it.
+    pub far: bool,
 }
 
 /// How levels are picked this frame, the same for every draw.
@@ -159,6 +163,9 @@ impl LodView {
 /// `n` is `lods[n - 1]`), given the level drawn last frame.
 pub fn select(last: u8, lods: &[LodRange], distance: f32, view: &LodView) -> u8 {
     for (i, l) in lods.iter().enumerate().rev() {
+        if l.far {
+            continue;
+        }
         let mut from = (l.distance_m * view.scale).max(l.deviation_m * view.clear_m);
         if i < usize::from(last) {
             from *= 1.0 - view.hysteresis;
@@ -168,6 +175,78 @@ pub fn select(last: u8, lods: &[LodRange], distance: f32, view: &LodView) -> u8 
         }
     }
     0
+}
+
+/// Where placed structures switch to their far version and stop drawing
+/// (FATE-128), the same for every draw this frame: the preset's
+/// `structure_far_m` and `structure_draw_m`, and `structure_fade`.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct FarView {
+    /// Centre of the switch to the far version, m.
+    pub far_m: f32,
+    /// Where the structure is gone, m.
+    pub draw_m: f32,
+    /// Share of each distance the dither runs across.
+    pub fade: f32,
+}
+
+/// How much of a draw's pixels a screen-door dither keeps.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub enum Dither {
+    /// Every pixel.
+    Solid,
+    /// Going out: the pixels whose noise is at least the share.
+    Out(f32),
+    /// Coming in: the pixels whose noise is under the share, so with an
+    /// [`Dither::Out`] of the same share every pixel draws exactly once.
+    In(f32),
+}
+
+impl Dither {
+    /// The instance's `emissive.w` for this dither (the lit shader reads a
+    /// value of −1 or less as one; 0 and up stay the loading primer).
+    pub fn encode(self) -> Option<f32> {
+        match self {
+            Dither::Solid => None,
+            Dither::Out(a) => Some(-(1.0 + a.clamp(0.0, 0.999))),
+            Dither::In(a) => Some(-(2.0 + a.clamp(0.0, 0.999))),
+        }
+    }
+}
+
+/// The draws of a structure with a far version at `distance` m: its usual
+/// level `near` and its far level `far`, each with its dither. None past
+/// the draw distance; both across the switch, dithered into each other;
+/// the far level dithered out before the draw distance.
+pub fn far_draws(near: u8, far: u8, distance: f32, v: &FarView) -> Vec<(u8, Dither)> {
+    if v.far_m >= v.draw_m {
+        // Too coarse to show before the draw distance: the usual level,
+        // dithered out at the end.
+        let cut_band = (v.fade * v.draw_m).max(1e-3);
+        let c = (distance - (v.draw_m - cut_band)) / cut_band;
+        return match c {
+            c if c >= 1.0 => Vec::new(),
+            c if c > 0.0 => vec![(near, Dither::Out(c))],
+            _ => vec![(near, Dither::Solid)],
+        };
+    }
+    let band = (v.fade * v.far_m).max(1e-3);
+    let t = (distance - (v.far_m - band * 0.5)) / band;
+    let cut_band = (v.fade * v.draw_m).max(1e-3);
+    let c = (distance - (v.draw_m - cut_band)) / cut_band;
+    if c >= 1.0 {
+        return Vec::new();
+    }
+    if t <= 0.0 {
+        return vec![(near, Dither::Solid)];
+    }
+    if t < 1.0 {
+        return vec![(near, Dither::Out(t)), (far, Dither::In(t))];
+    }
+    if c > 0.0 {
+        return vec![(far, Dither::Out(c))];
+    }
+    vec![(far, Dither::Solid)]
 }
 
 /// The level each draw had last frame. A draw is known by its mesh and its
@@ -265,8 +344,59 @@ mod tests {
                 count: 3,
                 distance_m,
                 deviation_m,
+                far: false,
             })
             .to_vec()
+    }
+
+    #[test]
+    fn a_structure_dithers_to_its_far_version_and_out_before_the_draw_distance() {
+        let v = FarView {
+            far_m: 300.0,
+            draw_m: 1000.0,
+            fade: 0.1,
+        };
+        // The switch runs 285 to 315 m; the cut 900 to 1000 m.
+        assert_eq!(far_draws(2, 4, 100.0, &v), vec![(2, Dither::Solid)]);
+        assert_eq!(far_draws(2, 4, 285.0, &v), vec![(2, Dither::Solid)]);
+        let mid = far_draws(2, 4, 300.0, &v);
+        assert_eq!(mid, vec![(2, Dither::Out(0.5)), (4, Dither::In(0.5))]);
+        assert_eq!(far_draws(2, 4, 315.0, &v), vec![(4, Dither::Solid)]);
+        assert_eq!(far_draws(2, 4, 600.0, &v), vec![(4, Dither::Solid)]);
+        assert_eq!(far_draws(2, 4, 950.0, &v), vec![(4, Dither::Out(0.5))]);
+        assert!(far_draws(2, 4, 1000.0, &v).is_empty());
+        assert!(far_draws(2, 4, 5000.0, &v).is_empty());
+        // A far version too coarse for the view never shows; the usual
+        // level still leaves at the draw distance.
+        let coarse = FarView { far_m: 1200.0, ..v };
+        assert_eq!(far_draws(2, 4, 600.0, &coarse), vec![(2, Dither::Solid)]);
+        assert_eq!(far_draws(2, 4, 950.0, &coarse), vec![(2, Dither::Out(0.5))]);
+        assert!(far_draws(2, 4, 1000.0, &coarse).is_empty());
+        // Out and in of the same share keep complementary pixels.
+        let (o, i) = (
+            Dither::Out(0.3).encode().unwrap(),
+            Dither::In(0.3).encode().unwrap(),
+        );
+        assert!((o + 1.3).abs() < 1e-6 && (i + 2.3).abs() < 1e-6);
+        assert_eq!(Dither::Solid.encode(), None);
+    }
+
+    #[test]
+    fn select_passes_the_far_version_by() {
+        let v = LodView {
+            scale: 1.0,
+            clear_m: 100.0,
+            hysteresis: 0.1,
+        };
+        let mut l = ranges();
+        l.push(LodRange {
+            first: 0,
+            count: 3,
+            distance_m: 300.0,
+            deviation_m: 0.5,
+            far: true,
+        });
+        assert_eq!(select(0, &l, 5000.0, &v), 2);
     }
 
     #[test]
@@ -320,6 +450,7 @@ mod tests {
             indices: coarse.indices[..6].to_vec(),
             deviation_m: 0.2,
             distance_m: 60.0,
+            far: false,
         }];
         let plain = MeshData::cuboid(Vec3::ONE);
         let part = |mesh| MergeInput {

@@ -144,3 +144,66 @@ fn the_store_keeps_the_profile_and_a_mission_skips_an_open_world() {
     let m = ws.world(&other).expect("read").expect("exists");
     assert_eq!(m.profile, WorldProfile::Mission);
 }
+
+/// FATE-128: the store's time reaches the player world on attach, carried
+/// forward by the ticks, and comes back on each flush; a local store has
+/// none, so loot caches never refill by the device's clock.
+#[test]
+fn the_store_clock_reaches_the_player_world_and_local_stores_have_none() {
+    use fate_game::world_caches::{LootedCaches, StoreClock};
+    use fate_world::persist::{MemoryWorldStore, WorldStore};
+
+    let clock = Arc::new(ManualClock::new(1_798_416_000_000));
+    let (rules, catalog, roller) = meta_bridge::solo_parts();
+    let meta = MemoryStore::new(MemoryConfig {
+        rules,
+        catalog,
+        roller,
+        verifier: Arc::new(TestVerifier::default()),
+        clock: clock.clone(),
+        seed: 7,
+        allow_sandbox: false,
+    });
+    let s = pollster::block_on(meta.sign_in(Credential::Dev {
+        subject: "world-clock".into(),
+        display_name: "Clock".into(),
+    }))
+    .expect("sign in");
+    let mut ws = MetaWorldStore::new(&meta, s, 1);
+    assert_eq!(ws.now_ms(), Some(1_798_416_000_000));
+    assert_eq!(MemoryWorldStore::default().now_ms(), None);
+
+    let mut app = mission();
+    fate_game::terrain::attach_world_store(&mut app, &mut ws, None).expect("attached");
+    let c = *app.world.resource::<StoreClock>();
+    assert_eq!(c.anchor_ms, 1_798_416_000_000);
+    // A second of ticks moves the world's store time by a second.
+    assert_eq!(c.now_ms(c.anchor_tick + 60), 1_798_416_001_000);
+    // A flush reads the store again: an hour passed there.
+    clock.advance_ms(3_600_000);
+    app.step_ticks(1);
+    fate_game::terrain::save_world_now(&mut app, &mut ws).expect("saved");
+    let tick = app.world.resource::<fate_core::Tick>().0;
+    assert_eq!(
+        app.world.resource::<StoreClock>().now_ms(tick),
+        1_798_419_600_000
+    );
+
+    // The emptied caches ride in the save and come back on resume.
+    let mut looted = LootedCaches {
+        persist: true,
+        ..Default::default()
+    };
+    looted.emptied.insert(42, 1_798_416_000_000);
+    app.world.insert_resource(looted.clone());
+    let save = fate_game::mission::save_file(&app.world);
+    let mut fresh = mission();
+    fate_game::mission::resume(&mut fresh, &save);
+    assert_eq!(*fresh.world.resource::<LootedCaches>(), looted);
+
+    // A local store leaves no store clock behind.
+    let mut local = mission();
+    fate_game::terrain::attach_world_store(&mut local, &mut MemoryWorldStore::default(), None)
+        .expect("attached");
+    assert!(local.world.get_resource::<StoreClock>().is_none());
+}
