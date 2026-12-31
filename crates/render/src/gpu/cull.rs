@@ -686,10 +686,11 @@ impl GpuCuller {
             sh = dh;
         }
 
-        let ts = timer.as_mut().and_then(|t| t.compute_pass("hiz"));
+        // Mip 0: separate compute pass so wgpu inserts a barrier before mip 1 reads it.
         {
+            let ts = timer.as_mut().and_then(|t| t.compute_pass("hiz"));
             let mut cpass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("hiz"),
+                label: Some("hiz mip0"),
                 timestamp_writes: ts,
             });
             cpass.set_pipeline(if samples > 1 {
@@ -700,14 +701,17 @@ impl GpuCuller {
             let (bg0, gx0, gy0) = &mip_binds[0];
             cpass.set_bind_group(0, bg0, &[]);
             cpass.dispatch_workgroups(*gx0, *gy0, 1);
+        }
 
-            if mip_binds.len() > 1 {
-                cpass.set_pipeline(&self.hiz_down_pipe);
-                for (bg, gx, gy) in &mip_binds[1..] {
-                    cpass.set_bind_group(0, bg, &[]);
-                    cpass.dispatch_workgroups(*gx, *gy, 1);
-                }
-            }
+        // Mips 1..N: each mip in its own pass so mip k-1 writes are visible to mip k.
+        for (bg, gx, gy) in &mip_binds[1..] {
+            let mut cpass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("hiz down"),
+                timestamp_writes: None,
+            });
+            cpass.set_pipeline(&self.hiz_down_pipe);
+            cpass.set_bind_group(0, bg, &[]);
+            cpass.dispatch_workgroups(*gx, *gy, 1);
         }
         self.hiz.valid = true;
     }
