@@ -240,6 +240,13 @@ impl Renderer {
                 self.ensure_part_dent_mesh(*gid, k);
             }
         }
+        let use_gpu_cull = self.culler.as_ref().is_some_and(|c| c.enabled);
+        let lod_view = self.model_lods.then(|| {
+            let lods = fate_core::lods::ModelLods::builtin();
+            lod::LodView::new(cam.fov_y, h, eff.lod_scale, lods)
+        });
+        let clear_m = lod_view.map_or(0.0, |v| v.clear_m);
+
         // Expand part groups into draws (per part when near, merged when far).
         let mut draws: Vec<Draw<InstanceRaw>> = Vec::with_capacity(f.draws.len());
         let mut merged_groups = 0;
@@ -286,13 +293,46 @@ impl Renderer {
             }
         }
         draws.extend(f.draws.iter().map(|(m, t, r)| (*m, *t, false, 0, *r)));
-        // Each model mesh at the LOD its distance asks for (FATE-127). The
-        // shadow passes draw the same one, so a mesh never shadows itself
-        // with a different shape.
-        let lod_view = self.model_lods.then(|| {
-            let lods = fate_core::lods::ModelLods::builtin();
-            lod::LodView::new(cam.fov_y, h, eff.lod_scale, lods)
-        });
+
+        // When GPU culling is inactive (WebGL2 or toggled off), expand retained
+        // static instance groups onto the CPU path so rendering stays identical.
+        if !use_gpu_cull {
+            for &gid in &f.instance_groups {
+                let Some(Some(rg)) = self.retained_groups.get(gid.0 as usize) else {
+                    continue;
+                };
+                for inst in &rg.instances {
+                    let (tex, mut raw) = f.instance(inst.material, inst.transform);
+                    raw.params[3] = if inst.sway_m > 0.0 {
+                        -inst.sway_m.max(1e-3)
+                    } else {
+                        0.0
+                    };
+                    for (a, t) in raw.albedo.iter_mut().zip(inst.tint) {
+                        *a *= t;
+                    }
+                    draws.push((inst.mesh, tex, false, 0, raw));
+                }
+            }
+        }
+
+        // Partition see-through draws (FATE-158, own vehicle) from opaque draws.
+        // When GPU culling is on, all opaque draws go straight to the compute
+        // pass with zero CPU LOD selection, sorting, or frustum culling.
+        let (mut cut_draws, mut opaque_draws): (Vec<_>, Vec<_>) =
+            draws.into_iter().partition(|d| d.4.albedo[3] > 0.5);
+
+        let mut gpu_dynamic: Vec<(MeshId, u32, bool, InstanceRaw)> = Vec::new();
+        if use_gpu_cull {
+            gpu_dynamic.reserve(opaque_draws.len());
+            for (mesh, tex, _, _, raw) in opaque_draws.drain(..) {
+                if let Some(Some(gm)) = self.meshes.get(mesh.0 as usize) {
+                    let double = gm.kind == MeshKind::Lit { double_sided: true };
+                    gpu_dynamic.push((mesh, tex, double, raw));
+                }
+            }
+        }
+
         self.lod_memory.begin();
         let memory = &mut self.lod_memory;
         let mut level = |mesh: MeshId, gm: &super::GpuMesh, model: Mat4| -> u8 {
@@ -302,18 +342,16 @@ impl Renderer {
             let d = (model.transform_point3(gm.centre).distance(cam.eye) - gm.radius).max(0.0);
             memory.next(mesh, |last| lod::select(last, &gm.lods, d, &view))
         };
-        for d in &mut draws {
+        for d in opaque_draws.iter_mut().chain(cut_draws.iter_mut()) {
             if let Some(Some(gm)) = self.meshes.get(d.0.0 as usize) {
                 d.2 = gm.kind == MeshKind::Lit { double_sided: true };
                 d.3 = level(d.0, gm, inst_model(&d.4));
             }
         }
-        // Placed structures (FATE-128): past the preset's `structure_far_m`
-        // their far version, dithered across the switch, and dithered out
-        // before `structure_draw_m`.
-        if let Some(view) = lod_view.filter(|_| self.far_structures) {
-            let mut out = Vec::with_capacity(draws.len());
-            for d in draws.drain(..) {
+        // Placed structures (FATE-128) on the CPU path (GPU path handles this in cull.wgsl).
+        if !use_gpu_cull && let Some(view) = lod_view.filter(|_| self.far_structures) {
+            let mut out = Vec::with_capacity(opaque_draws.len());
+            for d in opaque_draws.drain(..) {
                 let far = self.meshes.get(d.0.0 as usize).and_then(|m| {
                     let gm = m.as_ref()?;
                     let i = gm.lods.iter().position(|l| l.far)?;
@@ -326,8 +364,6 @@ impl Renderer {
                 let model = inst_model(&d.4);
                 let dist =
                     (model.transform_point3(gm.centre).distance(cam.eye) - gm.radius).max(0.0);
-                // Never where its deviation would cover more than
-                // `max_error_px` (data/model_lods.ron), as for every level.
                 let dev = gm.lods[usize::from(far_level) - 1].deviation_m;
                 let fv = lod::FarView {
                     far_m: eff.far.far_m.max(dev * view.clear_m),
@@ -342,17 +378,19 @@ impl Renderer {
                     out.push(nd);
                 }
             }
-            draws = out;
+            opaque_draws = out;
         }
-        draws.sort_by_key(|d| (d.2, d.1, d.0, d.3));
+        opaque_draws.sort_by_key(|d| (d.2, d.1, d.0, d.3));
+        cut_draws.sort_by_key(|d| (d.2, d.1, d.0, d.3));
         // Treads (FATE-135): their own instances for the main pass, the
         // loop from each mesh's bounds; in the shadow passes they are
         // ordinary lit meshes.
         let mut treads: Vec<Draw<TreadInstanceRaw>> = Vec::new();
         // A structure crossing to its far version shadows once, as the
         // version going out.
-        let mut shadow_draws: Vec<_> = draws
+        let mut shadow_draws: Vec<_> = opaque_draws
             .iter()
+            .chain(cut_draws.iter())
             .filter(|d| d.4.emissive[3] > -2.0)
             .copied()
             .collect();
@@ -372,10 +410,7 @@ impl Renderer {
         }
         treads.sort_by_key(|d| (d.1, d.0, d.3));
         shadow_draws.sort_by_key(|d| (d.2, d.1, d.0, d.3));
-        // See-through draws (FATE-158, the own vehicle) take their own
-        // pipeline in the main pass; they cast shadows like the rest.
-        let (cut_draws, draws): (Vec<_>, Vec<_>) =
-            draws.into_iter().partition(|d| d.4.albedo[3] > 0.5);
+        let draws = opaque_draws;
         let mut terrain: Vec<Draw<TerrainInstanceRaw>> = f
             .terrain
             .iter()
@@ -558,6 +593,36 @@ impl Renderer {
         let mut triangles = 0u64;
         let mut shadow_triangles = 0u64;
 
+        // GPU-driven culling compute pass (main camera + shadow cascades).
+        let cascade_vps: Vec<Mat4> = casc
+            .iter()
+            .take(n_casc as usize)
+            .map(|c| c.view_proj)
+            .collect();
+        let gpu_plan = if let Some(culler) = self.culler.as_mut().filter(|c| c.enabled) {
+            Some(culler.prepare_and_dispatch(
+                &self.device,
+                &self.queue,
+                &mut enc,
+                &mut self.timer,
+                &self.meshes,
+                &self.materials,
+                &self.retained_groups,
+                &f.instance_groups,
+                &gpu_dynamic,
+                view_proj,
+                &cascade_vps,
+                cam.eye,
+                eff.lod_scale,
+                clear_m,
+                eff.far,
+                self.model_lods,
+                self.far_structures,
+            ))
+        } else {
+            None
+        };
+
         // Shadow cascades.
         for (ci, (b, t)) in shadow_b.iter().enumerate() {
             let ts = self.timer.as_mut().and_then(|x| x.pass("shadows"));
@@ -603,6 +668,26 @@ impl Renderer {
                         shadow_triangles +=
                             (gm.range(bt.lod).len() as u64 / 3) * u64::from(bt.count);
                     }
+                }
+            }
+            if let (Some(plan), Some(culler)) = (&gpu_plan, &self.culler)
+                && plan.total_slots > 0
+                && ci < plan.active_cascades
+            {
+                pass.set_pipeline(&self.pipes.shadow_lit);
+                pass.set_vertex_buffer(0, culler.mega.vertices.slice(..));
+                pass.set_vertex_buffer(1, culler.pass_compacted(1 + ci).slice(..));
+                pass.set_index_buffer(culler.mega.indices.slice(..), wgpu::IndexFormat::Uint32);
+                let args = culler.pass_draw_args(1 + ci);
+                if culler.multi_draw_indirect {
+                    pass.multi_draw_indexed_indirect(args, 0, plan.total_slots);
+                    shadow_calls += 1;
+                } else {
+                    let stride = std::mem::size_of::<super::cull::DrawIndexedIndirectRaw>() as u64;
+                    for slot in 0..plan.total_slots {
+                        pass.draw_indexed_indirect(args, u64::from(slot) * stride);
+                    }
+                    shadow_calls += plan.total_slots;
                 }
             }
         }
@@ -653,6 +738,46 @@ impl Renderer {
                         pass.draw_indexed(gm.range(bt.lod), 0, bt.first..bt.first + bt.count);
                         draw_calls += 1;
                         triangles += (gm.range(bt.lod).len() as u64 / 3) * u64::from(bt.count);
+                    }
+                }
+            }
+            // GPU-culled opaque lit meshes (MDI on desktop, indirect per batch on WebGPU).
+            if let (Some(plan), Some(culler)) = (&gpu_plan, &self.culler)
+                && !plan.main_runs.is_empty()
+            {
+                pass.set_vertex_buffer(0, culler.mega.vertices.slice(..));
+                pass.set_vertex_buffer(1, culler.pass_compacted(0).slice(..));
+                pass.set_index_buffer(culler.mega.indices.slice(..), wgpu::IndexFormat::Uint32);
+                let args = culler.pass_draw_args(0);
+                let stride = std::mem::size_of::<super::cull::DrawIndexedIndirectRaw>() as u64;
+                let mut current: Option<(bool, u32)> = None;
+                for run in &plan.main_runs {
+                    if current.map(|c| c.0) != Some(run.double_sided) {
+                        pass.set_pipeline(if run.double_sided {
+                            &self.pipes.lit_double
+                        } else {
+                            &self.pipes.lit
+                        });
+                        pass.set_bind_group(2, &self.dent_bind, &[]);
+                        current = None;
+                    }
+                    if current.map(|c| c.1) != Some(run.tex) {
+                        let tb = self
+                            .textures
+                            .get(run.tex as usize)
+                            .unwrap_or(&self.textures[0]);
+                        pass.set_bind_group(1, tb, &[]);
+                    }
+                    current = Some((run.double_sided, run.tex));
+                    let byte_off = u64::from(run.first_slot) * stride;
+                    if culler.multi_draw_indirect {
+                        pass.multi_draw_indexed_indirect(args, byte_off, run.slot_count);
+                        draw_calls += 1;
+                    } else {
+                        for k in 0..run.slot_count {
+                            pass.draw_indexed_indirect(args, byte_off + u64::from(k) * stride);
+                        }
+                        draw_calls += run.slot_count;
                     }
                 }
             }
@@ -1004,7 +1129,8 @@ impl Renderer {
             instances: (main_b.iter().map(|b| b.count).sum::<u32>()
                 + main_cut.iter().map(|b| b.count).sum::<u32>()
                 + main_tr.iter().map(|b| b.count).sum::<u32>()
-                + main_t.iter().map(|b| b.count).sum::<u32>()),
+                + main_t.iter().map(|b| b.count).sum::<u32>()
+                + gpu_plan.as_ref().map_or(0, |p| p.total_instances)),
             culled: culled + cut_culled + tr_culled + tculled,
             merged_groups,
             particles: live as u32,

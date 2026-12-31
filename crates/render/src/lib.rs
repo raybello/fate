@@ -84,6 +84,27 @@ pub struct PostEffectId(pub u32);
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct PartGroupId(pub u32);
 
+/// Handle to a GPU-retained group of static lit instances (foliage, scatter,
+/// roadside props, landmark parts), culled and LOD-selected on the GPU.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub struct InstanceGroupId(pub u32);
+
+/// One static lit instance for [`Renderer::upload_instance_group`].
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct StaticInstance {
+    /// Mesh handle (must be a lit mesh from [`Renderer::upload_mesh`] or
+    /// [`Renderer::upload_mesh_double_sided`]).
+    pub mesh: MeshId,
+    /// Material handle.
+    pub material: MaterialId,
+    /// World/local transform.
+    pub transform: Mat4,
+    /// Wind sway amplitude in metres at 10 m height (`0.0` = rigid).
+    pub sway_m: f32,
+    /// Per-instance linear RGB albedo multiplier (`[1.0; 3]` for untinted).
+    pub tint: [f32; 3],
+}
+
 /// A metallic/roughness material.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct MaterialDesc {
@@ -355,6 +376,8 @@ pub struct Frame {
     /// Per part group: root, part transforms, and each part's dent slot + 1
     /// (0 = none; may be shorter than the parts).
     groups: Vec<GroupDraw>,
+    /// Retained GPU static instance groups active this frame.
+    instance_groups: Vec<InstanceGroupId>,
     /// Dent slots for this frame: each 8 dents of world position and depth.
     dents: Vec<[[f32; 4]; DENT_SLOTS]>,
     rects: Vec<RectRaw>,
@@ -380,6 +403,7 @@ impl Frame {
             terrain: Vec::new(),
             water: Vec::new(),
             groups: Vec::new(),
+            instance_groups: Vec::new(),
             dents: Vec::new(),
             rects: Vec::new(),
             materials,
@@ -490,6 +514,16 @@ impl Frame {
         for t in transforms {
             self.draw(mesh, material, *t);
         }
+    }
+
+    /// Activates a GPU-retained static instance group for this frame.
+    ///
+    /// On GPU-culled backends (Metal, Vulkan, DX12, WebGPU), the instances
+    /// remain resident in GPU memory with zero per-frame CPU upload or culling.
+    /// On WebGL2 (or when GPU culling is disabled), the renderer falls back to
+    /// CPU culling transparently.
+    pub fn draw_instance_group(&mut self, id: InstanceGroupId) {
+        self.instance_groups.push(id);
     }
 
     /// Draws a terrain chunk mesh (from [`Renderer::upload_terrain_mesh`]).
@@ -772,5 +806,86 @@ mod shader_tests {
                     let c = textureSampleLevel(src, samp, uv, 0.0);\n\
                     return vec4<f32>(vec3<f32>(1.0) - c.rgb, 1.0) * post.p[0].x;\n}";
         check("post", &crate::gpu::post_source(user));
+    }
+
+    #[test]
+    fn gpu_cull_compute_shader_validates() {
+        let src = crate::gpu::CULL_SHADER;
+        let module = naga::front::wgsl::parse_str(src)
+            .unwrap_or_else(|e| panic!("cull.wgsl: {}", e.emit_to_string(src)));
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::empty(),
+        )
+        .validate(&module)
+        .unwrap_or_else(|e| panic!("cull.wgsl validation: {e:?}"));
+        assert!(
+            module
+                .entry_points
+                .iter()
+                .any(|ep| ep.name == "cs_cull" && ep.stage == naga::ShaderStage::Compute)
+        );
+    }
+
+    #[test]
+    fn gpu_cull_matches_cpu_cull_headless() {
+        let cfg = crate::RenderConfig::new(128, 128);
+        let Ok(mut r) = pollster::block_on(crate::Renderer::headless(cfg)) else {
+            return;
+        };
+        if !r.gpu_culling() {
+            return;
+        }
+        let cube = r.upload_mesh(&crate::MeshData::cuboid(crate::Vec3::ONE));
+        let red = r.upload_material(&crate::MaterialDesc::solid([0.9, 0.2, 0.15]));
+        let green = r.upload_material(&crate::MaterialDesc::solid([0.2, 0.8, 0.25]));
+        let cam = crate::Camera::look_at(
+            crate::Vec3::new(0.0, 2.0, 8.0),
+            crate::Vec3::new(0.0, 0.0, 0.0),
+        );
+        // Upload static group with some visible and some behind-camera instances.
+        let group = r.upload_instance_group(&[
+            crate::StaticInstance {
+                mesh: cube,
+                material: green,
+                transform: crate::Mat4::from_translation(crate::Vec3::new(-1.5, 0.0, 0.0)),
+                sway_m: 0.0,
+                tint: [1.0; 3],
+            },
+            crate::StaticInstance {
+                mesh: cube,
+                material: green,
+                transform: crate::Mat4::from_translation(crate::Vec3::new(0.0, 0.0, 50.0)),
+                sway_m: 0.0,
+                tint: [1.0; 3],
+            },
+        ]);
+
+        let render = |r: &mut crate::Renderer, gpu: bool| {
+            r.set_gpu_culling(gpu);
+            let mut f = r.begin_frame(&cam);
+            f.draw(
+                cube,
+                red,
+                crate::Mat4::from_translation(crate::Vec3::new(1.5, 0.0, 0.0)),
+            );
+            f.draw_instance_group(group);
+            r.capture(f)
+        };
+
+        let img_cpu = render(&mut r, false);
+        let img_gpu = render(&mut r, true);
+        assert_eq!(img_cpu.rgba.len(), img_gpu.rgba.len());
+        let max_diff = img_cpu
+            .rgba
+            .iter()
+            .zip(&img_gpu.rgba)
+            .map(|(&a, &b)| a.abs_diff(b))
+            .max()
+            .unwrap_or(0);
+        assert!(
+            max_diff <= 2,
+            "GPU culling output diverged from CPU culling (max channel diff = {max_diff})"
+        );
     }
 }

@@ -2,6 +2,7 @@
 //! graph (shadow cascades, the HDR scene pass, bloom, tone mapping, the post
 //! slot, presentation and the overlay).
 
+mod cull;
 mod frame;
 mod pipelines;
 mod timer;
@@ -27,6 +28,8 @@ use crate::{
     RenderError, RenderStats, TextureId, lod,
 };
 
+#[cfg(test)]
+pub(crate) use cull::CULL_SHADER;
 use pipelines::{Formats, Layouts, Pipelines};
 #[cfg(test)]
 pub(crate) use pipelines::{post_source, sources as shader_sources};
@@ -186,6 +189,9 @@ struct GpuMesh {
     /// Object-space bounds (lit meshes; a tread's loop comes from them).
     min: Vec3,
     max: Vec3,
+    /// Offsets into `GpuCuller::mega` (0 for non-lit meshes or GL backends).
+    mega_base_vertex: i32,
+    mega_first_index: u32,
 }
 
 impl GpuMesh {
@@ -386,6 +392,10 @@ pub struct Renderer {
     materials: Vec<MaterialDesc>,
     sodium_materials: Vec<MaterialId>,
     groups: Vec<PartGroup>,
+    /// GPU-retained static instance groups (foliage, scatter, props, landmarks).
+    retained_groups: Vec<Option<cull::RetainedGroup>>,
+    /// GPU-driven culler (`None` on WebGL2 or adapters without indirect first instance).
+    culler: Option<cull::GpuCuller>,
     /// Dent meshes by the mesh they were split from, with how many part
     /// groups use each: vehicles drawn from the same model share them.
     dense_of: std::collections::HashMap<MeshId, (MeshId, u32)>,
@@ -546,16 +556,29 @@ impl Renderer {
             .await?;
         let info = adapter.get_info();
         let backend = map_backend(info.backend);
-        let limits = wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits());
+        let limits = if backend.is_gl() {
+            wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits())
+        } else {
+            wgpu::Limits::default().using_resolution(adapter.limits())
+        };
         let timing = adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY);
+        let indirect_first = !backend.is_gl()
+            && adapter
+                .features()
+                .contains(wgpu::Features::INDIRECT_FIRST_INSTANCE);
+        let multi_draw_indirect =
+            indirect_first && matches!(backend, Backend::Metal | Backend::Vulkan | Backend::Dx12);
+        let mut required_features = wgpu::Features::empty();
+        if timing {
+            required_features |= wgpu::Features::TIMESTAMP_QUERY;
+        }
+        if indirect_first {
+            required_features |= wgpu::Features::INDIRECT_FIRST_INSTANCE;
+        }
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("fate"),
-                required_features: if timing {
-                    wgpu::Features::TIMESTAMP_QUERY
-                } else {
-                    wgpu::Features::empty()
-                },
+                required_features,
                 required_limits: limits,
                 ..Default::default()
             })
@@ -734,6 +757,7 @@ impl Renderer {
         );
         let targets = targets(&device, w, h, hdr, eff.samples);
         let timer = timing.then(|| GpuTimer::new(&device, &queue));
+        let culler = indirect_first.then(|| cull::GpuCuller::new(&device, multi_draw_indirect));
         let vertex = wgpu::BufferUsages::VERTEX;
         let vfx_layout = vfx::bind_layout(&device);
         let vfx_uniforms = Stream::new(&device, "vfx uniforms", wgpu::BufferUsages::UNIFORM);
@@ -791,6 +815,8 @@ impl Renderer {
             materials: Vec::new(),
             sodium_materials: Vec::new(),
             groups: Vec::new(),
+            retained_groups: Vec::new(),
+            culler,
             dense_of: Default::default(),
             lod_memory: Default::default(),
             model_lods: true,
@@ -1435,6 +1461,13 @@ impl Renderer {
             })
             .collect();
         let (vertices, indices) = self.buffers(bytemuck::cast_slice(&verts), &all);
+        let (mega_base_vertex, mega_first_index) = match &mut self.culler {
+            Some(c) => {
+                c.mark_meshes_dirty();
+                c.mega.push(&self.device, &self.queue, &verts, &all)
+            }
+            None => (0, 0),
+        };
         let (centre, radius) = crate::culling::bounding_sphere(&m.positions);
         let (min, max) = m.positions.iter().fold(
             (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)),
@@ -1450,6 +1483,8 @@ impl Renderer {
             radius,
             min,
             max,
+            mega_base_vertex,
+            mega_first_index,
         })
     }
 
@@ -1491,6 +1526,8 @@ impl Renderer {
             radius,
             min: Vec3::ZERO,
             max: Vec3::ZERO,
+            mega_base_vertex: 0,
+            mega_first_index: 0,
         })
     }
 
@@ -1519,6 +1556,8 @@ impl Renderer {
             radius: radius + 1.0,
             min: Vec3::ZERO,
             max: Vec3::ZERO,
+            mega_base_vertex: 0,
+            mega_first_index: 0,
         })
     }
 
@@ -1526,6 +1565,9 @@ impl Renderer {
     pub fn remove_mesh(&mut self, id: MeshId) {
         if let Some(slot) = self.meshes.get_mut(id.0 as usize) {
             *slot = None;
+        }
+        if let Some(c) = &mut self.culler {
+            c.mark_meshes_dirty();
         }
         // Its dent mesh goes too, so a new mesh in the slot builds its own.
         if let Some((d, _)) = self.dense_of.remove(&id)
@@ -1547,6 +1589,75 @@ impl Renderer {
     /// any distance, for before-and-after captures.
     pub fn set_far_structures(&mut self, on: bool) {
         self.far_structures = on;
+    }
+
+    /// Turns GPU-driven culling and indirect drawing on or off (on by default
+    /// when the backend supports compute + indirect first instance).
+    pub fn set_gpu_culling(&mut self, on: bool) {
+        if let Some(c) = &mut self.culler {
+            c.enabled = on;
+        }
+    }
+
+    /// Whether GPU-driven culling is currently active.
+    pub fn gpu_culling(&self) -> bool {
+        self.culler.as_ref().is_some_and(|c| c.enabled)
+    }
+
+    /// Whether desktop `multi_draw_indexed_indirect` is available.
+    pub fn multi_draw_indirect(&self) -> bool {
+        self.culler
+            .as_ref()
+            .is_some_and(|c| c.enabled && c.multi_draw_indirect)
+    }
+
+    /// Uploads a static group of lit instances (foliage, scatter, roadside
+    /// props, landmark parts) retained in GPU memory for O(1) per-frame
+    /// submission via [`Frame::draw_instance_group`].
+    pub fn upload_instance_group(
+        &mut self,
+        instances: &[crate::StaticInstance],
+    ) -> crate::InstanceGroupId {
+        let g = cull::RetainedGroup {
+            instances: instances.to_vec(),
+        };
+        let id = if let Some(i) = self.retained_groups.iter().position(Option::is_none) {
+            self.retained_groups[i] = Some(g);
+            crate::InstanceGroupId(i as u32)
+        } else {
+            self.retained_groups.push(Some(g));
+            crate::InstanceGroupId(self.retained_groups.len() as u32 - 1)
+        };
+        if let Some(c) = &mut self.culler {
+            c.mark_static_dirty();
+        }
+        id
+    }
+
+    /// Replaces the instances in an existing static instance group.
+    pub fn update_instance_group(
+        &mut self,
+        id: crate::InstanceGroupId,
+        instances: &[crate::StaticInstance],
+    ) {
+        if let Some(slot) = self.retained_groups.get_mut(id.0 as usize) {
+            *slot = Some(cull::RetainedGroup {
+                instances: instances.to_vec(),
+            });
+            if let Some(c) = &mut self.culler {
+                c.mark_static_dirty();
+            }
+        }
+    }
+
+    /// Removes a static instance group; its handle may be reused.
+    pub fn remove_instance_group(&mut self, id: crate::InstanceGroupId) {
+        if let Some(slot) = self.retained_groups.get_mut(id.0 as usize) {
+            *slot = None;
+            if let Some(c) = &mut self.culler {
+                c.mark_static_dirty();
+            }
+        }
     }
 
     /// Registers a material.
