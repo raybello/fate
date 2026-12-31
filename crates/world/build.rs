@@ -21,6 +21,7 @@ struct File {
     group_scale_m: f32,
     #[serde(default = "ge")]
     group_edge: f32,
+    grass: Grass,
     species: Vec<Species>,
 }
 
@@ -30,6 +31,20 @@ fn gs() -> f32 {
 
 fn ge() -> f32 {
     0.08
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Grass {
+    cell_m: f32,
+    spacing_m: f32,
+    height_m: (f32, f32),
+    road_clear_m: f32,
+    max_slope: f32,
+    sway_m: f32,
+    plains: (f32, f32, f32),
+    hills: (f32, f32, f32),
+    mesa: (f32, f32, f32),
 }
 
 #[derive(Deserialize, Debug)]
@@ -85,10 +100,11 @@ fn main() {
     println!("cargo:rerun-if-changed={path}");
     let src = std::fs::read_to_string(path).expect("data/foliage.ron");
     let f: File = ron::from_str(&src).expect("data/foliage.ron is valid");
+    let g = &f.grass;
     let mut o = String::new();
     let _ = write!(
         o,
-        "FoliageParams {{ version: {}, cell_m: {:?}, forest_scale_m: {:?}, forest_from: {:?}, forest_full: {:?}, route_clear_m: {:?}, root_m: {:?}, group_scale_m: {:?}, group_edge: {:?}, species: vec![",
+        "FoliageParams {{ version: {}, cell_m: {:?}, forest_scale_m: {:?}, forest_from: {:?}, forest_full: {:?}, route_clear_m: {:?}, root_m: {:?}, group_scale_m: {:?}, group_edge: {:?}, grass: GrassParams {{ cell_m: {:?}, spacing_m: {:?}, height_m: {:?}, road_clear_m: {:?}, max_slope: {:?}, sway_m: {:?}, plains: {:?}, hills: {:?}, mesa: {:?} }}, species: vec![",
         f.version,
         f.cell_m,
         f.forest_scale_m,
@@ -97,7 +113,16 @@ fn main() {
         f.route_clear_m,
         f.root_m,
         f.group_scale_m,
-        f.group_edge
+        f.group_edge,
+        g.cell_m,
+        g.spacing_m,
+        g.height_m,
+        g.road_clear_m,
+        g.max_slope,
+        g.sway_m,
+        g.plains,
+        g.hills,
+        g.mesa
     );
     for s in &f.species {
         let collider = match &s.collider {
