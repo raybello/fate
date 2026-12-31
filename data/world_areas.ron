@@ -151,4 +151,28 @@
             (species: "train_derailed", kind: Luggage, chance: 0.9, spots: [(-12.0, 0.0, 4.5), (-18.0, 0.0, -4.5), (-24.0, 0.0, 4.0)], yaw_deg: 40.0),
         ],
     ),
+    // The Hollow at the world's landmarks (fate_game::world_areas::
+    // place_at_landmarks): by prop species, a nest `offset_m` from the prop
+    // or a patrol on a loop `patrol_radius_m` round it, by `chance` a prop.
+    // Placed after the grid on a stream of their own, so no other area
+    // moves, and skipped within `min_gap_m` of any area. The site and each
+    // loop point stand on the navmesh (data/nav.ron) built over the ground,
+    // within `snap_m`; a patrol needs 3 points on it. The tier comes from
+    // the distance to the settlement, as for any area, and `count_scale`
+    // sizes the drones per fill against the kind's tier count. The landmark
+    // ids are the landmarks lane's (FATE-128); a species the world has no
+    // prop of gets nothing.
+    landmarks: (
+        min_gap_m: 80.0,
+        patrol_radius_m: 30.0,
+        snap_m: 6.0,
+        sites: [
+            (species: "airliner_crashed",    kind: Nest,   chance: 1.0,  offset_m: 35.0, count_scale: 1.25),
+            (species: "train_derailed",      kind: Patrol, chance: 1.0,  offset_m: 0.0,  count_scale: 1.0),
+            (species: "building_demolished", kind: Nest,   chance: 0.7,  offset_m: 20.0, count_scale: 1.0),
+            (species: "gas_station_burnt",   kind: Nest,   chance: 0.6,  offset_m: 25.0, count_scale: 1.0),
+            (species: "overpass_collapsed",  kind: Patrol, chance: 0.8,  offset_m: 0.0,  count_scale: 1.0),
+            (species: "shack_abandoned",     kind: Nest,   chance: 0.35, offset_m: 20.0, count_scale: 0.5),
+        ],
+    ),
 )

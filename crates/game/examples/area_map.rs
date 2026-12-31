@@ -41,9 +41,21 @@ fn place(seed: u64) -> (Generator, Vec<SpawnArea>) {
 }
 
 fn map(seed: u64, out: &str, size: f32, px: usize) {
-    let (g, areas) = place(seed);
+    let (g, mut areas) = place(seed);
     let f = world_areas::areas();
     let s = fate_core::WorldOrigin::default().to_local(g.settlement());
+    // The Hollow at the landmarks, after the grid's (whose caches these are).
+    let grid = areas.len();
+    let props = fate_game::world_caches::generator_props(&g);
+    let at = world_areas::place_at_landmarks(
+        f,
+        seed,
+        s,
+        &props,
+        &areas,
+        world_areas::worldgen_ground(&g),
+    );
+    areas.extend(at);
     let m = size / px as f32;
     let mut img = vec![0u8; px * px * 3];
     for j in 0..px {
@@ -134,7 +146,7 @@ fn map(seed: u64, out: &str, size: f32, px: usize) {
         f,
         seed,
         s,
-        &areas,
+        &areas[..grid],
         &pois(&g),
         world_areas::worldgen_ground(&g),
     );
@@ -142,7 +154,7 @@ fn map(seed: u64, out: &str, size: f32, px: usize) {
         f,
         seed,
         s,
-        &fate_game::world_caches::generator_props(&g),
+        &props,
         world_areas::worldgen_ground(&g),
     ));
     for c in &caches {
@@ -182,11 +194,12 @@ fn map(seed: u64, out: &str, size: f32, px: usize) {
         .expect("write the png");
     let by = |k| areas.iter().filter(|a| a.kind == k).count();
     println!(
-        "seed {seed}: {} areas ({} nests, {} patrols, {} hot zones), {} caches -> {out}",
+        "seed {seed}: {} areas ({} nests, {} patrols, {} hot zones; {} at landmarks), {} caches -> {out}",
         areas.len(),
         by(AreaKind::Nest),
         by(AreaKind::Patrol),
         by(AreaKind::Hot),
+        areas.len() - grid,
         caches.len()
     );
 }

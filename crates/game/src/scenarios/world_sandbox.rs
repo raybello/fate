@@ -91,9 +91,10 @@ fn install_areas(app: &mut App, world_seed: u64, frame: fate_sim::BodyHandle) {
     let g = Generator::open_world(world_seed);
     let f = world_areas::areas();
     let pois = world_areas::generator_pois(&g);
-    let areas = world_areas::place_in_world(f, world_seed, &g, &pois);
+    let mut areas = world_areas::place_in_world(f, world_seed, &g, &pois);
     let wo = *app.world.resource::<fate_core::WorldOrigin>();
     let settlement = wo.to_local(g.settlement());
+    let props = world_caches::generator_props(&g);
     let mut caches = world_caches::place(
         f,
         world_seed,
@@ -107,10 +108,21 @@ fn install_areas(app: &mut App, world_seed: u64, frame: fate_sim::BodyHandle) {
         f,
         world_seed,
         settlement,
-        &world_caches::generator_props(&g),
+        &props,
         world_areas::worldgen_ground(&g),
     ));
     world_caches::install(&mut app.world, f, &caches);
+    // The Hollow at the landmarks, after the caches: those stay as placed
+    // from the grid's areas.
+    let at_landmarks = world_areas::place_at_landmarks(
+        f,
+        world_seed,
+        settlement,
+        &props,
+        &areas,
+        world_areas::worldgen_ground(&g),
+    );
+    areas.extend(at_landmarks);
     world_areas::install(&mut app.world, areas);
 }
 
