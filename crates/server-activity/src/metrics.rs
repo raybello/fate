@@ -115,6 +115,12 @@ pub fn render(s: &Sample) -> String {
         &s.traffic.bytes_out,
     );
     one(
+        "fate_snapshots_skipped_total",
+        "counter",
+        "Snapshots not sent because the player's last one was still being written.",
+        &s.traffic.snapshots_skipped,
+    );
+    one(
         "fate_inputs_late_total",
         "counter",
         "Input frames that arrived after their tick, repeats included.",
@@ -239,6 +245,7 @@ mod tests {
             traffic: Traffic {
                 bytes_in: 11,
                 bytes_out: 22,
+                snapshots_skipped: 3,
             },
             ..Default::default()
         };
@@ -252,6 +259,7 @@ mod tests {
             "fate_phase{phase=\"running\"} 1",
             "fate_bytes_in_total 11",
             "fate_bytes_out_total 22",
+            "fate_snapshots_skipped_total 3",
             "fate_ticks_over_budget_total 1",
             "fate_tick_seconds_bucket{le=\"0.006\"} 1",
             "fate_tick_seconds_bucket{le=\"+Inf\"} 2",

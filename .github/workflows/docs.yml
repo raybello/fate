@@ -113,6 +113,7 @@ jobs:
           cargo build -p fate-client-web --target wasm32-unknown-unknown --profile wasm-release
           scripts/wasm-bindgen.sh \
             target/wasm32-unknown-unknown/wasm-release/fate_client_web.wasm dist/web
+          scripts/lobby-build.sh dist/web
           scripts/build-pak.sh web target/wasm32-unknown-unknown/wasm-release dist/web
           scripts/web-play-package.sh dist/web site/play
       # The deployed wasm has no function names (FATE-132); this copy does,
@@ -122,7 +123,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: fate-client-web-names-${{ github.sha }}
-          path: dist/web/fate_client_web_bg.names.wasm
+          path: dist/web/*_bg.names.wasm
           retention-days: 90
       # GitHub Pages is set to deploy from Actions ("build_type: workflow"), so the
       # site goes out as a Pages artefact, not through a gh-pages branch.

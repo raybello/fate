@@ -26,9 +26,13 @@ rand_pcg.workspace = true
 fate-game = { workspace = true, optional = true }
 fate-sim = { workspace = true, optional = true }
 bevy_ecs = { workspace = true, optional = true }
+# The client's way into a match and back (`lobby`, FATE-60 and FATE-61).
+fate-meta = { workspace = true, optional = true }
+pollster = { workspace = true, optional = true }
 
 [features]
-game = ["dep:fate-game", "dep:fate-sim", "dep:bevy_ecs"]
+game = ["dep:fate-game", "dep:fate-sim", "dep:bevy_ecs", "lobby"]
+lobby = ["dep:fate-meta", "dep:pollster"]
 
 [dev-dependencies]
 proptest.workspace = true

@@ -711,6 +711,69 @@ caret was U+258F, which Inter never had, so no caret showed. Both are now a thin
     - **The ported WGSL keeps its comments**: they carry the effects' MIT notices, and
       stripping them would save about 21 KB gzip.
 
+#### FATE-60: the lobby module
+
+Online play put the SpacetimeDB SDK into the client, and with Scrapyard Brawl on top the wasm was
+7.229 MB gzip, over the 7.2 MB budget. The budget stays; two cuts bring it to 6.783 MB:
+
+1. **The lobby is a wasm module of its own** (`crates/lobby-web`,
+   [how it works](matchmaking.md#the-browsers-lobby-module)). The page fetches it only for online
+   play: −0.320 MB.
+2. **Text shaping and glyph outlines at `opt-level = "z"`** (read-fonts, harfrust, skrifa, vello_cpu,
+   vello_common, kurbo): −0.126 MB. egui lays a string out and rasterises its glyphs once, then keeps
+   both.
+
+```mermaid
+xychart-beta
+    title "First download: client wasm, MB gzip -9"
+    x-axis ["SDK linked in", "lobby module", "and text at z"]
+    y-axis "MB" 6.4 --> 7.4
+    bar [7.229, 6.909, 6.783]
+    line [7.2, 7.2, 7.2]
+```
+
+*The line is the unchanged budget, `[web] wasm_gz_mb` = 7.2.*
+
+| MB = 2²⁰ bytes, `scripts/ci/wasm-size.sh` | Raw | gzip -9 | brotli -q 11 |
+| --- | --- | --- | --- |
+| Client, SDK linked in | 21.063 | 7.229 | 4.978 |
+| Client, after both cuts | 19.784 | **6.783** | 4.687 |
+| Lobby module, online play only | 1.104 | 0.411 | 0.317 |
+| Client on the main it landed on (8222fe31) | 19.865 | **6.814** | 4.705 |
+
+$$
+\text{headroom} = 7.2 - 6.814 = 0.386\ \text{MB}
+\qquad
+\text{an online player's total} = 6.783 + 0.411 = 7.194\ \text{MB}
+$$
+
+An online player downloads 0.035 MB less than with the SDK linked in, and everyone else 0.446 MB less.
+The module alone is bigger than the 0.320 MB it took out of the client, because each module carries its
+own allocator, formatting and collections. CI's runner reads about 0.025 MB more than this Mac for the
+same tree.
+
+**Frame time is unchanged** (`scripts/perf-web.mjs`, headless Chromium, WebGPU, 1920 × 1080, on an
+M-series Mac shared with other builds; before and after run in alternating pairs, the median of three;
+CPU per frame on the main thread, which the browser times in steps of 0.1 ms):
+
+| Scene | CPU p50, before → after | CPU mean | CPU p99 | Frame interval p99 |
+| --- | --- | --- | --- | --- |
+| Mission 1 (`test.m1.autoplay`, 200 s) | 2.5 → 2.5 ms | 3.94 → 3.92 ms | 11.5 → 11.4 ms | 16.7 → 16.7 ms |
+| Networked, 30 players (`activity.yard_skirmish`, 30 s with the start-up) | 2.2 → 2.3 ms | 2.49 → 2.52 ms | 6.4 → 6.3 ms | 16.7 → 16.7 ms |
+
+The networked differences are inside the spread between runs of the same build (p50 2.2 to 2.3 ms, mean
+2.45 to 2.54 ms).
+
+**Going online** (local store, five cold starts, 50 Mbps with 20 ms a request, gzip): the module
+downloads in 0.38 s and the player is signed in 0.48 s after the page asks for it, 0.03 s after the first
+frame. It loads beside the start, so the wait is not seen.
+
+??? warning "Differences from Plane (FATE-60 wasm diet)"
+    - **The lobby module's size has no budget.** CI's `wasm` job prints it; only the client's is checked.
+    - **It loads with the page when `?meta=` is set**, not when **Play online** is pressed: a player with a
+      store is signed in by the time they press it.
+    - **The browser's lobby does not reconnect by itself** when the store goes away, as before (the desktop's
+      does): the menu says why, and a reload signs the same player in again.
 
 ## client-native
 

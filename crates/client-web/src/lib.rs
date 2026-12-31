@@ -92,6 +92,59 @@ pub struct UrlOptions {
     pub join_hash: Option<String>,
     /// The join token (`token=`).
     pub join_token: String,
+    /// A binary join token in hex (`tokenhex=`), as a match's comes from the
+    /// queue (FATE-60); wins over `token=`.
+    pub join_token_hex: Option<Vec<u8>>,
+    /// Online play on the meta store (FATE-60): its SpacetimeDB address
+    /// (`meta=`) and database (`db=`).
+    pub meta: Option<(String, String)>,
+    /// This page plays match `lobby_match=` from the queue, of activity
+    /// `activity=`: when it closes, the page goes back to the results.
+    pub lobby_match: Option<u64>,
+    /// The activity of `lobby_match=` or `results=` (`activity=`).
+    pub lobby_activity: Option<String>,
+    /// Show the results of match `results=` (back from playing it).
+    pub results: Option<u64>,
+}
+
+/// `%3A` and the like decoded (a `meta=` address carries `:` and `/`).
+pub fn decode_uri(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        match (
+            b[i],
+            s.get(i + 1..i + 3)
+                .and_then(|h| u8::from_str_radix(h, 16).ok()),
+        ) {
+            (b'%', Some(x)) => {
+                out.push(x);
+                i += 3;
+            }
+            (c, _) => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// `"0a1b"` → `[0x0a, 0x1b]`; `None` on anything else.
+pub fn unhex(s: &str) -> Option<Vec<u8>> {
+    if !s.len().is_multiple_of(2) {
+        return None;
+    }
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(s.get(i..i + 2)?, 16).ok())
+        .collect()
+}
+
+/// Bytes as lowercase hex.
+pub fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
 impl UrlOptions {
@@ -116,7 +169,14 @@ impl UrlOptions {
             join_ws: None,
             join_hash: None,
             join_token: "web".into(),
+            join_token_hex: None,
+            meta: None,
+            lobby_match: None,
+            lobby_activity: None,
+            results: None,
         };
+        let mut meta_url = None;
+        let mut meta_db = None;
         for pair in query.trim_start_matches('?').split('&') {
             let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
             match k {
@@ -143,8 +203,17 @@ impl UrlOptions {
                 "join_ws" => o.join_ws = v.parse().ok(),
                 "hash" if !v.is_empty() => o.join_hash = Some(v.to_string()),
                 "token" if !v.is_empty() => o.join_token = v.to_string(),
+                "tokenhex" => o.join_token_hex = unhex(v),
+                "meta" if !v.is_empty() => meta_url = Some(decode_uri(v)),
+                "db" if !v.is_empty() => meta_db = Some(v.to_string()),
+                "lobby_match" => o.lobby_match = v.parse().ok(),
+                "activity" if !v.is_empty() => o.lobby_activity = Some(v.to_string()),
+                "results" => o.results = v.parse().ok(),
                 _ => {}
             }
+        }
+        if let (Some(u), Some(d)) = (meta_url, meta_db) {
+            o.meta = Some((u, d));
         }
         if o.playtest {
             let p = Playtest::builtin();
@@ -169,6 +238,8 @@ mod rehearse;
 /// Browser entry points.
 #[cfg(all(target_arch = "wasm32", feature = "render"))]
 mod web;
+#[cfg(all(target_arch = "wasm32", feature = "render"))]
+mod web_lobby;
 
 /// Returns the client version to JavaScript.
 #[cfg(target_arch = "wasm32")]
@@ -201,6 +272,26 @@ mod tests {
     #[test]
     fn version_names_the_package() {
         assert!(version().starts_with("fate-client-web "));
+    }
+
+    #[test]
+    fn online_play_options_parse() {
+        let o = UrlOptions::parse(
+            "?meta=http%3A%2F%2F127.0.0.1%3A3010&db=fate-meta&join=127.0.0.1:5000\
+             &tokenhex=0a1bff&lobby_match=59&activity=activity.net_duel",
+        );
+        assert_eq!(
+            o.meta,
+            Some(("http://127.0.0.1:3010".into(), "fate-meta".into()))
+        );
+        assert_eq!(o.join_token_hex, Some(vec![0x0a, 0x1b, 0xff]));
+        assert_eq!(o.lobby_match, Some(59));
+        assert_eq!(o.lobby_activity.as_deref(), Some("activity.net_duel"));
+        assert!(o.play, "a join plays");
+        assert_eq!(UrlOptions::parse("?results=7").results, Some(7));
+        assert_eq!(UrlOptions::parse("?meta=x").meta, None, "needs db=");
+        assert_eq!(unhex("0g"), None);
+        assert_eq!(hex(&[1, 0xab]), "01ab");
     }
 
     #[test]
