@@ -105,10 +105,17 @@ impl GlbModel {
             let tex = pbr
                 .base_color_texture()
                 .map(|t| t.texture().source().index());
+            // glTF alphaMode MASK becomes an alpha-tested cutout (FATE-128:
+            // leaves, impostor cards, fences): a negative base alpha holds
+            // the cutoff (`MaterialDesc::cutout`).
+            let mut base_color = pbr.base_color_factor();
+            if m.alpha_mode() == gltf::material::AlphaMode::Mask {
+                base_color[3] = -m.alpha_cutoff().unwrap_or(0.5).clamp(0.01, 1.0);
+            }
             out.materials.push(GlbMaterial {
                 name: m.name().unwrap_or_default().to_string(),
                 desc: MaterialDesc {
-                    base_color: pbr.base_color_factor(),
+                    base_color,
                     roughness: pbr.roughness_factor(),
                     metallic: pbr.metallic_factor(),
                     emissive: m.emissive_factor(),
