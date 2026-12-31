@@ -1,0 +1,13 @@
+// An abandoned van to strip (FATE-128 world loot cache): three charges. Its
+// model is split into the body and the two rear doors (hinged at the rear
+// corners); the boxes are its collision.
+(
+    version: 1,
+    id: "cache.wreck",
+    mesh: "assets/props/cache_wreck/cache_wreck.glb#cache_wreck",
+    model: Some(("assets/props/cache_wreck/cache_wreck.glb", "cache_wreck")),
+    salvage: Some((table: "salvage.abandoned", charges: 3)),
+    pieces: [
+        (name: "body", half: (1.1, 1.2, 1.95), offset: (0.0, 1.2, 0.0), mass: 1800.0, break_impulse: None, colour: (0.70, 0.62, 0.48)),
+    ],
+)

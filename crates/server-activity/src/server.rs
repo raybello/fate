@@ -10,7 +10,7 @@ use fate_core::{InputFrame, TICK_HZ};
 use fate_game::activity::{self, ActivityDef, MatchClock};
 use fate_game::brawl::BrawlRun;
 use fate_game::damage::VehicleWrecked;
-use fate_game::lag_comp::{LagHistory, LagRewind};
+use fate_game::lag_comp::{LagHistory, apply_rewinds};
 use fate_game::quarry::QuarryRun;
 use fate_game::replicate::{NetIds, replica_hashes, replicas};
 use fate_game::sim_host::SimHost;
@@ -635,20 +635,21 @@ impl ActivityServer {
     /// rounds against the history at that player's view tick. Without any
     /// view tick nothing is inserted, and rounds see the vehicles as they
     /// are.
+    /// A match replay records the decisions (slot, view tick), so playback
+    /// and `replay verify` judge the same rounds the same way (FATE-64).
     fn set_rewind(&mut self, t: u32) {
-        let mut map = std::collections::BTreeMap::new();
         let world = &mut self.host.app.world;
-        let mut q = world.query::<(Entity, &DriverInput)>();
-        let drivers: Vec<(Entity, usize)> = q.iter(world).map(|(e, d)| (e, d.0)).collect();
-        for (e, slot) in drivers {
-            if let Some(r) = self.lag.rewind_tick(slot, t) {
-                map.insert(e, r);
-            }
-        }
-        if map.is_empty() {
-            world.remove_resource::<LagRewind>();
-        } else {
-            world.insert_resource(LagRewind(map));
+        let mut q = world.query::<&DriverInput>();
+        let mut slots: Vec<usize> = q.iter(world).map(|d| d.0).collect();
+        slots.sort_unstable();
+        let rewinds: Vec<(usize, u32)> = slots
+            .into_iter()
+            .filter_map(|slot| self.lag.rewind_tick(slot, t).map(|r| (slot, r)))
+            .collect();
+        apply_rewinds(world, &rewinds);
+        if self.match_replay && !rewinds.is_empty() {
+            self.recorder
+                .record_rewinds(t, rewinds.iter().map(|&(s, r)| (s as u8, r)).collect());
         }
     }
 

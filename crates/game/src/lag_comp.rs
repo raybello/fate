@@ -54,6 +54,27 @@ impl HistoryFrame {
 #[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
 pub struct LagRewind(pub BTreeMap<Entity, u32>);
 
+/// Sets the coming tick's [`LagRewind`] from (player slot, view tick) pairs:
+/// each slot's vehicle (its `DriverInput`) judges its new rounds at that
+/// tick. No pairs removes it. The server and replay playback (FATE-64) both
+/// set it through here, so a replay rebuilds the very map the server used.
+pub fn apply_rewinds(world: &mut World, slots: &[(usize, u32)]) {
+    let mut map = BTreeMap::new();
+    if !slots.is_empty() {
+        let mut q = world.query::<(Entity, &crate::vehicle::DriverInput)>();
+        for (e, d) in q.iter(world) {
+            if let Some(&(_, t)) = slots.iter().find(|(s, _)| *s == d.0) {
+                map.insert(e, t);
+            }
+        }
+    }
+    if map.is_empty() {
+        world.remove_resource::<LagRewind>();
+    } else {
+        world.insert_resource(LagRewind(map));
+    }
+}
+
 /// The last [`HISTORY_TICKS`] ticks and the current one.
 #[derive(Resource, Clone, Debug, Default)]
 pub struct LagHistory {
