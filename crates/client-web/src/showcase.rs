@@ -72,7 +72,8 @@ pub const GLB_SLICE_BUDGET_MS: f64 = 4.0;
 
 fn finished(prep: fate_render::GlbPrep, path: &str) -> Prepared {
     let (mut model, mips) = prep.finish();
-    model.set_lod_distances(fate_core::lods::ModelLods::builtin().for_path(path));
+    let lods = fate_core::lods::ModelLods::builtin();
+    model.set_lod_distances(&lods.steps(path), lods.far_level(path));
     Prepared {
         model: std::sync::Arc::new(model),
         mips,

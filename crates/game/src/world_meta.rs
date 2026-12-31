@@ -85,6 +85,10 @@ fn req(parts: &[u8]) -> fate_meta::RequestId {
 }
 
 impl WorldStore for MetaWorldStore<'_> {
+    fn now_ms(&mut self) -> Option<u64> {
+        pollster::block_on(self.store.now_ms()).ok()
+    }
+
     fn create_world(
         &mut self,
         seed: u64,
