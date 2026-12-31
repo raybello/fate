@@ -29,6 +29,9 @@ pub(super) struct GpuTimer {
     pub last: Vec<(&'static str, f32)>,
     /// Last frame's span, first pass begin to last pass end, in ms.
     pub span: Option<f32>,
+    /// Non-overlapping wall-clock GPU time added by the post stack after the
+    /// scene pass, in ms (accurate on tile-based GPUs where passes overlap).
+    pub post_span: Option<f32>,
 }
 
 impl GpuTimer {
@@ -59,6 +62,7 @@ impl GpuTimer {
             active: false,
             last: Vec::new(),
             span: None,
+            post_span: None,
         }
     }
 
@@ -141,6 +145,23 @@ impl GpuTimer {
             self.span = first
                 .zip(last)
                 .map(|(a, b)| b.saturating_sub(a) as f32 * self.period_ns / 1e6);
+            let scene_end = self
+                .in_flight
+                .iter()
+                .enumerate()
+                .filter(|(_, l)| matches!(**l, "scene" | "impact"))
+                .map(|(k, _)| ticks[2 * k + 1])
+                .max();
+            let post_end = self
+                .in_flight
+                .iter()
+                .enumerate()
+                .filter(|(_, l)| matches!(**l, "bloom" | "tonemap" | "post" | "dof" | "volumetric"))
+                .map(|(k, _)| ticks[2 * k + 1])
+                .max();
+            self.post_span = scene_end
+                .zip(post_end)
+                .map(|(s, p)| p.saturating_sub(s) as f32 * self.period_ns / 1e6);
         }
         self.readback.unmap();
         self.state.store(IDLE, Ordering::Release);

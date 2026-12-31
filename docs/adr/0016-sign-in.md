@@ -1,6 +1,6 @@
 # 0016: Sign-in and account recovery
 
-- **Status:** Proposed
+- **Status:** Accepted (provider chosen by the owner, 2026-12-31)
 - **Date:** 2026-12-29
 - **Deciders:** Tiny (lead); the provider account goes to the owner
 - **Plane:** FATE-99; spec 07b §13
@@ -50,13 +50,15 @@ redirect, and CORS on the token endpoint.
 
 ## Decision
 
-**The design is provider-agnostic. The provider is proposed, not chosen.**
+**The design is provider-agnostic. The provider is D, Auth0's free tier**,
+chosen by the owner on 31 December 2026.
 
-- **Proposed provider: D (Auth0 passwordless email)** for production, once
-  the owner approves an account. It delivers the email, which is the hard
-  part of magic links. A, Keycloak, is the fallback if we'd rather not
-  depend on a vendor, and it needs an SMTP sender. No account has been
-  created.
+- **Provider: D (Auth0 passwordless email).** It delivers the email, which
+  is the hard part of magic links. A, Keycloak, stays the fallback if we'd
+  rather not depend on a vendor, and it needs an SMTP sender. The owner
+  creates the tenant; the code reads it from the `FATE_OIDC_*` repository
+  variables, so nothing else changes then
+  ([Sign-in provider](../guides/sign-in-provider.md)).
 - **Development uses our own dev provider** (`fate-auth --dev`, part 2):
   discovery, JWKS and a dev sign-in page on localhost, so the whole flow
   runs with no third party.

@@ -65,6 +65,7 @@ mod nav_capture;
 mod orbit_capture;
 mod perf_capture;
 mod pipes_capture;
+mod postfx_capture;
 mod pumps_capture;
 mod quarry_capture;
 mod replay_viewer;
@@ -178,6 +179,14 @@ struct Args {
     /// numbers to this JSON file, then exit (FATE-137).
     #[arg(long, value_name = "JSON")]
     water_gpu: Option<PathBuf>,
+    /// Time the post-processing stack across the busiest scenes and write the
+    /// numbers to this JSON file, then exit.
+    #[arg(long, value_name = "JSON")]
+    postfx_gpu: Option<PathBuf>,
+    /// Capture before/after post-processing stills headless into this folder,
+    /// then exit.
+    #[arg(long, value_name = "DIR")]
+    postfx_capture: Option<PathBuf>,
     /// Draw no water (FATE-137), for before-and-after captures and
     /// frame-time comparisons.
     #[arg(long)]
@@ -500,17 +509,23 @@ struct Args {
     meta_db: String,
     /// The identity provider for --link-account and --recover-account
     /// (an OIDC issuer URL; `fate-auth --dev` in development).
+    /// A release build has the one it was built with (FATE_OIDC_ISSUER).
     #[arg(long, value_name = "URL")]
     issuer: Option<String>,
-    /// The provider's client id for this app.
-    #[arg(long, value_name = "ID", default_value = "fate-desktop")]
-    client_id: String,
+    /// The provider's client id for this app (default: the build's
+    /// FATE_OIDC_DESKTOP_CLIENT, else fate-desktop).
+    #[arg(long, value_name = "ID")]
+    client_id: Option<String>,
+    /// The loopback port the provider redirects to (default: the build's
+    /// FATE_OIDC_LOOPBACK_PORT, else any free one).
+    #[arg(long, value_name = "PORT")]
+    redirect_port: Option<u16>,
     /// Link this machine's account to the provider, in the browser, and exit.
-    #[arg(long, requires_all = ["meta", "issuer"])]
+    #[arg(long, requires = "meta")]
     link_account: bool,
     /// Sign in to the provider's account on this machine, in the browser,
     /// and exit: the account recovered from another device.
-    #[arg(long, requires_all = ["meta", "issuer"])]
+    #[arg(long, requires = "meta")]
     recover_account: bool,
     /// Forget the kept sign-in token and exit.
     #[arg(long)]
@@ -1627,6 +1642,26 @@ fn main() -> Result<()> {
             .context("--size must be WIDTHxHEIGHT")?;
         return water_capture::gpu(p, size, args.frames.unwrap_or(60));
     }
+    if let Some(p) = &args.postfx_gpu {
+        let size = args
+            .size
+            .split_once('x')
+            .and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?)))
+            .context("--size must be WIDTHxHEIGHT")?;
+        let preset =
+            PresetId::parse(&args.preset).context("--preset must be low, medium or high")?;
+        return postfx_capture::gpu(p, size, preset, args.frames.unwrap_or(30));
+    }
+    if let Some(dir) = &args.postfx_capture {
+        let size = args
+            .size
+            .split_once('x')
+            .and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?)))
+            .context("--size must be WIDTHxHEIGHT")?;
+        let preset =
+            PresetId::parse(&args.preset).context("--preset must be low, medium or high")?;
+        return postfx_capture::run(dir, size, preset);
+    }
     if let Some(dir) = &args.world_capture {
         return world_capture::run(dir);
     }
@@ -1897,10 +1932,14 @@ fn account_commands(args: &Args) -> Result<Option<i32>> {
         db: args.meta_db.clone(),
     };
     if args.link_account || args.recover_account {
-        let provider = Provider {
-            issuer: args.issuer.clone().unwrap_or_default(),
-            client: args.client_id.clone(),
-        };
+        let provider = Provider::configured(
+            args.issuer.as_deref(),
+            args.client_id.as_deref(),
+            args.redirect_port,
+        )?
+        .context(
+            "no identity provider: pass --issuer, or use a build made with FATE_OIDC_ISSUER",
+        )?;
         let id_token = provider.id_token(&account::open_browser)?;
         let acc = if args.link_account {
             meta.sign_in(&Keychain::APP)?;
