@@ -82,7 +82,9 @@ real module in CI's `spacetime` job.
 The page signs in beside the game's start, and never in front of it. It
 does so only when it names a meta store: `?meta=<SpacetimeDB URL>&db=<database>`,
 or `data-meta-url` and `data-meta-db` on `<html>`. Linking also needs
-`issuer=` and `client=` (or `data-oidc-issuer` and `data-oidc-client`).
+`issuer=` and `client=` (or `data-oidc-issuer` and `data-oidc-client`, which
+the deployed page gets from the `FATE_OIDC_*` repository variables:
+[Sign-in provider](../guides/sign-in-provider.md)).
 Without them the game plays on its solo store as before.
 
 - **First visit:** `POST /v1/identity` makes the identity. Its token goes in
@@ -124,8 +126,8 @@ plays solo as before.
 | Flag | What |
 | --- | --- |
 | `--meta URL` | Signs in beside the start, with the token from the OS keychain, or a new anonymous identity whose token is then kept |
-| `--link-account --issuer URL` | Links this machine's account to the provider in the system browser, then exits |
-| `--recover-account --issuer URL` | Signs in to the provider's account on this machine (from another device), then exits |
+| `--link-account [--issuer URL]` | Links this machine's account to the provider in the system browser, then exits |
+| `--recover-account [--issuer URL]` | Signs in to the provider's account on this machine (from another device), then exits |
 | `--sign-out` | Deletes the kept token |
 
 - **The keychain** goes through the `keyring` crate (MIT OR Apache-2.0):
@@ -134,7 +136,9 @@ plays solo as before.
   entry is `io.github.raybello.fate` / `spacetimedb-token`.
 - **The browser flow** is OAuth for native apps (RFC 8252): the system
   browser opens the provider's authorize page, which redirects to
-  `http://127.0.0.1:<port>/callback`, with PKCE. The game waits on that port,
+  `http://127.0.0.1:<port>/callback`, with PKCE: any free port, or the one
+  registered with the provider (`--redirect-port`, or the build's
+  `FATE_OIDC_LOOPBACK_PORT`). The game waits on that port,
   exchanges the code for an id_token, then links or recovers as the web
   client does.
 - **HTTP** is `ureq` (MIT OR Apache-2.0) over rustls on `ring`, native

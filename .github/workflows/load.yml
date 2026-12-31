@@ -2,7 +2,9 @@ name: Server load
 
 # The nightly 30-player load test (FATE-66): fate-server-activity hosts
 # server.yard30 at 60 Hz for five minutes with 30 driving, firing bots and 5%
-# packet loss. The last good night's binary runs right after on the same
+# packet loss. Two more jobs beside it host the MVP activities the same way,
+# Scrapyard Brawl and Quarry Rush, with a bot in each of their 12 slots, from
+# the lobby on. The last good night's binary runs right after on the same
 # runner, because GitHub's runners differ by more than the 10% this looks for.
 # Fails when tonight's build needs over 10% more CPU per tick than that one,
 # or misses a [server] budget in perf-budgets.toml (spec 07b §12: 60% of a core,
@@ -33,8 +35,12 @@ env:
 
 jobs:
   load:
-    name: server load
+    name: server load (${{ matrix.what }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        what: [server.yard30, activity.scrapyard_brawl, activity.quarry_rush]
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -50,19 +56,23 @@ jobs:
           path: load-baseline
           key: load-baseline-${{ github.run_id }}
           restore-keys: load-baseline-
-      - name: 30 bots at 60 Hz
+      - name: Bots in every slot at 60 Hz
         env:
           TICKS: ${{ inputs.ticks || '18000' }}
-        run: scripts/ci/server-load.sh target/release/fate-server-activity load-baseline/fate-server-activity "$TICKS"
+          WHAT: ${{ matrix.what }}
+        run: scripts/ci/server-load.sh target/release/fate-server-activity load-baseline/fate-server-activity "$TICKS" "$WHAT"
+      # One job keeps the binary: the three build the same one.
       - name: Keep this server for tomorrow
+        if: matrix.what == 'server.yard30'
         run: mkdir -p load-baseline && cp target/release/fate-server-activity load-baseline/
       - uses: actions/cache/save@v4
+        if: matrix.what == 'server.yard30'
         with:
           path: load-baseline
           key: load-baseline-${{ github.run_id }}
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
-          name: server-load
+          name: server-load-${{ matrix.what }}
           path: load-out
           if-no-files-found: ignore

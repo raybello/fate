@@ -379,16 +379,26 @@ switch distance:
 
 With $d$ the distance from the camera to the mesh's bounding sphere, $s$ the
 preset's `lod_distance_scale`, $H$ the view's height in pixels and $\theta$
-its vertical field of view, level $i$ may draw when
+its vertical field of view, a metre at a metre covers
+$P = H / (2\tan(\theta/2))$ pixels, and level $i$ may draw when
 
 $$
-d \ge \max\left(s\,D_i,\; \frac{\delta_i}{p}\cdot\frac{H}{2\tan(\theta/2)}\right)
+d \ge \max\left(s\,k\,D_i,\; \frac{\delta_i}{p}\,P\right),
+\qquad k = \operatorname{clamp}\left(\frac{P}{P_0},\, 0.5,\, 2\right)
 $$
 
-where $D_i$ is its `distance_m`, $\delta_i$ its measured deviation and
-$p$ = `max_error_px` = 1. The second term is what stops a pop: whatever the
-data says, a level waits until its deviation covers less than a pixel, also
-in a 4K window or a zoomed view.
+where $D_i$ is its `distance_m`, $\delta_i$ its measured deviation,
+$p$ = `max_error_px` = 1 and $P_0$ = `reference_px_per_m` = 935, the view
+the distances are written for (1080 pixels, 60°).
+
+- **$k$ makes the switch one of size on screen.** A mesh $r$ metres across
+  covers $rP/d$ pixels, so on a view with twice the pixels per metre it
+  looks the same at twice the distance. A 720-pixel canvas switches at two
+  thirds of the distance, a 4K window at twice; `screen_scale` keeps $k$
+  inside 0.5 to 2 (FATE-127 part 3).
+- **The second term is what stops a pop:** whatever the data says, a level
+  waits until its deviation covers less than a pixel, also in a 4K window
+  or a zoomed view.
 
 **Worked example.** At 1080 pixels and 60°, $H / (2\tan 30°) = 935$, so a
 metre covers $935/d$ pixels. A level that strays 25 mm waits until
@@ -399,8 +409,28 @@ A mesh on a boundary must not flicker, so going back to a finer level takes
 10 % more than leaving it (`hysteresis`): out at 25 m, back at 22.5 m. The
 renderer remembers each draw's level by its mesh and its turn among that
 mesh's draws. When draws come and go, a turn can inherit another's level,
-which only matters inside that band. The shadow passes draw the same level
-as the view, so a mesh never shadows itself with another shape.
+which only matters inside that band.
+
+**A switch fades.** When a draw's level changes, both levels draw for
+`fade_s` (0.25 s), sharing the pixels by the screen-door dither of the
+[far switch](#far-versions-of-placed-structures): the level going out keeps
+the pixels whose noise is at least the fade's progress $t$, the one coming
+in those under it, so every pixel draws exactly once and the depth stays
+exact. A switch back during a fade runs the same fade backwards from where
+it is, so a mesh on the hysteresis band never jumps. A draw seen for the
+first time starts at its level without one. The shadow passes draw the
+level going out until the fade ends, so a mesh never shadows itself twice.
+A draw that is already dithered (a structure at its far switch, which
+fades its own way), a model still priming its fade-in, and the see-through
+own vehicle, whose pipeline has no dither, switch at once.
+
+```mermaid
+flowchart LR
+  P["select: size on screen,<br/>pixel limit, hysteresis"] -->|level changed| F["fade 0 → 1<br/>over fade_s"]
+  F --> O["old level, Dither::Out(t)"]
+  F --> N["new level, Dither::In(t)"]
+  P -->|same level| S["one draw, solid"]
+```
 
 Beyond the preset's `part_lod_distance` a whole vehicle already draws as one
 merged mesh per texture ([instancing and LOD](../architecture/render.md#instancing-and-lod)).
@@ -564,6 +594,74 @@ xychart-beta
 Both settings hold 60 fps, the browser's cap, so on this machine the web
 build gains headroom, not frames. The web client is 6.57 MB of gzipped
 wasm (budget 6.8).
+
+### Results: the cross-fade and the open world
+
+FATE-127 part 3 finished on 31 December 2026, for an open world filled with
+landmarks, rocks, trees and props at 60 fps.
+
+**The cross-fade.** `--lod-capture` now also writes `fade-<model>.png`: the
+semi tractor brought from 8 m to just past its first switch, with renderer
+time moving a quarter of `fade_s` per frame. For the 0.25 s of the fade it
+draws both levels (13,684 triangles), then only level 1 (4,925):
+
+![The semi tractor crossing to level 1: the start of the fade, a quarter, half, three quarters, done (twice the size, no filtering)](../assets/img/fate-127/fade-semi_tractor.png)
+
+At 1080 pixels and 60° the switch distances are the same as before ($k = 1$),
+so the 99 switches of the capture are unchanged.
+
+**Frame time.** `--perf-capture` with and without `--no-model-lods`, and
+`scripts/perf-web.mjs` with and without `?lods=off`, two alternating pairs,
+1920 × 1080, preset medium, on the Mac mini (Apple M1, Metal) the CI runner
+shares. `night` is `world.sandbox` at midnight with its clock stopped, `brawl`
+is `test.brawl.bots12`; both are new reference scenes. Native frame cost is
+$\max(t_\text{CPU}, t_\text{GPU})$; the first 30 frames are left out.
+
+| Web scene | Triangles, both passes | Main thread, median ms (runs) | Main thread, p99 ms (runs) | Frame interval, median | Missed vsyncs |
+| --- | --- | --- | --- | --- | --- |
+| sandbox, noon | 4,431,000 → 4,067,000 (−8.2 %) | 8.95, 9.3 → 9.0, 9.0 | 12.9, 14.3 → 13.3, 12.6 | 16.7 → 16.7 | 0 → 0 |
+| sandbox, night | 1,714,000 → 1,480,000 (−13.6 %) | 8.2, 8.1 → 8.2, 8.2 | 12.6, 12.3 → 12.7, 12.7 | 16.7 → 16.7 | 0 → 0 |
+| brawl | 117,000 → 60,000 (−48 %, mean of the runs) | 3.9, 3.8 → 3.9, 3.8 | 10.2, 5.6 → 5.7, 7.6 | 16.7 → 16.7 | 0 → 0 |
+
+The browser gives no GPU time, so the web column is the main thread's, which
+the LODs do not touch: every web scene holds 60 fps either way on this
+machine. The brawl's bots drive differently from run to run, so its
+triangles moved by half between runs of the same setting.
+
+| Native scene | Triangles, view | Triangles, shadows | Median frame, ms (runs) | p99, ms | Frames over 16.7 ms of 1,770 |
+| --- | --- | --- | --- | --- | --- |
+| sandbox, noon | 2,342,000 → 2,119,000 (−9.5 %) | 2,704,000 → 2,557,000 (−5.4 %) | 16.80, 16.81 → 16.36, 16.34 | 17.54 → 17.15 | 920 → 270 |
+| sandbox, night | 2,342,000 → 2,121,000 (−9.4 %) | none (no sun) | 10.95, 10.96 → 10.65, 10.71 | 14.65 → 12.69 | 3 → 0 |
+| brawl | 127,776 → 115,638 (−9.5 %) | 282,278 → 260,729 (−7.6 %) | 5.45, 5.37 → 5.46, 5.36 | 7.36 → 7.23 | 0 → 0 |
+
+```mermaid
+xychart-beta
+    title "Native median frame, ms, M1: without LODs (bars) and with (line); 16.7 ms is 60 fps"
+    x-axis ["sandbox noon", "sandbox night", "brawl"]
+    y-axis "ms" 0 --> 18
+    bar [16.80, 10.95, 5.41]
+    line [16.35, 10.68, 5.41]
+```
+
+**What this shows.**
+
+- **The LODs take 0.45 ms off the sandbox's GPU frame, and it is still at
+  the limit.** At noon the M1's GPU needs 16.3 ms a frame; 270 of 1,770
+  frames miss 60 fps, against 920 without LODs. Imported models are only
+  about a tenth of its 2.3 million triangles; the rest is ground, foliage
+  and grass, which have their own LODs. At night there is no sun shadow
+  pass and the frame is 10.7 ms: most of the 5.6 ms more at noon is the
+  sun's shadow cascades (2.6 million triangles).
+- **Brawl gains nothing measurable natively.** At 5.4 ms it has three
+  times the headroom it needs; on the web its triangles halve.
+- **The fade costs nothing measurable.** A fade doubles a draw for 15 frames
+  at 60 fps. With LODs the frames have 3 (night) to 26 (brawl) more draw
+  calls, from fades and from copies of a mesh at different levels no longer
+  sharing one instanced draw; the time does not show it.
+
+Making the open world hold 60 fps on an M1 at noon needs more than mesh
+LODs: the shadow cascades and the ground and foliage triangles are where the
+time is. The M1 Pro of the [Phase 2 gate](../perf/index.md#phase-2-gate-results) has twice its GPU.
 
 ### Compact GPU formats
 

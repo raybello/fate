@@ -286,43 +286,57 @@ impl Renderer {
             }
         }
         draws.extend(f.draws.iter().map(|(m, t, r)| (*m, *t, false, 0, *r)));
-        // Each model mesh at the LOD its distance asks for (FATE-127). The
-        // shadow passes draw the same one, so a mesh never shadows itself
-        // with a different shape.
-        let lod_view = self.model_lods.then(|| {
-            let lods = fate_core::lods::ModelLods::builtin();
-            lod::LodView::new(cam.fov_y, h, eff.lod_scale, lods)
-        });
+        // Each model mesh at the LOD its size on screen asks for (FATE-127),
+        // a switch dithered across `fade_s`. The shadow passes draw the
+        // level going out, so a mesh never shadows itself with a
+        // different shape.
+        let lods = fate_core::lods::ModelLods::builtin();
+        let lod_view = self
+            .model_lods
+            .then(|| lod::LodView::new(cam.fov_y, h, eff.lod_scale, lods));
+        let lod_step = if lods.fade_s > 0.0 {
+            (self.time - self.lod_time) / lods.fade_s
+        } else {
+            f32::INFINITY
+        };
+        self.lod_time = self.time;
         self.lod_memory.begin();
         let memory = &mut self.lod_memory;
-        let mut level = |mesh: MeshId, gm: &super::GpuMesh, model: Mat4| -> u8 {
+        let mut level = |mesh: MeshId, gm: &super::GpuMesh, model: Mat4| -> lod::Fade {
             let Some(view) = lod_view.filter(|_| !gm.lods.is_empty()) else {
-                return 0;
+                return lod::Fade {
+                    level: 0,
+                    from: None,
+                };
             };
             let d = (model.transform_point3(gm.centre).distance(cam.eye) - gm.radius).max(0.0);
-            memory.next(mesh, |last| lod::select(last, &gm.lods, d, &view))
+            memory.next(mesh, lod_step, |last| lod::select(last, &gm.lods, d, &view))
         };
+        let mut fades = Vec::with_capacity(draws.len());
         for d in &mut draws {
+            let mut from = None;
             if let Some(Some(gm)) = self.meshes.get(d.0.0 as usize) {
                 d.2 = gm.kind == MeshKind::Lit { double_sided: true };
-                d.3 = level(d.0, gm, inst_model(&d.4));
+                let f = level(d.0, gm, inst_model(&d.4));
+                d.3 = f.level;
+                from = f.from;
             }
+            fades.push(from);
         }
         // Placed structures (FATE-128): past the preset's `structure_far_m`
         // their far version, dithered across the switch, and dithered out
-        // before `structure_draw_m`.
-        if let Some(view) = lod_view.filter(|_| self.far_structures) {
-            let mut out = Vec::with_capacity(draws.len());
-            for d in draws.drain(..) {
-                let far = self.meshes.get(d.0.0 as usize).and_then(|m| {
-                    let gm = m.as_ref()?;
-                    let i = gm.lods.iter().position(|l| l.far)?;
-                    Some((gm, i as u8 + 1))
-                });
-                let Some((gm, far_level)) = far else {
-                    out.push(d);
-                    continue;
-                };
+        // before `structure_draw_m`. Elsewhere a fading switch draws both
+        // levels; not for a draw already dithered or primed (`emissive.w`
+        // not 0) or see-through, whose pipeline has no dither.
+        let mut out = Vec::with_capacity(draws.len());
+        for (d, from) in draws.drain(..).zip(fades) {
+            let far = lod_view.filter(|_| self.far_structures).and_then(|view| {
+                let gm = self.meshes.get(d.0.0 as usize)?.as_ref()?;
+                let i = gm.lods.iter().position(|l| l.far)?;
+                Some((view, gm, i as u8 + 1))
+            });
+            let mut levels = lod::Fade { level: d.3, from }.draws();
+            if let Some((view, gm, far_level)) = far {
                 let model = inst_model(&d.4);
                 let dist =
                     (model.transform_point3(gm.centre).distance(cam.eye) - gm.radius).max(0.0);
@@ -333,17 +347,25 @@ impl Renderer {
                     far_m: eff.far.far_m.max(dev * view.clear_m),
                     ..eff.far
                 };
-                for (level, dither) in lod::far_draws(d.3, far_level, dist, &fv) {
-                    let mut nd = d;
-                    nd.3 = level;
-                    if let Some(w) = dither.encode() {
-                        nd.4.emissive[3] = w;
-                    }
-                    out.push(nd);
+                let fd = lod::far_draws(d.3, far_level, dist, &fv);
+                if fd != [(d.3, lod::Dither::Solid)] {
+                    levels = fd;
                 }
             }
-            draws = out;
+            if levels.len() == 2 && far.is_none() && (d.4.emissive[3] != 0.0 || d.4.albedo[3] > 0.5)
+            {
+                levels = vec![(d.3, lod::Dither::Solid)];
+            }
+            for (level, dither) in levels {
+                let mut nd = d;
+                nd.3 = level;
+                if let Some(w) = dither.encode() {
+                    nd.4.emissive[3] = w;
+                }
+                out.push(nd);
+            }
         }
+        draws = out;
         draws.sort_by_key(|d| (d.2, d.1, d.0, d.3));
         // Treads (FATE-135): their own instances for the main pass, the
         // loop from each mesh's bounds; in the shadow passes they are
@@ -360,7 +382,7 @@ impl Renderer {
             let Some(Some(gm)) = self.meshes.get(mesh.0 as usize) else {
                 continue;
             };
-            let l = level(*mesh, gm, inst_model(raw));
+            let l = level(*mesh, gm, inst_model(raw)).level;
             treads.push((
                 *mesh,
                 *tex,
@@ -790,14 +812,24 @@ impl Renderer {
             hdr_a
         };
 
-        // Bloom.
+        // Physically-based bloom chain.
         let tex_size = |w: u32, h: u32| [1.0 / w as f32, 1.0 / h as f32];
-        let bloom_levels = self.targets.bloom.len();
-        if eff.bloom {
+        let post_cfg = self.post;
+        let bloom_levels = if post_cfg.enabled {
+            post_cfg.bloom.active_mips(self.targets.bloom.len())
+        } else {
+            0
+        };
+        if bloom_levels > 0 {
             let t = tex_size(self.targets.width, self.targets.height);
             let p = [
-                [table.bloom_threshold, table.bloom_knee, t[0], t[1]],
-                [0.0; 4],
+                [post_cfg.bloom.threshold, post_cfg.bloom.knee, t[0], t[1]],
+                [
+                    post_cfg.bloom.radius,
+                    post_cfg.bloom.firefly_clamp,
+                    0.0,
+                    0.0,
+                ],
                 [0.0; 4],
                 [0.0; 4],
             ];
@@ -844,7 +876,7 @@ impl Renderer {
                     &src,
                     [
                         [0.0, 0.0, t[0], t[1]],
-                        [1.0, 0.0, 0.0, 0.0],
+                        [post_cfg.bloom.radius, 0.0, 0.0, 0.0],
                         [0.0; 4],
                         [0.0; 4],
                     ],
@@ -862,11 +894,16 @@ impl Renderer {
             }
         }
 
-        // Tone map into LDR A.
+        // Tone map into LDR A (exposure + energy-conserving bloom mix + ACES + sRGB).
         let mut slot = 2 * bloom_levels + 1;
         let hdr = scene_view.clone();
         let b0 = self.targets.bloom[0].0.clone();
         let ldr = self.targets.ldr.clone();
+        let inv_mips = if bloom_levels > 0 {
+            1.0 / bloom_levels as f32
+        } else {
+            0.0
+        };
         let bind = self.fullscreen_bind(
             slot,
             &hdr,
@@ -874,9 +911,9 @@ impl Renderer {
             [
                 [
                     l.exposure,
-                    table.bloom_intensity,
-                    f32::from(u8::from(eff.bloom)),
-                    0.0,
+                    post_cfg.bloom.scatter,
+                    inv_mips,
+                    post_cfg.bloom.dirt_intensity,
                 ],
                 l.grade.extend(0.0).to_array(),
                 [0.0; 4],
@@ -886,7 +923,7 @@ impl Renderer {
         let pipe = self.pipes.tonemap.clone();
         self.fullscreen(
             &mut enc,
-            "post",
+            "tonemap",
             &pipe,
             &bind,
             &ldr[0],
@@ -998,6 +1035,7 @@ impl Renderer {
             water_draws,
             gpu_ms: std::mem::take(&mut self.stats.gpu_ms),
             gpu_frame_ms: self.stats.gpu_frame_ms,
+            gpu_post_ms: self.stats.gpu_post_ms,
         };
         enc.finish()
     }

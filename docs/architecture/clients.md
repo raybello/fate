@@ -40,12 +40,17 @@ flowchart LR
   fr --> web["client-web<br/>requestAnimationFrame, end_frame"]
 ```
 
-`demo.rs` owns the scene: loading it, stepping it and putting the frame together. The rest of `Demo`
-is in files next to it (FATE-157), compiled into both clients the same way:
+`demo.rs` owns the scene's spine: the `Demo` state, stepping it and putting the frame together. The rest
+of `Demo` is in files next to it (FATE-157), compiled into both clients the same way. A test
+(`crates/client-web/tests/demo_size.rs`) caps `demo.rs` at 1,300 lines so new code lands in these files:
 
 ```mermaid
 flowchart TB
-  d["demo.rs<br/>Demo: load, step, frame, networked session"]
+  d["demo.rs<br/>Demo: state, step, frame"]
+  d --> load["demo_load.rs<br/>SceneLoad steps, constructors, terrain scenes"]
+  d --> net["demo_net.rs<br/>networked session"]
+  d --> cin["demo_cinema.rs<br/>cutscenes, preview"]
+  d --> sav["demo_saves.rs<br/>saves, solo and world stores"]
   d --> cam["demo_camera.rs<br/>chase, orbit rig, see-through, turntable, hosts"]
   d --> aim["demo_aim.rs<br/>aim ray, nameplates, damage numbers"]
   d --> veh["demo_vehicles.rs<br/>art vehicles, treads, turrets"]
