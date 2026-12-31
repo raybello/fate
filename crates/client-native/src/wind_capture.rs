@@ -17,9 +17,12 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use fate_core::{InputFrame, Vec2, Vec3};
 use fate_game::foliage::Foliage;
+use fate_game::physics::Physics;
+use fate_game::vehicle::Vehicles;
 use fate_render::day_night::TimeOption;
 use fate_render::wind::{Wind, WindParams};
 use fate_render::{RenderConfig, Renderer};
+use fate_sim::PhysicsWorld;
 use fate_world::foliage::{FoliageKind, FoliageParams, cell_of, scatter_cell};
 use fate_world::worldgen::{Biome, Generator};
 
@@ -67,6 +70,29 @@ fn trees_near(g: &Generator, fp: &FoliageParams, p: Vec2, r: f32) -> usize {
         }
     }
     n
+}
+
+/// No tree, rock or prop within 4 m of the `len` m from `a` along `dir`.
+fn path_clear(g: &Generator, fp: &FoliageParams, a: Vec2, dir: Vec2, len: f32) -> bool {
+    let b = a + dir * len;
+    let (lo, hi) = (a.min(b) - Vec2::splat(4.0), a.max(b) + Vec2::splat(4.0));
+    let (c0, c1) = (cell_of(fp, lo.x, lo.y), cell_of(fp, hi.x, hi.y));
+    for cx in c0.0..=c1.0 {
+        for cz in c0.1..=c1.1 {
+            for f in scatter_cell(g, fp, (cx, cz)) {
+                if matches!(fp.species[f.species as usize].kind, FoliageKind::Bush) {
+                    continue;
+                }
+                let at = f.pos.chunk.as_vec3() * fate_core::CHUNK_SIZE + f.pos.local;
+                let p = Vec2::new(at.x, at.z) - a;
+                let t = p.dot(dir).clamp(0.0, len);
+                if (p - dir * t).length() < 4.0 {
+                    return false;
+                }
+            }
+        }
+    }
+    true
 }
 
 /// The plains roadside with the most trees on one side: (road point, road
@@ -170,26 +196,39 @@ pub fn run(out: &Path) -> Result<()> {
     r.set_wind(calm_breeze);
     let sd = Vec3::new(side.x, 0.0, side.y);
     let fwd = Vec3::new(dir.x, 0.0, dir.y);
-    let start = car + sd * 11.0 - fwd * 12.0;
+    let fp = FoliageParams::builtin();
+    let start = [11.0f32, -11.0, 8.0, -8.0, 14.0, -14.0]
+        .into_iter()
+        .map(|o| car + sd * o - fwd * 12.0)
+        .find(|a| path_clear(&g, fp, Vec2::new(a.x, a.z), dir, 30.0))
+        .context("a clear path through the grass")?;
     let start = Vec3::new(start.x, g.column(start.x, start.z).height, start.z);
     settle(&mut r, &mut d, start, dir, 120)?;
     let drive = View {
         name: "press".into(),
         car: start,
         heading: dir,
-        target: car + sd * 11.0 + fwd * 6.0 + Vec3::Y * 0.6,
-        from: (-side + dir * 0.25).normalize(),
-        distance: 11.0,
-        pitch: 0.28,
+        target: start,
+        from: (-side + dir * 0.5).normalize(),
+        distance: 9.0,
+        pitch: 0.3,
     };
     aim(&mut d, &drive);
     for _ in 0..30 {
         let _ = d.frame(&mut r, fate_core::DT_F64, "");
     }
+    let root = d.app.world.resource::<Vehicles>().0[0].assembly.root;
+    // The camera keeps beside the pickup, low, a little ahead, so the
+    // grass is seen bending at the wheels and standing up behind.
     record(&mut r, &mut d, &out.join("press-drive.gif"), 300, |d, k| {
+        let s = d.app.world.resource::<Physics>().world.body_state(root);
+        d.orbit.target = s.pos + fwd * 2.5;
+        if k % 60 == 0 {
+            println!("press: frame {k} pickup at {:.1?}", s.pos);
+        }
         d.app.world.insert_resource(LiveInput(InputFrame {
-            throttle: InputFrame::axis(if k < 150 { 0.45 } else { 0.0 }),
-            brake: if k < 150 { 0 } else { 255 },
+            throttle: InputFrame::axis(if k < 210 { 0.4 } else { 0.0 }),
+            brake: if k < 210 { 0 } else { 255 },
             ..Default::default()
         }));
     })?;
