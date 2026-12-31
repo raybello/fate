@@ -147,9 +147,11 @@ pub fn vehicle_of(world: &World, slot: usize) -> Option<usize> {
 }
 
 /// Puts `loadout` in place of the vehicle player `slot` drives, where that
-/// stands and before the match runs. The slot, team, ore bed and network id
-/// carry over, and Scrapyard Brawl counts it as the player's own. Every
-/// world of the match must call this for the same slots in the same order.
+/// stands: before the match runs, or when a late joiner takes the slot. The
+/// slot, team, ore bed and network id carry over, and Scrapyard Brawl counts
+/// it as the player's own. Every world of the match must call this for the
+/// same slots in the same order (the server and a replay before the same
+/// tick).
 /// Returns the new entity.
 pub fn bring(world: &mut World, slot: usize, loadout: &Loadout) -> Result<Entity, CraftError> {
     let v = vehicle_of(world, slot)

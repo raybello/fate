@@ -407,6 +407,8 @@ pub struct Renderer {
     lod_memory: lod::LodMemory,
     /// The farthest shadow cascade as last drawn (FATE-128 noon perf).
     far_shadow: Option<FarShadow>,
+    /// Renderer time at the last frame, s: how far LOD fades move.
+    lod_time: f32,
     /// Whether models switch LODs (off for before-and-after captures).
     model_lods: bool,
     /// Whether placed structures switch to their far version and stop at
@@ -810,6 +812,7 @@ impl Renderer {
             dense_of: Default::default(),
             lod_memory: Default::default(),
             far_shadow: None,
+            lod_time: 0.0,
             model_lods: true,
             far_structures: true,
             glb_uploads: Default::default(),
