@@ -11,9 +11,17 @@ scripts/ci/server-load.sh target/release/fate-server-activity "" 3600
 
 # The same, against an older build
 scripts/ci/server-load.sh target/release/fate-server-activity /path/to/older/fate-server-activity 3600
+
+# An MVP activity: a bot in each of its 12 slots, from the lobby on
+scripts/ci/server-load.sh target/release/fate-server-activity "" 3600 activity.scrapyard_brawl
+scripts/ci/server-load.sh target/release/fate-server-activity "" 3600 activity.quarry_rush
 ```
 
-It prints a table and writes `load-out/new.json` (the report) and `load-out/new.csv`: one line per
+An activity's run writes `load-out/brawl-new.json` or `load-out/quarry-new.json`, and no tick log.
+If the ticks outlast a match, the next one starts in the same process (`--rematch`, seed + 1), and the
+times cover every match.
+
+The yard's run prints a table and writes `load-out/new.json` (the report) and `load-out/new.csv`: one line per
 tick with the time on the clock in ms, the CPU time in ms, and how many vehicles are in an
 [impact boost](../adr/0005-impact-solver-boost.md). With an older build it fails when the new one
 needs over 10% more CPU per tick.
@@ -58,3 +66,14 @@ cmp /tmp/yard.hashes tests/golden/server_yard30.hashes
 ```sh
 gh workflow run load.yml -R raybello/fate -f ticks=18000
 ```
+
+It runs three jobs side by side, each against the last good night's build on the same runner:
+
+| Job | Hosts | Bots |
+| --- | --- | --- |
+| `server load (server.yard30)` | the 30-player yard, a free run | 30 |
+| `server load (activity.scrapyard_brawl)` | a Scrapyard Brawl match, from the lobby on | 12 |
+| `server load (activity.quarry_rush)` | a Quarry Rush match, from the lobby on | 12 |
+
+The same `[server]` budgets apply to each. Each table goes to the run summary, and `load-out/` to the
+`server-load-<activity>` artefact.

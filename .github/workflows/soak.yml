@@ -9,11 +9,12 @@ name: Soak
 #
 #   gh workflow run soak.yml -R raybello/fate -f minutes=60 -f seed=53
 #
-# The activity soak (FATE-67, the Phase 3 gate's row 8) runs beside it: one
-# activity server hosts the 30-player yard with 30 bots for an hour of game
-# time (216,000 ticks), and must exit 0 with no panic, every tick run and its
-# peak memory under 512 MB. It runs on GitHub's Linux runners only, never on
-# the owner's machines:
+# The activity soak (FATE-67, the Phase 3 gate's row 8) runs beside it, three
+# jobs side by side: one activity server hosts the 30-player yard with 30 bots,
+# Scrapyard Brawl with 12 or Quarry Rush with 12 (their scenes' slots, match
+# after match) for an hour of game time (216,000 ticks), and must exit 0 with
+# no panic, every tick run and its peak memory under 512 MB. It runs on
+# GitHub's Linux runners only, never on the owner's machines:
 #
 #   gh workflow run soak.yml -R raybello/fate -f activity_ticks=216000
 on:
@@ -95,10 +96,14 @@ jobs:
         run: cargo test --release -p fate-server-activity --test replay_verify -- --ignored
 
   activity-soak:
-    name: activity soak (30 bots, 1 hour)
+    name: activity soak (${{ matrix.what }}, 1 hour)
     # Always GitHub's hosted Linux: an hour of a busy server is not for the
     # self-hosted machines.
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        what: [server.yard30, activity.scrapyard_brawl, activity.quarry_rush]
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
@@ -108,13 +113,14 @@ jobs:
           save: "false"
       - name: Build the server
         run: cargo build --release -p fate-server-activity
-      - name: 30 bots for an hour of game time
+      - name: Bots in every slot for an hour of game time
         env:
           TICKS: ${{ inputs.activity_ticks || '216000' }}
-        run: scripts/ci/activity-soak.sh target/release/fate-server-activity "$TICKS"
+          WHAT: ${{ matrix.what }}
+        run: scripts/ci/activity-soak.sh target/release/fate-server-activity "$TICKS" "$WHAT"
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
-          name: activity-soak
+          name: activity-soak-${{ matrix.what }}
           path: soak-out
           if-no-files-found: ignore
