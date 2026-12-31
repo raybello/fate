@@ -165,6 +165,11 @@ input_frame_bytes = 7.5
 # two loose parts each, per frame, median ms (FATE-58: 0.5 ms or less;
 # 0.006 ms on an M-series Mac).
 interp29_ms = 0.5
+# Snapshots for 30 real connections (07b §3, FATE-56), from `cargo run
+# --release -p fate-server-activity --example net_load`: CPU time the
+# simulation thread spends handing one snapshot to the job pool, median µs.
+# 10 µs on an M-series Mac, and 440 µs or more if it writes them itself.
+server_send30_cpu_us = 100
 # Prediction (07b §4, FATE-57), from `cargo run --release -p fate-game
 # --example resim_bench`: loading a rewind state and re-running 20 ticks of
 # test.longdrive, median ms (07b: 3 ms or less on a mid-range laptop;
@@ -241,7 +246,12 @@ water_draws = 60
 # 6.891 MB gzip with fate-client-web back at opt-level s, under 0.01 MB
 # from 6.9. opt-level s stays: it costs about 0.06 ms of main-thread time
 # a frame and no frame interval (the table in PR 251).
-wasm_gz_mb = 7.0
+# Raised to 7.2 in FATE-60 (owner-approved 2026-12-30) for the SpacetimeDB
+# client SDK of online play's lobby. The SDK is now a second wasm module
+# (fate_lobby_web, 0.411 MB gzip) that only online play loads and this budget
+# does not count. With it out, and text shaping at opt-level z, the client is
+# 6.814 MB.
+wasm_gz_mb = 7.2
 
 [server]
 # The activity server's load budgets (spec 07b §12, FATE-66; the Phase 3
