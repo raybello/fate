@@ -383,7 +383,17 @@ pub fn prime_sliced(app: &mut App, p: &mut Priming, slice: &fate_core::Slice) ->
 /// Feeds replay events for one tick: edits into [`Terrain::pending`] and, if
 /// any swaps were recorded, switches colliders to follow the log.
 pub fn feed_replay(app: &mut App, all_swaps: &[SwapRecord], tick_events: &[TerrainEvent]) {
-    let Some(mut t) = app.world.get_resource_mut::<Terrain>() else {
+    feed_replay_world(&mut app.world, all_swaps, tick_events);
+}
+
+/// [`feed_replay`] on a world, for a system that plays a replay back
+/// (FATE-64's viewer).
+pub fn feed_replay_world(
+    world: &mut World,
+    all_swaps: &[SwapRecord],
+    tick_events: &[TerrainEvent],
+) {
+    let Some(mut t) = world.get_resource_mut::<Terrain>() else {
         return;
     };
     if t.source != EditSource::Replay {

@@ -66,6 +66,7 @@ mod perf_capture;
 mod pipes_capture;
 mod pumps_capture;
 mod quarry_capture;
+mod replay_viewer;
 mod terrain_capture;
 mod tread_capture;
 mod vfx_capture;
@@ -84,7 +85,19 @@ const INTERNAL_DEPS: &[&str] = &[
     fate_render::CRATE_NAME,
     fate_audio::CRATE_NAME,
     fate_ui::CRATE_NAME,
+    fate_replay::CRATE_NAME,
 ];
+
+/// With `--replay`: where the viewer is and its hash check, at exit.
+fn print_replay(r: &Running) {
+    if let Some(v) = &r.viewer {
+        let view = v.view(&r.demo);
+        println!(
+            "replay: {} at tick {} of {}: {}",
+            view.title, view.tick, view.ticks, view.check
+        );
+    }
+}
 
 /// Prints edit-to-screen latency for `terrain.dig` (FATE-27 budget: 50 ms).
 fn print_terrain_latency(demo: &Demo) {
@@ -119,6 +132,18 @@ fn version_line() -> String {
 #[derive(Parser, Debug, Clone)]
 #[command(version, about = "Fate native client")]
 struct Args {
+    /// Open a match replay in the replay viewer (FATE-64): a `.fatereplay`
+    /// file, or `s3://bucket/key` with the store in `FATE_S3_ENDPOINT`,
+    /// `FATE_S3_ACCESS_KEY` and `FATE_S3_SECRET_KEY`. Its scene and seed come
+    /// from the replay.
+    #[arg(long, value_name = "FILE|S3_URL")]
+    replay: Option<String>,
+    /// With `--replay`: start at this tick.
+    #[arg(long, value_name = "TICK")]
+    replay_at: Option<u32>,
+    /// With `--replay`: follow this player slot (default 0).
+    #[arg(long, value_name = "SLOT")]
+    follow: Option<usize>,
     /// Scenario to show (see `fate-sim-run --list`).
     #[arg(long, default_value = "smoke.pickup1")]
     scene: String,
@@ -186,6 +211,9 @@ struct Args {
     /// Local cycle playback multiplier for captures.
     #[arg(long)]
     time_speed: Option<f64>,
+    /// Local irradiance quality override (off, low or high).
+    #[arg(long)]
+    gi: Option<String>,
     /// With `--frames`: print per-frame CPU and GPU times and render stats as
     /// JSON lines, then a summary (the frame-time capture).
     #[arg(long)]
@@ -481,6 +509,8 @@ struct Running {
     mixer: Option<std::sync::Arc<std::sync::Mutex<fate_audio::Mixer>>>,
     /// `--record`: audio and video being captured.
     recorder: Option<audio_out::Recorder>,
+    /// `--replay`: the replay viewer (FATE-64).
+    viewer: Option<replay_viewer::Viewer>,
     /// `--lobby-autoplay`: the step it is on and the frame it began.
     auto: (u8, u32),
     /// Keys to let go of next frame.
@@ -580,14 +610,19 @@ impl Client {
         if let Some(TimeOption::Preset(lighting)) = &time {
             renderer.lighting = *lighting;
         }
-        let mut demo = match &self.args.join {
-            Some(addr) => join_server(
+        let viewer = match &self.args.replay {
+            Some(src) => Some(replay_viewer::Viewer::open(src)?),
+            None => None,
+        };
+        let mut demo = match (&viewer, &self.args.join) {
+            (Some(v), _) => v.build(&mut renderer)?,
+            (None, Some(addr)) => join_server(
                 &mut renderer,
                 &self.args,
                 addr,
                 self.args.join_token.as_bytes(),
             )?,
-            None => Demo::with_mode(
+            (None, None) => Demo::with_mode(
                 &mut renderer,
                 &self.args.scene,
                 self.args.seed,
@@ -597,6 +632,9 @@ impl Client {
         };
         if let Some(time) = time {
             demo.set_time(time);
+        }
+        if let Some(tier) = self.args.irradiance()? {
+            demo.set_irradiance(tier);
         }
         let path = self.settings_path();
         let saved = std::fs::read_to_string(&path).ok();
@@ -664,6 +702,19 @@ impl Client {
         demo.show_overlay = !ui.show_hud;
         ui.demo_hud = self.args.hud == "demo";
         ui.activity_preview = self.args.hud.strip_prefix("activity_").map(str::to_string);
+        let mut viewer = viewer;
+        if let Some(v) = viewer.as_mut() {
+            // The HUD shows the scene's own vehicle, not the one followed.
+            ui.show_hud = false;
+            demo.show_overlay = false;
+            use fate_ui::replay::ReplayEvent;
+            if let Some(t) = self.args.replay_at {
+                v.apply(&[ReplayEvent::Seek(t)], &mut demo);
+            }
+            if let Some(s) = self.args.follow {
+                v.apply(&[ReplayEvent::Follow(Some(s))], &mut demo);
+            }
+        }
         if let Some(activity) = demo.pick_at_start() {
             ui.open_roster(fate_ui::roster::RosterMode::Pick { activity });
         }
@@ -719,6 +770,7 @@ impl Client {
             && !self.args.stats
             && self.args.record.is_none()
             && self.args.cutscene.is_none()
+            && viewer.is_none()
         {
             let loaded = attach_stores(&self.save_dir(), &mut demo);
             ui.set_can_continue(loaded);
@@ -766,6 +818,7 @@ impl Client {
             _live_audio: live_audio,
             mixer: mixer_kept,
             recorder,
+            viewer,
             auto: (0, 0),
             release: Vec::new(),
         });
@@ -833,9 +886,26 @@ impl Client {
         r.demo
             .set_volumes(s.master_volume, s.effects_volume, s.music_volume);
         r.demo.paused = r.demo.playing() && r.ui.menu.is_open();
+        if let Some(v) = r.viewer.as_mut() {
+            if let Some(d) = v.before_frame(&mut r.demo, &mut r.renderer, dt)? {
+                // A seek back rebuilt the scene; it keeps `--time`'s clock.
+                let clock = r.demo.lighting_clock;
+                r.demo = d;
+                r.demo.lighting_clock = clock;
+                r.demo.show_overlay = false;
+                if let Some(m) = &r.mixer {
+                    r.demo.attach_audio(m.clone());
+                }
+            }
+            r.ui.replay = Some(v.view(&r.demo));
+        }
         let mut frame = r.demo.frame(&mut r.renderer, dt, "NATIVE");
         let ui_start = Instant::now();
         let req = r.ui.end(&mut r.renderer, &mut frame, &mut r.demo);
+        if let Some(v) = r.viewer.as_mut() {
+            let events = std::mem::take(&mut r.ui.replay_events);
+            v.apply(&events, &mut r.demo);
+        }
         ui_ms += ui_start.elapsed().as_secs_f64() * 1e3;
         if r.frames > 30 {
             r.ui_ms.push(ui_ms);
@@ -928,6 +998,7 @@ impl Client {
                     let img = r.renderer.capture(frame);
                     save_png(path, &img)?;
                     println!("saved {} ({}x{})", path.display(), img.width, img.height);
+                    print_replay(r);
                     print_terrain_latency(&r.demo);
                     el.exit();
                 }
@@ -971,6 +1042,7 @@ impl Client {
                 wall * 1e3 / f64::from(r.frames)
             );
             print_terrain_latency(&r.demo);
+            print_replay(r);
             if self.args.stats && !r.samples.is_empty() {
                 let mut cpu: Vec<f64> = r.samples.iter().map(|s| s.0).collect();
                 let mut gpu: Vec<f32> = r.samples.iter().map(|s| s.1).collect();
@@ -1284,6 +1356,7 @@ impl Client {
         let dir = self.save_dir();
         let seed = self.args.seed;
         let time = self.args.time_option()?;
+        let irradiance = self.args.irradiance()?;
         let Some(r) = self.run.as_mut() else {
             return Ok(());
         };
@@ -1300,6 +1373,9 @@ impl Client {
             Demo::with_mode(&mut r.renderer, scene, seed, play).map_err(anyhow::Error::msg)?;
         if let Some(time) = time {
             demo.set_time(time);
+        }
+        if let Some(tier) = irradiance {
+            demo.set_irradiance(tier);
         }
         demo.show_overlay = !r.ui.show_hud;
         if let Some(m) = &r.mixer {
@@ -1346,6 +1422,9 @@ impl Client {
             return Ok(());
         };
         let mut demo = join_server(&mut r.renderer, args, addr, token)?;
+        if let Some(tier) = args.irradiance()? {
+            demo.set_irradiance(tier);
+        }
         demo.show_overlay = !r.ui.show_hud;
         if let Some(m) = &r.mixer {
             demo.attach_audio(m.clone());
@@ -1372,6 +1451,15 @@ impl Client {
 }
 
 impl Args {
+    fn irradiance(&self) -> Result<Option<fate_render::irradiance::Tier>> {
+        self.gi
+            .as_deref()
+            .map(|value| {
+                fate_render::irradiance::Tier::parse(value).context("--gi must be off, low or high")
+            })
+            .transpose()
+    }
+
     fn time_option(&self) -> Result<Option<TimeOption>> {
         let mut time = match (&self.time, self.time_speed) {
             (None, None) => return Ok(None),

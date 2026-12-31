@@ -30,6 +30,7 @@ pub mod decals;
 pub mod dent;
 pub mod glb;
 mod gpu;
+pub mod irradiance;
 pub mod lod;
 pub mod particles;
 pub mod text;
@@ -313,6 +314,7 @@ type GroupDraw = (PartGroupId, Mat4, Vec<Mat4>, Vec<f32>, f32);
 pub struct Frame {
     camera: Camera,
     headlight: [[f32; 4]; 3],
+    irradiance: Option<irradiance::Volume>,
     /// (mesh, texture slot, instance).
     draws: Vec<(MeshId, u32, InstanceRaw)>,
     /// Tread meshes (FATE-135): (mesh, texture slot, instance, tread).
@@ -338,6 +340,7 @@ impl Frame {
         Self {
             camera,
             headlight: [[0.0; 4]; 3],
+            irradiance: None,
             draws: Vec::new(),
             treads: Vec::new(),
             terrain: Vec::new(),
@@ -391,6 +394,29 @@ impl Frame {
     ) {
         let (tex, i) = self.instance(material, transform);
         self.treads.push((mesh, tex, i, tread));
+    }
+
+    /// Draws `mesh` at `transform` swaying in the wind (FATE-128 foliage):
+    /// a vertex `y` m above the model's base moves sideways by about
+    /// `sway_m · (y / 10)²`, with a phase from where the model stands, so a
+    /// wood does not sway in step (0 keeps it still). `tint` multiplies the
+    /// material's albedo, so no two plants of a species look the same.
+    /// Instanced like [`Self::draw`].
+    pub fn draw_foliage(
+        &mut self,
+        mesh: MeshId,
+        material: MaterialId,
+        transform: Mat4,
+        sway_m: f32,
+        tint: [f32; 3],
+    ) {
+        let (tex, mut i) = self.instance(material, transform);
+        // A negative tag is a sway amplitude; a positive one a dent slot.
+        i.params[3] = if sway_m > 0.0 { -sway_m.max(1e-3) } else { 0.0 };
+        for (a, t) in i.albedo.iter_mut().zip(tint) {
+            *a *= t;
+        }
+        self.draws.push((mesh, tex, i));
     }
 
     /// Draws `mesh` once per transform. Draws of the same mesh and texture

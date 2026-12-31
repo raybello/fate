@@ -439,6 +439,16 @@ impl Renderer {
             self.queue
                 .write_buffer(&self.light_bufs[i], 0, bytemuck::bytes_of(&cascade_vp[i]));
         }
+        let (irradiance_min, irradiance_params) =
+            f.irradiance
+                .as_ref()
+                .map_or(([0.0; 4], [0.0; 4]), |volume| {
+                    self.probe_texture.write(&self.queue, volume);
+                    (
+                        volume.min.extend(1.0 / volume.spacing).to_array(),
+                        crate::irradiance::Volume::settings(),
+                    )
+                });
         let globals = Globals {
             view_proj: view_proj.to_cols_array_2d(),
             inv_view_proj: view_proj.inverse().to_cols_array_2d(),
@@ -451,6 +461,8 @@ impl Renderer {
             moon_dir: l.moon_dir.extend(0.0).to_array(),
             moon_color: l.moon_color.extend(0.0).to_array(),
             headlight: f.headlight,
+            irradiance_min,
+            irradiance_params,
             sun_color: l.sun_color.extend(l.exposure).to_array(),
             zenith: l.sky.extend(0.0).to_array(),
             horizon: l.horizon.extend(l.fog_density).to_array(),

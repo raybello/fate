@@ -31,6 +31,8 @@ pub mod assets;
 pub mod cue_view;
 #[path = "demo_audio.rs"]
 mod demo_audio;
+#[path = "foliage_view.rs"]
+pub mod foliage_view;
 #[path = "game_ui.rs"]
 pub mod game_ui;
 #[path = "garage_roster.rs"]
@@ -124,6 +126,11 @@ fn weapon_slot(
 /// On a structure entity whose glb draws replaced its boxes (FATE-98).
 #[derive(Component)]
 struct StructureDrawn;
+
+/// On a world loot cache (FATE-128) once drawn: for each moving part's
+/// draw, its index in the `Visual`, the part and its rest pose.
+#[derive(Component)]
+struct CacheDrawn(Vec<(usize, fate_game::world_caches::CachePart, Mat4)>);
 
 /// On a Hollow drone whose glb replaced its ball (FATE-50 part 2): each
 /// node's rest pose and its draws, posed every frame by
@@ -765,6 +772,9 @@ impl AimHudTracker {
     }
 }
 
+/// Systems installed on a built scenario, in place of its script.
+pub type Install = Box<dyn FnOnce(&mut App)>;
+
 /// A running demo scene.
 pub struct Demo {
     /// The ECS app stepping the scenario.
@@ -793,6 +803,7 @@ pub struct Demo {
     pub(crate) draw_treads: bool,
     scenario: String,
     pub(crate) lighting_clock: Option<fate_render::day_night::Clock>,
+    irradiance: Option<fate_render::irradiance::Grid>,
     /// The save, the solo store and the world store (FATE-136).
     persist: persist::ClientPersist,
     frame_ms: f64,
@@ -806,6 +817,10 @@ pub struct Demo {
     pub terrain: Option<terrain_view::TerrainView>,
     /// The game's terrain, in scenarios that run it (`test.dig.drive`).
     pub game_terrain: Option<terrain_view::GameTerrainView>,
+    /// The open world's foliage (FATE-128), in scenes that have it.
+    pub foliage: foliage_view::FoliageView,
+    /// Last frame's camera eye, local (foliage gathers around it).
+    last_eye: fate_core::Vec3,
     /// Material for bodies spawned after the scene started (soil clumps).
     late_material: Option<MaterialId>,
     /// The `render.showcase` scene.
@@ -1150,6 +1165,8 @@ pub struct SceneLoad {
     tints: std::collections::BTreeMap<[u8; 3], MaterialId>,
     /// The match on the network it joins (FATE-57), if any.
     net: Option<NetSession>,
+    /// What drives it instead of its script, if not the player (FATE-64).
+    custom: Option<Install>,
     /// Time spent on the simulation's scene, the vehicles and props, and the
     /// terrain meshes, ms.
     spent: [f64; 3],
@@ -1211,6 +1228,7 @@ impl SceneLoad {
             focus: None,
             tints: Default::default(),
             net: None,
+            custom: None,
             spent: [0.0; 3],
         }
     }
@@ -1380,6 +1398,9 @@ impl SceneLoad {
                     record_hashes.after(fate_core::FixedPostUpdate),
                 ));
             }
+        } else if let Some(install) = self.custom.take() {
+            self.scenario = None;
+            install(app);
         } else if let Some(s) = self.scenario.take() {
             scenarios::script(app, s);
         }
@@ -1518,12 +1539,19 @@ impl SceneLoad {
             draw_treads: true,
             scenario: id.to_string(),
             lighting_clock: (id == "world.sandbox").then(Default::default),
+            irradiance: fate_render::irradiance::Grid::new(if id == "world.sandbox" {
+                fate_render::irradiance::Tier::sandbox_default(r.backend())
+            } else {
+                fate_render::irradiance::Tier::platform_default()
+            }),
             persist: persist::ClientPersist::new(id),
             frame_ms: 16.7,
             aim: fate_core::Vec3::NEG_Z,
             aim_hud: Default::default(),
             terrain: None,
             game_terrain,
+            foliage: Default::default(),
+            last_eye: fate_core::Vec3::ZERO,
             late_material,
             showcase: None,
             vfx_view: None,
@@ -1570,6 +1598,11 @@ impl Demo {
         };
     }
 
+    /// Sets the quality of the local illumination volume.
+    pub fn set_irradiance(&mut self, tier: fate_render::irradiance::Tier) {
+        self.irradiance = fate_render::irradiance::Grid::new(tier);
+    }
+
     /// Builds scenario `id` with `seed` and uploads its meshes to `r`.
     pub fn new(r: &mut Renderer, id: &str, seed: u64) -> Result<Self, String> {
         Self::with_mode(r, id, seed, false)
@@ -1588,12 +1621,17 @@ impl Demo {
             draw_treads: true,
             scenario: id.to_string(),
             lighting_clock: (id == "world.sandbox").then(Default::default),
+            irradiance: fate_render::irradiance::Grid::new(
+                fate_render::irradiance::Tier::platform_default(),
+            ),
             persist: persist::ClientPersist::new(id),
             frame_ms: 16.7,
             aim: fate_core::Vec3::NEG_Z,
             aim_hud: Default::default(),
             terrain: None,
             game_terrain: None,
+            foliage: Default::default(),
+            last_eye: fate_core::Vec3::ZERO,
             late_material: None,
             showcase: None,
             vfx_view: None,
@@ -1673,12 +1711,17 @@ impl Demo {
                 draw_treads: true,
                 scenario: id.to_string(),
                 lighting_clock: (id == "world.sandbox").then(Default::default),
+                irradiance: fate_render::irradiance::Grid::new(
+                    fate_render::irradiance::Tier::platform_default(),
+                ),
                 persist: persist::ClientPersist::new(id),
                 frame_ms: 16.7,
                 aim: fate_core::Vec3::NEG_Z,
                 aim_hud: Default::default(),
                 terrain: None,
                 game_terrain: None,
+                foliage: Default::default(),
+                last_eye: fate_core::Vec3::ZERO,
                 late_material: None,
                 showcase: None,
                 vfx_view: Some(view),
@@ -1715,6 +1758,22 @@ impl Demo {
             });
         }
         SceneLoad::scenario(id, seed, play)?.whole(r)
+    }
+
+    /// Like [`Demo::new`], with the systems `install` puts on the built
+    /// scenario driving it instead of its script: the replay viewer's
+    /// playback (FATE-64).
+    pub fn with_install(
+        r: &mut Renderer,
+        id: &str,
+        seed: u64,
+        install: Install,
+    ) -> Result<Self, String> {
+        SceneLoad {
+            custom: Some(install),
+            ..SceneLoad::scenario(id, seed, false)?
+        }
+        .whole(r)
     }
 
     /// A networked match (FATE-57 part 3): scenario `id` with `seed`, as the
@@ -1790,12 +1849,17 @@ impl Demo {
             draw_treads: true,
             scenario: id.to_string(),
             lighting_clock: (id == "world.sandbox").then(Default::default),
+            irradiance: fate_render::irradiance::Grid::new(
+                fate_render::irradiance::Tier::platform_default(),
+            ),
             persist: persist::ClientPersist::new(id),
             frame_ms: 16.7,
             aim: fate_core::Vec3::NEG_Z,
             aim_hud: Default::default(),
             terrain: Some(view),
             game_terrain: None,
+            foliage: Default::default(),
+            last_eye: fate_core::Vec3::ZERO,
             late_material: None,
             showcase: None,
             vfx_view: None,
@@ -2900,6 +2964,29 @@ impl Demo {
                     }
                 }
             }
+            // A world loot cache's moving parts (FATE-128): child nodes,
+            // drawn at their rest pose and swung open by `pose_caches`.
+            let mut cache_parts = Vec::new();
+            if let Some(c) = self.app.world.get::<fate_game::world_caches::Cache>(e)
+                && let Some(def) = fate_game::world_caches::kind_def(c.kind)
+                && let Some(own) = model.model.nodes.get(&m.node)
+            {
+                for part in &def.parts {
+                    let (Some(node), Some(d)) = (
+                        model.model.nodes.get(&part.node),
+                        model.draws.get(&part.node),
+                    ) else {
+                        continue;
+                    };
+                    let rel = local * own.world.inverse() * node.world;
+                    for (mesh, mat) in d {
+                        cache_parts.push((parts.len(), part.clone(), rel));
+                        parts.push((*mesh, *mat, rel));
+                        track.push(None);
+                        wheel.push(None);
+                    }
+                }
+            }
             // A Scrapyard prop's moving parts (FATE-62): child nodes drawn
             // at their angle about their hinge (a part hung from another
             // turns with it).
@@ -2947,12 +3034,34 @@ impl Demo {
             }
             let mut ent = self.app.world.entity_mut(e);
             ent.insert((Visual(parts), StructureDrawn));
+            if !cache_parts.is_empty() {
+                ent.insert(CacheDrawn(cache_parts));
+            }
             if track.iter().any(Option::is_some) {
                 ent.insert(Treads {
                     track,
                     wheel,
                     scroll_m: [0.0; 2],
                 });
+            }
+        }
+    }
+
+    /// Swings each drawn cache's moving parts (FATE-128): shut until it has
+    /// been scavenged, then open.
+    fn pose_caches(&mut self) {
+        use fate_game::scavenge::SalvageNode;
+        use fate_game::world_caches::{Cache, part_turn};
+        let mut q = self
+            .app
+            .world
+            .query::<(&SalvageNode, &CacheDrawn, &mut Visual)>();
+        for (n, drawn, mut vis) in q.iter_mut(&mut self.app.world) {
+            let open = Cache::open(n);
+            for (i, part, rest) in &drawn.0 {
+                if let Some(v) = vis.0.get_mut(*i) {
+                    v.2 = *rest * Mat4::from_quat(part_turn(part, open));
+                }
             }
         }
     }
@@ -3667,6 +3776,7 @@ impl Demo {
         #[cfg(not(target_arch = "wasm32"))]
         showcase::pump(clock_ms, showcase::GLB_SLICE_BUDGET_MS);
         self.draw_structures(r);
+        self.pose_caches();
         self.draw_drones(r);
         self.follow_host();
         self.cinema = self.update_cinema(dt as f32);
@@ -3697,6 +3807,14 @@ impl Demo {
         if let Some(g) = self.game_terrain.as_mut() {
             let at = (self.mode == CameraMode::Orbit).then_some(self.orbit.target);
             g.frame(r, &mut self.app, at);
+        }
+        if self
+            .app
+            .world
+            .contains_resource::<fate_game::foliage::Foliage>()
+        {
+            let eye = self.last_eye;
+            self.foliage.frame(r, &self.app, eye);
         }
         drop(p);
         let p = phase("meshes");
@@ -3890,6 +4008,7 @@ impl Demo {
         }
         self.feed_audio(&cam);
         self.aim = (cam.target - cam.eye).normalize_or_zero();
+        self.last_eye = cam.eye;
         {
             let (w, h) = r.size();
             let aspect = w as f32 / h.max(1) as f32;
@@ -3901,6 +4020,25 @@ impl Demo {
         drop(p);
         let _p = phase("draw_list");
         let mut f = r.begin_frame(&cam);
+        if let Some(probes) = &mut self.irradiance
+            && let Some(physics) = self.app.world.get_resource::<fate_game::physics::Physics>()
+        {
+            use fate_sim::PhysicsWorld as _;
+            let focus = cam.eye;
+            let filter = fate_sim::QueryFilter {
+                groups: fate_sim::CollisionGroups::new(
+                    fate_sim::groups::ALL,
+                    fate_sim::groups::TERRAIN,
+                ),
+                ..Default::default()
+            };
+            probes.shade(&mut f, focus, origin, |pos, dir, length| {
+                physics
+                    .world
+                    .raycast(pos, dir, length, filter)
+                    .map(|hit| hit.toi)
+            });
+        }
         if r.lighting.headlight > 0.0
             && let Some(pose) = root.and_then(|e| shown(&self.app.world, e))
         {
@@ -4142,6 +4280,7 @@ impl Demo {
         if let Some(g) = &self.game_terrain {
             g.draw(&mut f, &self.app);
         }
+        self.foliage.draw(&mut f);
         let fps = if self.frame_ms > 0.0 {
             1e3 / self.frame_ms
         } else {

@@ -587,3 +587,13 @@ The controls live in `data/day_night.ron` and the sky and fog profiles live in
 `data/lighting.ron`.
 
 ![Sun and moon cycle with the pickup headlight in the world sandbox](../assets/img/fate-128-light/world-day.gif)
+
+## Local sky bounce and occlusion
+
+A local irradiance grid adds bounced sky colour and ambient occlusion near
+static geometry. The [world rendering guide](../architecture/world-rendering.md#probe-lighting)
+lists the tier sizes, trace distances and update budgets from
+`data/irradiance.ron`. This tunnel comparison alternates Off and High every
+two seconds. The truck and its headlight stay at the same tick.
+
+![Tunnel at midnight, alternating probe lighting Off and High](../assets/img/fate-128-irradiance/tunnel-compare.gif)
