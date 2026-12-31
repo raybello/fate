@@ -24,26 +24,7 @@ use fate_meta::{
     Session, TicketStatus, VehicleId, VehicleView,
 };
 
-/// The calls the flow makes, for one signed-in player. Blocking.
-pub trait LobbyBackend {
-    /// The player's vehicles.
-    fn garage(&mut self) -> Result<Vec<VehicleView>, MetaError>;
-    /// Joins `activity`'s queue with `vehicle`.
-    fn enqueue(
-        &mut self,
-        req: RequestId,
-        activity: ActivityId,
-        vehicle: VehicleId,
-    ) -> Result<(), MetaError>;
-    /// Leaves the queue.
-    fn dequeue(&mut self, req: RequestId) -> Result<(), MetaError>;
-    /// Where the player is between queueing and playing.
-    fn ticket(&mut self) -> Result<TicketStatus, MetaError>;
-    /// The player's line in a reported match.
-    fn match_result(&mut self, match_id: u64) -> Result<MatchResultRow, MetaError>;
-    /// The player's items (`my_items`).
-    fn inventory(&mut self) -> Result<Inventory, MetaError>;
-}
+pub use fate_meta::lobby::{Changes, LobbyBackend};
 
 /// A [`LobbyBackend`] on a store in this process, for session `session`.
 pub struct StoreBackend<S> {
@@ -171,6 +152,8 @@ pub struct MatchFlow {
     before: BTreeSet<ItemId>,
     last_poll_ms: Option<u64>,
     connect_sent: Option<u64>,
+    /// A ticket row has been seen since queueing.
+    ticket_seen: bool,
     nonce: u128,
     seq: u64,
 }
@@ -184,6 +167,7 @@ impl MatchFlow {
             before: BTreeSet::new(),
             last_poll_ms: None,
             connect_sent: None,
+            ticket_seen: false,
             nonce,
             seq: 0,
         }
@@ -215,6 +199,7 @@ impl MatchFlow {
             waited_ms: 0,
         };
         self.last_poll_ms = None;
+        self.ticket_seen = false;
         Ok(())
     }
 
@@ -248,6 +233,16 @@ impl MatchFlow {
         }
     }
 
+    /// Waits for the result of `match_id`, played before this flow existed
+    /// (the web page reloads into the match and back, FATE-60).
+    pub fn resume_reporting(&mut self, match_id: u64, now_ms: u64) {
+        self.stage = Stage::Reporting {
+            match_id,
+            since_ms: now_ms,
+        };
+        self.last_poll_ms = None;
+    }
+
     /// Back to the title from the results or a failure.
     pub fn done(&mut self) {
         if matches!(self.stage, Stage::Results(_) | Stage::Failed(_)) {
@@ -255,22 +250,36 @@ impl MatchFlow {
         }
     }
 
-    /// Asks the store what changed, at most every [`POLL_MS`].
+    /// Takes in what changed: every call with a backend that pushes, else
+    /// at most every [`POLL_MS`]. A result is asked for at most every
+    /// [`POLL_MS`] either way.
     pub fn poll(&mut self, b: &mut dyn LobbyBackend, now_ms: u64) -> Option<Action> {
-        if self
-            .last_poll_ms
-            .is_some_and(|l| now_ms.saturating_sub(l) < POLL_MS)
+        let changes = b.update();
+        if let Some(e) = changes.as_ref().and_then(|c| c.refused.clone())
+            && matches!(self.stage, Stage::Queued { .. } | Stage::Starting { .. })
         {
+            self.stage = Stage::Failed(format!("matchmaking: {e}"));
             return None;
         }
-        self.last_poll_ms = Some(now_ms);
+        let due = self
+            .last_poll_ms
+            .is_none_or(|l| now_ms.saturating_sub(l) >= POLL_MS);
+        let pushed = changes.is_some();
+        if !pushed && !due {
+            return None;
+        }
+        if due {
+            self.last_poll_ms = Some(now_ms);
+        }
         match self.stage.clone() {
-            Stage::Queued { .. } | Stage::Starting { .. } => self.poll_ticket(b),
-            Stage::Reporting { match_id, since_ms } => {
+            Stage::Queued { .. } | Stage::Starting { .. } => self.poll_ticket(b, pushed),
+            Stage::Reporting { match_id, since_ms } if due => {
                 self.poll_result(b, match_id, since_ms, now_ms);
                 None
             }
-            Stage::Results(r) if !r.all_arrived() => {
+            Stage::Results(r)
+                if !r.all_arrived() && changes.as_ref().is_none_or(|c| c.items || due) =>
+            {
                 self.poll_drops(b, *r);
                 None
             }
@@ -278,7 +287,7 @@ impl MatchFlow {
         }
     }
 
-    fn poll_ticket(&mut self, b: &mut dyn LobbyBackend) -> Option<Action> {
+    fn poll_ticket(&mut self, b: &mut dyn LobbyBackend, pushed: bool) -> Option<Action> {
         let t = match b.ticket() {
             Ok(t) => t,
             // The store is unreachable for now: ask again.
@@ -290,6 +299,7 @@ impl MatchFlow {
         };
         match t {
             TicketStatus::Queued { waited_ms, .. } => {
+                self.ticket_seen = true;
                 if let Stage::Queued {
                     activity, vehicle, ..
                 } = self.stage
@@ -301,12 +311,16 @@ impl MatchFlow {
                     };
                 }
             }
-            TicketStatus::Starting { match_id } => self.stage = Stage::Starting { match_id },
+            TicketStatus::Starting { match_id } => {
+                self.ticket_seen = true;
+                self.stage = Stage::Starting { match_id };
+            }
             TicketStatus::Ready {
                 match_id,
                 addr,
                 token,
             } => {
+                self.ticket_seen = true;
                 self.stage = Stage::Ready {
                     match_id,
                     addr: addr.clone(),
@@ -321,6 +335,8 @@ impl MatchFlow {
                     });
                 }
             }
+            // A pushed ticket can lag the enqueue: no row yet is no news.
+            TicketStatus::None if pushed && !self.ticket_seen => {}
             // The server never came up and the match was closed.
             TicketStatus::None => {
                 self.stage = Stage::Failed("the match could not start".into());
@@ -376,6 +392,8 @@ mod tests {
         items: Vec<ItemView>,
         queued: u32,
         left: u32,
+        /// Some: a backend with subscriptions, and what it pushes next.
+        push: Option<Changes>,
     }
 
     impl LobbyBackend for Fake {
@@ -406,6 +424,9 @@ mod tests {
                 materials: Vec::new(),
                 patterns: Vec::new(),
             })
+        }
+        fn update(&mut self) -> Option<Changes> {
+            self.push.as_mut().map(std::mem::take)
         }
     }
 
@@ -518,5 +539,30 @@ mod tests {
         assert!(matches!(f.stage(), Stage::Failed(_)));
         f.done();
         assert_eq!(f.stage(), &Stage::Idle);
+    }
+
+    #[test]
+    fn a_pushing_backend_is_read_every_frame_and_a_refusal_fails() {
+        let mut b = Fake {
+            push: Some(Changes::default()),
+            ..Default::default()
+        };
+        let mut f = MatchFlow::new(3);
+        f.queue(&mut b, ActivityId::of("a"), 1).expect("queues");
+        // The ticket row has not arrived: still queued, not failed.
+        b.ticket = Some(TicketStatus::None);
+        f.poll(&mut b, 0);
+        assert!(matches!(f.stage(), Stage::Queued { .. }), "{:?}", f.stage());
+        // Pushed: no half-second wait between reads.
+        b.ticket = Some(TicketStatus::Starting { match_id: 2 });
+        f.poll(&mut b, 10);
+        assert!(matches!(f.stage(), Stage::Starting { match_id: 2 }));
+        // A refused call fails the queue.
+        b.push = Some(Changes {
+            refused: Some(MetaError::Conflict),
+            ..Default::default()
+        });
+        f.poll(&mut b, 20);
+        assert!(matches!(f.stage(), Stage::Failed(_)));
     }
 }

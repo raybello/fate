@@ -18,6 +18,7 @@ stable toolchain. Every package is named `fate-<crate>` and lives in
 | `fate-audio` | lib | Audio engine |
 | `fate-ui` | lib | In-game UI and HUD |
 | `fate-client-web` | cdylib + rlib | Browser client, built for `wasm32-unknown-unknown` |
+| `fate-lobby-web` | cdylib | The browser's online lobby (the SpacetimeDB SDK), a wasm module of its own that the page loads only for online play ([matchmaking](matchmaking.md#the-browsers-lobby-module)) |
 | `fate-client-native` | bin | Desktop client |
 | `fate-server-activity` | bin | Dedicated server for instanced activities |
 | `fate-server-world` | bin | Dedicated server for the shared open world |
@@ -47,6 +48,8 @@ crates to its left.
   `meta`. `game` and `net` may use `meta`; clients, servers and `tools` may
   use `meta` and `meta-memory`.
 - Clients may depend on every client-side crate.
+- `lobby-web` depends on `meta` and `meta-spacetime` only. Nothing depends on it:
+  the page loads it next to `client-web`.
 - Servers and `tools` depend on `core`, `sim`, `world`, `game` and `net`, and
   never on `render`, `audio` or `ui`, not even transitively.
 
@@ -70,6 +73,7 @@ graph RL
   ui --> core
   meta-memory --> meta
   meta-spacetime --> meta
+  lobby-web --> meta-spacetime & meta
   game -.-> meta
   client-web --> render & audio & ui & net & game & pak
   client-native --> render & audio & ui & net & game & pak

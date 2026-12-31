@@ -153,3 +153,19 @@ placement, rating and drops. Without `--rival`, start a second client with anoth
 | `--rival ACTIVITY` | A headless player who queues for ACTIVITY whenever someone else waits |
 | `--server-bin PATH` | The `fate-server-activity` to start (default: next to `fate-tools`) |
 | `--dir DIR` | Where the certificate, the report key and the spool go (default: a temporary folder) |
+
+### On the real store
+
+The clients can play online on SpacetimeDB itself, where an orchestrator is running (see
+[Running one](../architecture/matchmaking.md#running-one)):
+
+```sh
+fate-client-native --menu --meta-url http://127.0.0.1:3010 --meta-db fate-meta --join-token ada
+# The web build: the same, as URL options
+http://127.0.0.1:8080/?menu=title&meta=http%3A%2F%2F127.0.0.1%3A3010&db=fate-meta
+```
+
+The first launch makes a new anonymous player named `--join-token` (`token=` on the web) and keeps
+its sign-in token (the save folder's `meta-token`, or `localStorage`); later launches sign in as
+the same player. `tools/dev/spacetime.sh match-loop` runs the whole loop on a local SpacetimeDB
+without windows.

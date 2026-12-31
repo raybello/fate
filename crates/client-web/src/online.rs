@@ -13,9 +13,9 @@
 //! answered with the encoded `Result<Reply, MetaError>`. Native only.
 
 use fate_game::activity::ActivityDef;
-use fate_meta::{ActivityId, ItemView, VehicleId, VehicleView};
+use fate_meta::{ActivityId, Inventory, ItemView, VehicleId, VehicleView};
 #[cfg(not(target_arch = "wasm32"))]
-use fate_meta::{Inventory, MatchResultRow, MetaError, RequestId, TicketStatus};
+use fate_meta::{MetaError, lobby::CallLobby as _};
 use fate_net::lobby::{Action, LobbyBackend, MatchFlow, Results, Stage};
 use fate_ui::menu::{ActivityRow, DropRow, OnlineData, QueueView, ResultsView, clock};
 use fate_ui::roster::{CardId, CardState, RosterMode, RosterView, VehicleCard};
@@ -41,7 +41,10 @@ impl WireLobby {
             other => Err(MetaError::Backend(format!("sign in: {other:?}"))),
         }
     }
+}
 
+#[cfg(not(target_arch = "wasm32"))]
+impl fate_meta::lobby::CallLobby for WireLobby {
     fn call(&mut self, call: fate_meta::wire::Call) -> Result<fate_meta::wire::Reply, MetaError> {
         use std::io::{Read, Write};
         let io = |e: std::io::Error| MetaError::Backend(format!("lobby: {e}"));
@@ -55,59 +58,6 @@ impl WireLobby {
         let mut r = vec![0; u32::from_le_bytes(len) as usize];
         self.stream.read_exact(&mut r).map_err(io)?;
         fate_meta::wire::decode::<Result<fate_meta::wire::Reply, MetaError>>(&r)?
-    }
-}
-
-/// Unwraps the reply variant `$v`, or says what came instead.
-#[cfg(not(target_arch = "wasm32"))]
-macro_rules! reply {
-    ($r:expr, $v:ident) => {
-        match $r? {
-            fate_meta::wire::Reply::$v(x) => Ok(x),
-            other => Err(MetaError::Backend(format!("unexpected reply {other:?}"))),
-        }
-    };
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-impl LobbyBackend for WireLobby {
-    fn garage(&mut self) -> Result<Vec<VehicleView>, MetaError> {
-        reply!(self.call(fate_meta::wire::Call::Garage), Garage)
-    }
-    fn enqueue(
-        &mut self,
-        req: RequestId,
-        activity: ActivityId,
-        vehicle: VehicleId,
-    ) -> Result<(), MetaError> {
-        reply!(
-            self.call(fate_meta::wire::Call::Enqueue {
-                req,
-                activity,
-                vehicle
-            }),
-            Ticket
-        )
-        .map(|_| ())
-    }
-    fn dequeue(&mut self, req: RequestId) -> Result<(), MetaError> {
-        match self.call(fate_meta::wire::Call::Dequeue { req })? {
-            fate_meta::wire::Reply::Unit => Ok(()),
-            other => Err(MetaError::Backend(format!("unexpected reply {other:?}"))),
-        }
-    }
-    fn ticket(&mut self) -> Result<TicketStatus, MetaError> {
-        reply!(self.call(fate_meta::wire::Call::Ticket), TicketStatus)
-    }
-    fn match_result(&mut self, match_id: u64) -> Result<MatchResultRow, MetaError> {
-        reply!(
-            self.call(fate_meta::wire::Call::MatchResult { match_id }),
-            MatchResult
-        )
-        .map(|b| *b)
-    }
-    fn inventory(&mut self) -> Result<Inventory, MetaError> {
-        reply!(self.call(fate_meta::wire::Call::Inventory), Inventory)
     }
 }
 
@@ -175,6 +125,8 @@ pub struct Online {
     pub activities: Vec<ActivityDef>,
     /// The store's garage, read when the picker opens.
     pub garage: Vec<VehicleView>,
+    /// The store's items then, for the vehicles' fitted parts.
+    pub inventory: Option<Inventory>,
     /// The activity being queued for, by row.
     pub chosen: Option<usize>,
     /// The vehicle brought.
@@ -199,6 +151,7 @@ impl Online {
                 .cloned()
                 .collect(),
             garage: Vec::new(),
+            inventory: None,
             chosen: None,
             vehicle: None,
             message: None,
@@ -218,33 +171,64 @@ impl Online {
                 return None;
             }
         }
+        // The items, for each vehicle's fitted parts.
+        self.inventory = self.lobby.inventory().ok();
         self.chosen = Some(i);
         Some(self.roster_view(&def.name.clone()))
     }
 
-    /// The vehicle picker's view: one card per store vehicle that can go.
+    /// The vehicle picker's view: one card per store vehicle that can go,
+    /// with its loadout's stats, mounts and condition (the loaner's are the
+    /// garage rules' loaner loadout).
     pub fn roster_view(&self, activity: &str) -> RosterView {
-        let cards = self
+        let keys = fate_game::garage::store::Keys::solo();
+        let empty = Inventory {
+            items: Vec::new(),
+            materials: Vec::new(),
+            patterns: Vec::new(),
+        };
+        let inv = self.inventory.as_ref().unwrap_or(&empty);
+        let by_id: std::collections::BTreeMap<u64, &ItemView> =
+            inv.items.iter().map(|i| (i.id, i)).collect();
+        let rules = fate_game::garage::GarageRules::builtin();
+        let mut cards: Vec<VehicleCard> = self
             .garage
             .iter()
             .filter(|v| v.state != fate_meta::VehicleState::BrokenDown)
-            .map(|v| VehicleCard {
-                id: CardId::Owned(v.id),
-                name: v.name.clone(),
-                class: class_name(v.class),
-                state: match (v.state, v.loaner) {
+            .map(|v| {
+                let state = match (v.state, v.loaner) {
                     (_, true) => CardState::Loaner,
                     (fate_meta::VehicleState::Ok, _) => CardState::Ready,
                     (fate_meta::VehicleState::Wrecked, _) => CardState::Wrecked,
                     (fate_meta::VehicleState::BrokenDown, _) => CardState::BrokenDown,
-                },
-                condition: 1.0,
-                stats: Vec::new(),
-                mounts: Vec::new(),
-                breakdown: None,
-                repair: None,
+                };
+                let loadout = if v.loaner {
+                    rules.loaner.loadout(fate_game::garage::library()).ok()
+                } else {
+                    fate_game::garage::store::vehicle_loadout(keys, &by_id, v).ok()
+                };
+                match loadout {
+                    Some(l) => super::garage_roster::card(CardId::Owned(v.id), &v.name, state, &l),
+                    None => VehicleCard {
+                        id: CardId::Owned(v.id),
+                        name: v.name.clone(),
+                        class: class_name(v.class),
+                        state,
+                        condition: 1.0,
+                        stats: Vec::new(),
+                        mounts: Vec::new(),
+                        breakdown: None,
+                        repair: None,
+                    },
+                }
             })
             .collect();
+        // Vehicles that can go first, the loaner last.
+        cards.sort_by_key(|c| match c.state {
+            CardState::Ready | CardState::Locked => 0,
+            CardState::Loaner => 1,
+            _ => 2,
+        });
         RosterView {
             mode: RosterMode::Pick {
                 activity: activity.into(),
@@ -272,6 +256,22 @@ impl Online {
         self.found_at = None;
         self.message = None;
         Ok(())
+    }
+
+    /// Back from playing match `match_id` of `activity` (a page reload, on
+    /// the web): wait for its result.
+    #[cfg(target_arch = "wasm32")]
+    pub fn resume(&mut self, activity: &str, match_id: u64, now_ms: f64) {
+        self.chosen = self.activities.iter().position(|d| d.id == activity);
+        self.flow.resume_reporting(match_id, now_ms as u64);
+    }
+
+    /// The chosen activity's id and scene, for a page that reloads into
+    /// the match.
+    #[cfg(target_arch = "wasm32")]
+    pub fn chosen_activity(&self) -> Option<(String, String)> {
+        let d = self.chosen.and_then(|i| self.activities.get(i))?;
+        Some((d.id.clone(), d.scenario.clone()))
     }
 
     /// Cancel was pressed.
@@ -322,9 +322,11 @@ impl Online {
     pub fn menu(&self, now_ms: f64) -> OnlineData {
         let def = self.chosen.and_then(|i| self.activities.get(i));
         let name = def.map_or_else(String::new, |d| d.name.clone());
+        let connection = self.lobby.connection_status();
         let activities = self
             .activities
             .iter()
+            .filter(|_| connection.is_none())
             .map(|d| {
                 let players = fate_game::scenarios::make(&d.scenario).map_or(0, |s| s.players());
                 let length = d.duration_s.map_or("no time limit".into(), clock);
@@ -385,7 +387,15 @@ impl Online {
             activities,
             queue,
             results,
-            message: self.message.clone(),
+            message: connection.or_else(|| self.message.clone()),
+        }
+    }
+}
+
+impl Drop for Online {
+    fn drop(&mut self) {
+        if matches!(self.flow.stage(), Stage::Queued { .. }) {
+            let _ = self.flow.cancel(&mut *self.lobby);
         }
     }
 }
@@ -467,6 +477,7 @@ mod tests {
     #[test]
     fn the_duel_is_offered_with_its_players_and_length() {
         struct Nothing;
+        use fate_meta::{MatchResultRow, RequestId, TicketStatus};
         impl LobbyBackend for Nothing {
             fn garage(&mut self) -> Result<Vec<VehicleView>, MetaError> {
                 Ok(Vec::new())
@@ -501,5 +512,49 @@ mod tests {
             .expect("the duel");
         assert_eq!(duel.detail, "2 to 2 players · 0:45");
         assert!(m.queue.is_none() && m.results.is_none());
+    }
+
+    /// The picker's cards come from the store's vehicles with their
+    /// loadouts: the starter vehicle shows its class, stats and mounts.
+    #[test]
+    fn the_picker_shows_each_vehicles_loadout_and_stats() {
+        use fate_meta::MetaStore as _;
+        let (rules, catalog, roller) = fate_game::meta_bridge::solo_parts();
+        let store = std::sync::Arc::new(fate_meta_memory::MemoryStore::new(
+            fate_meta_memory::MemoryConfig {
+                rules,
+                catalog,
+                roller,
+                verifier: std::sync::Arc::new(fate_meta_memory::TestVerifier::default()),
+                clock: std::sync::Arc::new(fate_meta_memory::SystemClock),
+                seed: 1,
+                allow_sandbox: false,
+            },
+        ));
+        let session = pollster::block_on(store.sign_in(fate_meta::Credential::Dev {
+            subject: "ada".into(),
+            display_name: "Ada".into(),
+        }))
+        .expect("signs in");
+        let mut o = Online::new(
+            Box::new(fate_net::lobby::StoreBackend { store, session }),
+            1,
+        );
+        let duel = o
+            .activities
+            .iter()
+            .position(|d| d.id == "activity.net_duel")
+            .expect("the duel");
+        let view = o.pick_activity(duel).expect("the picker");
+        let first = &view.cards[0];
+        eprintln!("{first:?}");
+        assert_eq!(first.state, CardState::Ready);
+        assert!(!first.stats.is_empty(), "stats from the loadout");
+        assert!(
+            first.stats.iter().any(|(n, _)| n == "Top speed"),
+            "{:?}",
+            first.stats
+        );
+        assert!(first.condition > 0.0);
     }
 }

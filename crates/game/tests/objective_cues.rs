@@ -158,3 +158,40 @@ fn a_brawl_marks_the_zone_and_the_enemies() {
         });
     assert_eq!(enemies(&match_targets(&app.world, own)), 5);
 }
+
+/// Online the hold zone's cue follows the slot the server gave the player
+/// (`LocalSlot`), and the first player's offline.
+#[test]
+fn the_brawl_zone_confirms_for_the_players_own_slot() {
+    use fate_game::activity::{LocalSlot, MatchClock};
+    use fate_sim::PhysicsWorld as _;
+    let mut app = App::new();
+    scenarios::make("test.brawl.bots12")
+        .expect("registered")
+        .build(&mut app, 1);
+    app.world.resource_mut::<MatchClock>().running_from = Some(0);
+    let slot3 = {
+        let world = &app.world;
+        let vs = world.resource::<fate_game::vehicle::Vehicles>();
+        vs.0.iter()
+            .find(|v| {
+                world
+                    .get::<fate_game::vehicle::DriverInput>(v.entity)
+                    .is_some_and(|d| d.0 == 3)
+            })
+            .expect("slot 3's vehicle")
+            .assembly
+            .root
+    };
+    let zone = fate_game::objective_cues::targets(&app.world);
+    assert_eq!(zone.len(), 1, "{zone:?}");
+    assert_eq!(zone[0].kind, CueTargetKind::Defend);
+    let mut physics = app.world.resource_mut::<fate_game::physics::Physics>();
+    let mut at = physics.world.body_state(slot3);
+    at.pos = zone[0].pos;
+    physics.world.set_body_state(slot3, &at);
+    let inside = |app: &App| fate_game::objective_cues::targets(&app.world)[0].inside;
+    assert!(!inside(&app), "the first player is not in it");
+    app.world.insert_resource(LocalSlot(3));
+    assert!(inside(&app), "slot 3 is");
+}
