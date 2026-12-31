@@ -1,0 +1,14 @@
+// Scrapyard Brawl prop (FATE-62): A corrugated metal fence panel, 10 x 0.4 x 4 m, ends flush. The model is
+// assets/props/yard_fence_sheet/yard_fence_sheet.glb (Codex/GenCraft + TRELLIS.2, fitted to the Brawl
+// map's footprint, origin at ground centre); these boxes are its collision,
+// inside the footprint, the cover a vehicle hides behind.
+(
+    version: 1,
+    id: "yard.fence_sheet",
+    mesh: "assets/props/yard_fence_sheet/yard_fence_sheet.glb#yard_fence_sheet",
+    model: Some(("assets/props/yard_fence_sheet/yard_fence_sheet.glb", "yard_fence_sheet")),
+    salvage: None,
+    pieces: [
+        (name: "panel", half: (5.0, 2.0, 0.2), offset: (0, 2.0, 0), mass: 5000.0, break_impulse: None, colour: (0.5, 0.4, 0.32)),
+    ],
+)
