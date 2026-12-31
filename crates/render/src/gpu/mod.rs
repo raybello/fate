@@ -274,6 +274,8 @@ struct Effective {
     lod_scale: f32,
     terrain_texture: u32,
     vfx_density: f32,
+    /// Placed structures' far version and draw distance (FATE-128).
+    far: lod::FarView,
 }
 
 /// Size-dependent targets.
@@ -385,6 +387,9 @@ pub struct Renderer {
     lod_memory: lod::LodMemory,
     /// Whether models switch LODs (off for before-and-after captures).
     model_lods: bool,
+    /// Whether placed structures switch to their far version and stop at
+    /// the preset's draw distance (FATE-128; off for before-and-after).
+    far_structures: bool,
     /// In-progress sliced glb uploads by asset key (FATE-131).
     glb_uploads: std::collections::BTreeMap<String, GlbUpload>,
     post_effects: Vec<wgpu::RenderPipeline>,
@@ -489,6 +494,11 @@ fn effective(
         lod_scale: p.lod_distance_scale,
         terrain_texture: p.terrain_texture,
         vfx_density: p.vfx_density,
+        far: lod::FarView {
+            far_m: p.structure_far_m,
+            draw_m: p.structure_draw_m,
+            fade: t.structure_fade,
+        },
     }
 }
 
@@ -771,6 +781,7 @@ impl Renderer {
             dense_of: Default::default(),
             lod_memory: Default::default(),
             model_lods: true,
+            far_structures: true,
             glb_uploads: Default::default(),
             post_effects: Vec::new(),
             timer,
@@ -1364,6 +1375,7 @@ impl Renderer {
                     count: l.indices.len() as u32,
                     distance_m: l.distance_m,
                     deviation_m: l.deviation_m,
+                    far: l.far,
                 }
             })
             .collect();
@@ -1473,6 +1485,13 @@ impl Renderer {
     /// full at any distance, for before-and-after captures.
     pub fn set_model_lods(&mut self, on: bool) {
         self.model_lods = on;
+    }
+
+    /// Turns placed structures' far versions and draw distance off or on
+    /// (FATE-128; on by default): off draws them at their usual levels at
+    /// any distance, for before-and-after captures.
+    pub fn set_far_structures(&mut self, on: bool) {
+        self.far_structures = on;
     }
 
     /// Registers a material.

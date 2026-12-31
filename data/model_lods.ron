@@ -47,4 +47,33 @@
         (triangles: 0.2,  error_m: 0.025, distance_m: 25.0),
         (triangles: 0.06, error_m: 0.06, distance_m: 60.0),
     ],
+    // The far version of a placed structure (FATE-128): one more level after
+    // the prop levels, for the folders in `far_models`, drawn from the
+    // preset's `structure_far_m` out to its `structure_draw_m`
+    // (data/graphics.ron), dithered across both. `distance_m` is the Medium
+    // preset's, for the tables; 0.5 m is one pixel at about 470 m.
+    far: (triangles: 0.02, error_m: 0.5, distance_m: 320.0),
+    // The camp, garage, pump stations, settlement buildings, tunnel portals
+    // and large props. Changing the list needs `mesh-opt` on the models
+    // added or removed.
+    far_models: [
+        "camp_tent",
+        "garage_bay",
+        "grid_pylon",
+        "parts_shelf",
+        "power_pylon",
+        "pump_station",
+        "smelter",
+        "tunnel_portal",
+        "workbench",
+        "yard_container",
+        "yard_crane",
+        "yard_fence_sheet",
+        "yard_gantry",
+        "yard_pile_large",
+        "yard_pile_medium",
+        "yard_shell_single",
+        "yard_shell_stack2",
+        "yard_shell_stack3",
+    ],
 )

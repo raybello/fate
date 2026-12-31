@@ -87,6 +87,22 @@ pub struct GraphicsPreset {
     /// Share of bushes drawn, 0 to 1 (they have no colliders).
     #[serde(default = "default_bush_density")]
     pub bush_density: f32,
+    /// From how far a placed structure draws as its far version, m
+    /// (FATE-128; `far` in `data/model_lods.ron`).
+    #[serde(default = "default_structure_far")]
+    pub structure_far_m: f32,
+    /// How far placed structures with a far version are drawn, m: no
+    /// further than the far ground reaches (`data/residency.ron`).
+    #[serde(default = "default_structure_draw")]
+    pub structure_draw_m: f32,
+}
+
+fn default_structure_far() -> f32 {
+    320.0
+}
+
+fn default_structure_draw() -> f32 {
+    1000.0
 }
 
 fn default_foliage_distance() -> f32 {
@@ -153,6 +169,14 @@ pub struct GraphicsTable {
     /// Draw the coarser terrain chunks past LOD 0 in the game's scenes
     /// (FATE-128).
     pub far_terrain: bool,
+    /// Share of a structure's switch distance over which it dithers from
+    /// one version to the next, and out at its draw distance (FATE-128).
+    #[serde(default = "default_structure_fade")]
+    pub structure_fade: f32,
+}
+
+fn default_structure_fade() -> f32 {
+    0.1
 }
 
 /// `data/graphics.ron`, compiled in.
@@ -187,9 +211,18 @@ impl GraphicsTable {
             {
                 return Err(format!("{:?}: distances must be positive", p.id));
             }
+            if p.structure_far_m <= 0.0 || p.structure_draw_m <= p.structure_far_m {
+                return Err(format!(
+                    "{:?}: structure_draw_m must be past structure_far_m",
+                    p.id
+                ));
+            }
             if !(0.1..=1.0).contains(&p.vfx_density) {
                 return Err(format!("{:?}: vfx_density must be in 0.1..=1.0", p.id));
             }
+        }
+        if !(0.0..0.5).contains(&t.structure_fade) {
+            return Err("structure_fade must be in 0..0.5".into());
         }
         if !(0.0..=1.0).contains(&t.cascade_lambda) {
             return Err("cascade_lambda must be in 0..=1".into());
