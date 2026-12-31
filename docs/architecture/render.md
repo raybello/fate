@@ -562,6 +562,8 @@ numbers and the charts.
 
 **Foliage (FATE-128).** `Frame::draw_foliage(mesh, material, transform, sway_m)` draws a mesh like `draw`, instanced the same way, but its instance tag (`params.w`, a dent slot when positive) carries minus the wind sway. The lit vertex shader then moves a vertex $y$ m above the model's base sideways by about $s\,(y/10)^2$, in two sines phased by the instance's position, so neighbouring trees do not sway in step. The shadow pass leaves them still. The open world's trees and bushes use it ([Foliage and props](world.md#foliage-and-props-fate-128)), with `foliage_distance_m`, `bush_distance_m` and `bush_density` per preset in `data/graphics.ron`.
 
+**Alpha-tested cutouts (FATE-128).** A material whose base alpha is negative is a cutout: the lit fragment shader samples its texture's alpha and discards texels under the threshold (minus that alpha), and the rest draw opaque. There is no blending or sorting, so cutouts cost the same as opaque materials and work on WebGL2. `MaterialDesc::cutout(cutoff)` makes one, and glTF `alphaMode: MASK` loads as one, with its `alphaCutoff` (0.5 by default). They are for leaves, impostor cards and chain-link fences. The shadow pass does not test alpha yet, so a cutout casts the shadow of its whole mesh; for an impostor card past the shadow distance that does not show.
+
 ## Decals
 
 `add_decal` takes a box: a world transform of the unit cube, with local −Y
