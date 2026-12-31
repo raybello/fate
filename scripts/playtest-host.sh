@@ -116,6 +116,12 @@ start_store() {
   # Always the production build.
   "$ROOT/tools/dev/spacetime.sh" publish "playtest-$PORT" "$DB" ||
     die "the store refused this build's module"
+  # The sign-in provider (FATE-99, docs/guides/sign-in-provider.md): its
+  # issuer exactly as its id_tokens' `iss` says, Auth0's with the slash.
+  if [ -n "${FATE_OIDC_ISSUER:-}" ]; then
+    store_cli call -s "playtest-$PORT" -y "$DB" allow_issuer "\"$FATE_OIDC_ISSUER\"" true >/dev/null ||
+      die "the store refused allow_issuer $FATE_OIDC_ISSUER"
+  fi
 }
 
 store_cli() { "$SPACETIME/spacetimedb-cli" --config-path "$SPACETIME_STATE/cli.toml" "$@"; }
