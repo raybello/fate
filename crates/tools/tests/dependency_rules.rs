@@ -18,6 +18,9 @@ fn allowed() -> BTreeMap<&'static str, &'static [&'static str]> {
         "fate-ui",
         "fate-meta",
         "fate-meta-memory",
+        // The player's own lobby on SpacetimeDB (FATE-60): my_ticket,
+        // my_items and my_garage pushed to the client.
+        "fate-meta-spacetime",
         "fate-transport",
         "fate-pak",
     ];
@@ -45,6 +48,8 @@ fn allowed() -> BTreeMap<&'static str, &'static [&'static str]> {
         "fate-meta-spacetime",
         "fate-meshopt",
         "fate-pak",
+        // `fate-tools dev-match`'s rival player joins matches (FATE-60).
+        "fate-transport",
     ];
     BTreeMap::from([
         ("fate-core", &[][..]),
@@ -85,6 +90,8 @@ fn allowed() -> BTreeMap<&'static str, &'static [&'static str]> {
         // The asset pack (FATE-65): the tools build it, the clients read it.
         ("fate-pak", &[][..]),
         ("fate-client-web", CLIENT),
+        // The browser's lobby, a wasm module of its own (FATE-60).
+        ("fate-lobby-web", &["fate-meta", "fate-meta-spacetime"][..]),
         ("fate-client-native", CLIENT),
         ("fate-server-activity", SERVER),
         ("fate-server-world", SERVER),

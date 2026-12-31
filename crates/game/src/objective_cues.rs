@@ -41,6 +41,8 @@ pub enum CueTargetKind {
     Defend,
     /// A camp station (the workbench, the garage pad).
     Station,
+    /// Another player's vehicle in a match (FATE-60): someone to wreck.
+    Opponent,
 }
 
 /// One way of showing a target.
@@ -301,7 +303,11 @@ pub fn player_pos(world: &World) -> Option<Vec3> {
 /// them, otherwise [`mission_targets`].
 pub fn targets(world: &World) -> Vec<CueTarget> {
     if world.contains_resource::<crate::brawl::BrawlRun>() {
-        return crate::brawl::cue_targets(world, crate::possess::first_slot(world));
+        // Online the player's slot is the one the server gave them.
+        let slot = world
+            .get_resource::<crate::activity::LocalSlot>()
+            .map_or_else(|| crate::possess::first_slot(world), |s| s.0);
+        return crate::brawl::cue_targets(world, slot);
     }
     mission_targets(world)
 }
@@ -523,6 +529,27 @@ fn station_targets(world: &World, cfg: &CueConfig, player: Vec3) -> Vec<CueTarge
     out
 }
 
+/// The targets of a match (FATE-60): every vehicle but `own`, the player's.
+/// `inside` is never set: an opponent has no ring to stand in.
+pub fn match_targets(world: &World, own: Entity) -> Vec<CueTarget> {
+    let Some(vs) = world.get_resource::<crate::vehicle::Vehicles>() else {
+        return Vec::new();
+    };
+    vs.0.iter()
+        .filter(|v| v.entity != own)
+        .filter_map(|v| {
+            Some(CueTarget {
+                kind: CueTargetKind::Opponent,
+                pos: entity_pos(world, v.entity)?,
+                radius: 0.0,
+                inside: false,
+                label: "Opponent".into(),
+                path: None,
+            })
+        })
+        .collect()
+}
+
 /// The HUD hint line the cues add when the objective has none of its own:
 /// the first target's kind's hint, if it shows one.
 pub fn hint_line(targets: &[CueTarget]) -> Option<&'static str> {
@@ -546,6 +573,7 @@ mod tests {
             CueTargetKind::Collect,
             CueTargetKind::Defend,
             CueTargetKind::Station,
+            CueTargetKind::Opponent,
         ] {
             assert!(!c.cues(k).is_empty(), "{k:?}");
         }

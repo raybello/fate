@@ -760,8 +760,9 @@ mod tests {
         // Below the spec's 20 MB ceiling, to catch regressions early (6.4
         // after FATE-132 part 2, the wasm diet; 6.8 since FATE-136 part 3a,
         // the solo store on the web, 6.9 since FATE-57, the netcode on the
-        // web, 7.0 since FATE-57's client perf work, owner-approved).
-        assert_eq!(b.get("web", "wasm_gz_mb"), Some(7.0));
+        // web, 7.0 since FATE-57's client perf work, 7.2 since FATE-60, the
+        // browser lobby, both owner-approved).
+        assert_eq!(b.get("web", "wasm_gz_mb"), Some(7.2));
         assert_eq!(b.get("sim", "projectiles500_p99_ms"), Some(0.3));
         assert_eq!(b.get("mem", "runner_rss_mb"), Some(1024.0));
         assert_eq!(b.get("docs", "build_s"), Some(60.0));
