@@ -1881,6 +1881,8 @@ fn run(
     match call {
         Call::SignIn { display_name } => {
             if let Some(id) = me {
+                // An account made before the starter pickup came armed.
+                engine.arm_starter(&mut db, id)?;
                 return Ok(Reply::Account(engine.account(&db, id)?));
             }
             // Reserve the id and the identity, then let the engine fill in

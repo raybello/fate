@@ -88,7 +88,7 @@ fn twelve_bots_play_a_match_and_the_store_takes_the_report() {
         .zip(&teams)
         .map(|((s, car), team)| Pass {
             vehicle: Some(*car),
-            // The starter pickup has no gun, and the Brawl takes armed ones.
+            // Each brings its pickup with a heavier gun than the starter's.
             brought: Some(Arc::new(common::garage_vehicle(
                 *car,
                 "vehicle.pickup_4x4_art",
