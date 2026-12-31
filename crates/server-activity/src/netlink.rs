@@ -17,10 +17,13 @@
 //!   writes theirs in a job of its own (priority, detail by distance, deltas
 //!   against what it acked). Every fourth tick each player also gets its own
 //!   vehicle's chassis, exact (`OwnVehicleState`), and the match phase goes
-//!   reliably when it changes (`MatchPhase`).
+//!   reliably when it changes (`MatchPhase`), as does the activity's HUD
+//!   record (`ActivityState`, FATE-63), which also goes again to a client
+//!   that falls back to a full snapshot.
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -28,6 +31,7 @@ use fate_core::WorldPos;
 use fate_core::jobs::JobPool;
 use fate_game::replicate::{Detail, Replica};
 use fate_net::NetConfig;
+use fate_net::activity::ActivityState;
 use fate_net::entity::{EntityKind, EntityState, NetEntity, NetId, WheelState};
 use fate_net::events::{Event, KickReason, check_join};
 use fate_net::messages::{BodyState, OwnVehicleState, TimeSync};
@@ -56,12 +60,21 @@ struct Conn {
     /// Accepted, waiting for a snapshot to name its vehicle.
     pending: Option<crate::session::Joined>,
     phase_sent: Option<(u32, Option<u32>)>,
+    /// The own chassis's velocity in the last snapshot, to spot a hit
+    /// from outside (`NetConfig::own_state_due`).
+    own_vel: Option<fate_core::Vec3>,
     /// Joined after the match started, and still waiting for the world.
     needs_world: bool,
     /// How many of the snapshot's loadouts it has been sent.
     loadouts: usize,
     /// For its player, once it is in.
     notice: Option<String>,
+    /// The activity record generation this client holds (0: none).
+    activity_sent: u64,
+    /// The last snapshot this client got was full.
+    was_full: Arc<AtomicBool>,
+    /// A snapshot job has just sent a full snapshot after a delta one.
+    full_sent: Arc<AtomicBool>,
 }
 
 impl Conn {
@@ -77,6 +90,10 @@ struct SnapshotJob {
     net: Arc<Mutex<ServerConn>>,
     outbox: Outbox,
     slot: usize,
+    was_full: Arc<AtomicBool>,
+    full_sent: Arc<AtomicBool>,
+    /// Their own vehicle's state goes with this snapshot.
+    own_due: bool,
 }
 
 impl SnapshotJob {
@@ -94,9 +111,15 @@ impl SnapshotJob {
             target: None,
         });
         let mut out = Vec::new();
-        net.write_snapshot(snap.tick, world, &obs, cfg, &mut out);
+        let built = net.write_snapshot(snap.tick, world, &obs, cfg, &mut out);
+        let full = built.baseline_tick.is_none();
+        if full && !self.was_full.swap(full, Ordering::Relaxed) {
+            self.full_sent.store(true, Ordering::Relaxed);
+        } else if !full {
+            self.was_full.store(false, Ordering::Relaxed);
+        }
         if let Some(i) = own
-            && snap.tick.is_multiple_of(cfg.own_state_every_ticks)
+            && self.own_due
         {
             out.push(net.write_own_state(&own_state(snap.tick, &snap.replicas[i]), cfg));
         }
@@ -139,6 +162,8 @@ pub struct NetLink {
     /// A test clock, µs: when set, the server's time in `TimeSync` comes
     /// from it rather than the wall, so a test can run in simulated time.
     pub clock: Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,
+    /// The latest activity record and its generation.
+    activity_state: (Arc<ActivityState>, u64),
     /// The activity's config id, for `JoinAccepted`.
     pub activity: String,
     /// The world seed, for `JoinAccepted`.
@@ -171,6 +196,7 @@ impl NetLink {
             started: std::time::Instant::now(),
             skipped: 0,
             clock: None,
+            activity_state: (Arc::default(), 0),
             activity: String::new(),
             seed: 0,
             parts: BTreeMap::new(),
@@ -382,9 +408,13 @@ impl Link for NetLink {
                             slot: None,
                             pending: None,
                             phase_sent: None,
+                            own_vel: None,
                             needs_world: false,
                             loadouts: 0,
                             notice: None,
+                            activity_sent: 0,
+                            was_full: Arc::default(),
+                            full_sent: Arc::default(),
                         },
                     );
                 }
@@ -470,6 +500,9 @@ impl Link for NetLink {
                     c.needs_world = true;
                 }
             }
+        }
+        if self.activity_state.1 == 0 || *self.activity_state.0 != *snap.activity {
+            self.activity_state = (snap.activity.clone(), self.activity_state.1 + 1);
         }
         // The world for those who joined after the start (FATE-57), in pieces.
         if let Some(w) = &snap.world {
@@ -577,16 +610,37 @@ impl Link for NetLink {
                     },
                 );
             }
+            // The activity record (FATE-63) goes reliably when it changes, and
+            // again once this client has fallen back to a full snapshot. A
+            // snapshot job says so, so that is one snapshot later.
+            let full = c.full_sent.swap(false, Ordering::Relaxed);
+            let (state, generation) = &self.activity_state;
+            if c.activity_sent != *generation || full {
+                c.activity_sent = *generation;
+                self.server
+                    .send_reliable(*id, &Event::ActivityState(Box::new((**state).clone())));
+            }
             // Two ticks later its last one is still being written: this
             // machine is overloaded, and the next snapshot covers this one.
             if c.net().is_none() {
                 self.skipped += 1;
                 continue;
             }
+            // Due on the regular stride, or at once after a hit from outside.
+            let vel = snap
+                .replicas
+                .iter()
+                .find(|r| driver(r) == Some(slot))
+                .map(|r| r.motion.lin_vel);
+            let before = std::mem::replace(&mut c.own_vel, vel);
+            let own_due = vel.is_some_and(|v| self.cfg.own_state_due(snap.tick, before, v));
             jobs.push(SnapshotJob {
                 net: c.net.clone(),
                 outbox: c.outbox.clone(),
                 slot,
+                was_full: c.was_full.clone(),
+                full_sent: c.full_sent.clone(),
+                own_due,
             });
         }
         if jobs.is_empty() {
@@ -671,6 +725,7 @@ mod tests {
             wrecked: Vec::new(),
             world: None,
             loadouts: Default::default(),
+            activity: Arc::default(),
         }));
         assert_eq!(link.traffic().snapshots_skipped, 1);
 

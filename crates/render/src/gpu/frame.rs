@@ -307,12 +307,54 @@ impl Renderer {
                 d.3 = level(d.0, gm, inst_model(&d.4));
             }
         }
+        // Placed structures (FATE-128): past the preset's `structure_far_m`
+        // their far version, dithered across the switch, and dithered out
+        // before `structure_draw_m`.
+        if let Some(view) = lod_view.filter(|_| self.far_structures) {
+            let mut out = Vec::with_capacity(draws.len());
+            for d in draws.drain(..) {
+                let far = self.meshes.get(d.0.0 as usize).and_then(|m| {
+                    let gm = m.as_ref()?;
+                    let i = gm.lods.iter().position(|l| l.far)?;
+                    Some((gm, i as u8 + 1))
+                });
+                let Some((gm, far_level)) = far else {
+                    out.push(d);
+                    continue;
+                };
+                let model = inst_model(&d.4);
+                let dist =
+                    (model.transform_point3(gm.centre).distance(cam.eye) - gm.radius).max(0.0);
+                // Never where its deviation would cover more than
+                // `max_error_px` (data/model_lods.ron), as for every level.
+                let dev = gm.lods[usize::from(far_level) - 1].deviation_m;
+                let fv = lod::FarView {
+                    far_m: eff.far.far_m.max(dev * view.clear_m),
+                    ..eff.far
+                };
+                for (level, dither) in lod::far_draws(d.3, far_level, dist, &fv) {
+                    let mut nd = d;
+                    nd.3 = level;
+                    if let Some(w) = dither.encode() {
+                        nd.4.emissive[3] = w;
+                    }
+                    out.push(nd);
+                }
+            }
+            draws = out;
+        }
         draws.sort_by_key(|d| (d.2, d.1, d.0, d.3));
         // Treads (FATE-135): their own instances for the main pass, the
         // loop from each mesh's bounds; in the shadow passes they are
         // ordinary lit meshes.
         let mut treads: Vec<Draw<TreadInstanceRaw>> = Vec::new();
-        let mut shadow_draws = draws.clone();
+        // A structure crossing to its far version shadows once, as the
+        // version going out.
+        let mut shadow_draws: Vec<_> = draws
+            .iter()
+            .filter(|d| d.4.emissive[3] > -2.0)
+            .copied()
+            .collect();
         for (mesh, tex, raw, t) in &f.treads {
             let Some(Some(gm)) = self.meshes.get(mesh.0 as usize) else {
                 continue;

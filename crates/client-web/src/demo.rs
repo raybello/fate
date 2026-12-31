@@ -23,6 +23,8 @@ use fate_render::{
 };
 use fate_sim::{BodyKind, Isometry, Shape};
 
+#[path = "activity_view.rs"]
+pub mod activity_view;
 #[path = "assets.rs"]
 pub mod assets;
 #[path = "cue_view.rs"]
@@ -816,6 +818,8 @@ pub struct Demo {
     pub foliage: foliage_view::FoliageView,
     /// Last frame's camera eye, local (foliage gathers around it).
     last_eye: fate_core::Vec3,
+    /// The open world's grass (FATE-128).
+    pub grass: foliage_view::GrassView,
     /// Material for bodies spawned after the scene started (soil clumps).
     late_material: Option<MaterialId>,
     /// The `render.showcase` scene.
@@ -1407,6 +1411,17 @@ impl SceneLoad {
             t.residency.config.loads_per_update = usize::MAX;
             t.residency.config.far_budget = Some((clock_ms, WEB_LOAD_BUDGET_MS));
         }
+        // Natively too (FATE-128): far loads and new columns' layers within
+        // `client_budget_ms` per update, so streaming never stalls a frame.
+        // Headless captures load everything, so a frame never depends on
+        // how fast the machine streams.
+        #[cfg(not(target_arch = "wasm32"))]
+        if !showcase::WAIT_FOR_MODELS.load(std::sync::atomic::Ordering::Relaxed)
+            && let Some(mut t) = app.world.get_resource_mut::<fate_game::terrain::Terrain>()
+        {
+            t.residency.config.far_budget =
+                Some((clock_ms, fate_world::residency::client_budget().native));
+        }
     }
 
     /// The bodies to make meshes for.
@@ -1547,6 +1562,7 @@ impl SceneLoad {
             game_terrain,
             foliage: Default::default(),
             last_eye: fate_core::Vec3::ZERO,
+            grass: Default::default(),
             late_material,
             showcase: None,
             vfx_view: None,
@@ -1626,6 +1642,7 @@ impl Demo {
             game_terrain: None,
             foliage: Default::default(),
             last_eye: fate_core::Vec3::ZERO,
+            grass: Default::default(),
             late_material: None,
             showcase: None,
             vfx_view: None,
@@ -1715,6 +1732,7 @@ impl Demo {
                 game_terrain: None,
                 foliage: Default::default(),
                 last_eye: fate_core::Vec3::ZERO,
+                grass: Default::default(),
                 late_material: None,
                 showcase: None,
                 vfx_view: Some(view),
@@ -1852,6 +1870,7 @@ impl Demo {
             game_terrain: None,
             foliage: Default::default(),
             last_eye: fate_core::Vec3::ZERO,
+            grass: Default::default(),
             late_material: None,
             showcase: None,
             vfx_view: None,
@@ -2273,6 +2292,24 @@ impl Demo {
             objective,
             ..Default::default()
         }
+    }
+
+    /// The activity HUD for this frame (FATE-62, FATE-63), in a networked
+    /// match once the server has sent its activity record.
+    pub fn activity_hud(
+        &self,
+        time: f32,
+        board_open: bool,
+    ) -> Option<fate_ui::activity::ActivityHud> {
+        let net = self.net.as_ref()?;
+        let state = net.play.activity().state()?;
+        Some(activity_view::activity_hud(
+            state,
+            net.play.overlay().slot,
+            net.play.overlay().server_tick,
+            time,
+            board_open,
+        ))
     }
 
     /// The HUD for this frame (FATE-38): vehicle readouts and part health
@@ -3697,7 +3734,8 @@ impl Demo {
                     .get_resource_mut::<fate_game::terrain::Terrain>()
                     && let Some((_, ms)) = t.residency.config.far_budget.as_mut()
                 {
-                    *ms = stream_budget(2.5) as f32;
+                    *ms =
+                        stream_budget(f64::from(fate_world::residency::client_budget().web)) as f32;
                 }
                 let before = self.mission_complete();
                 if self.net.is_some() {
@@ -3711,10 +3749,13 @@ impl Demo {
             }
         }
         drop(p);
+        // Online, the hour is the server's: every client in the match sees
+        // the same sun. Until the first time sync the lighting stays put.
         let hour = if let Some(net) = &self.net {
-            Some(fate_render::day_night::Clock::server_hour(
-                net.play.overlay().server_tick,
-            ))
+            let now_us = ((clock_ms() - net.start_ms) * 1000.0).max(0.0) as u64;
+            net.play
+                .server_tick(now_us)
+                .map(fate_render::day_night::Clock::server_hour)
         } else {
             self.lighting_clock.as_mut().map(|clock| clock.advance(dt))
         };
@@ -3772,7 +3813,12 @@ impl Demo {
             .contains_resource::<fate_game::foliage::Foliage>()
         {
             let eye = self.last_eye;
-            self.foliage.frame(r, &self.app, eye);
+            {
+                let _p = fate_core::prof::span("foliage gather");
+                self.foliage.frame(r, &self.app, eye);
+            }
+            let _p = fate_core::prof::span("grass gather");
+            self.grass.frame(r, &self.app, eye);
         }
         drop(p);
         let p = phase("meshes");
@@ -3967,6 +4013,15 @@ impl Demo {
         self.feed_audio(&cam);
         self.aim = (cam.target - cam.eye).normalize_or_zero();
         self.last_eye = cam.eye;
+        // Far chunks in view load first (FATE-128).
+        if let Some(mut t) = self
+            .app
+            .world
+            .get_resource_mut::<fate_game::terrain::Terrain>()
+        {
+            let f = fate_core::Vec2::new(self.aim.x, self.aim.z);
+            t.residency.view_dir = (f.length() > 1e-3).then(|| f.normalize());
+        }
         {
             let (w, h) = r.size();
             let aspect = w as f32 / h.max(1) as f32;
@@ -4238,7 +4293,11 @@ impl Demo {
         if let Some(g) = &self.game_terrain {
             g.draw(&mut f, &self.app);
         }
-        self.foliage.draw(&mut f);
+        {
+            let _p = fate_core::prof::span("foliage draw list");
+            self.foliage.draw(&mut f);
+            self.grass.draw(&mut f);
+        }
         let fps = if self.frame_ms > 0.0 {
             1e3 / self.frame_ms
         } else {

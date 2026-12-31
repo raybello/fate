@@ -265,6 +265,28 @@ impl WorldKind {
     }
 }
 
+/// Which terrain a world's seed is read with (FATE-128).
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WorldProfile {
+    /// The mission terrain ([`crate::worldgen::Generator::new`]). Worlds
+    /// saved before profiles were recorded are mission worlds.
+    #[default]
+    Mission,
+    /// The open world: roads, mesas and the far ring
+    /// ([`crate::worldgen::Generator::open_world`]).
+    OpenWorld,
+}
+
+impl WorldProfile {
+    /// The generator for `seed` with this profile, at the current version.
+    pub fn generator(self, seed: u64) -> crate::worldgen::Generator {
+        match self {
+            WorldProfile::Mission => crate::worldgen::Generator::new(seed),
+            WorldProfile::OpenWorld => crate::worldgen::Generator::open_world(seed),
+        }
+    }
+}
+
 /// A world's header.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WorldMeta {
@@ -276,6 +298,20 @@ pub struct WorldMeta {
     pub gen_version: u32,
     /// What it is for.
     pub kind: WorldKind,
+    /// Which terrain its seed makes; missing in older saves, which are
+    /// mission worlds.
+    #[serde(default)]
+    pub profile: WorldProfile,
+}
+
+impl WorldMeta {
+    /// The generator that makes this world's ground: its profile and seed,
+    /// at the version it was made with.
+    pub fn generator(&self) -> crate::worldgen::Generator {
+        let mut g = self.profile.generator(self.seed);
+        crate::world_data::ChunkSource::set_gen_version(&mut g, self.gen_version);
+        g
+    }
 }
 
 /// A chunk's key in a store: a LOD 0 chunk coordinate.
@@ -329,12 +365,20 @@ pub enum StoreError {
 /// number of edits, appends must start exactly there, and a snapshot covers
 /// every edit up to and including its `upto_seq`.
 pub trait WorldStore {
+    /// The store's own time, ms since the epoch, when it has a trusted one
+    /// (a server or a backend store). Local stores (files, IndexedDB, the
+    /// in-memory test store) answer `None`: the device clock is not trusted
+    /// for timed rules such as loot cache refills (FATE-128).
+    fn now_ms(&mut self) -> Option<u64> {
+        None
+    }
     /// Creates a world and returns its id.
     fn create_world(
         &mut self,
         seed: u64,
         gen_version: u32,
         kind: WorldKind,
+        profile: WorldProfile,
     ) -> Result<WorldId, StoreError>;
     /// A world's header.
     fn world(&mut self, id: &WorldId) -> Result<Option<WorldMeta>, StoreError>;
@@ -583,6 +627,7 @@ impl WorldStore for MemoryWorldStore {
         seed: u64,
         gen_version: u32,
         kind: WorldKind,
+        profile: WorldProfile,
     ) -> Result<WorldId, StoreError> {
         self.check()?;
         self.created += 1;
@@ -592,6 +637,7 @@ impl WorldStore for MemoryWorldStore {
             seed,
             gen_version,
             kind,
+            profile,
         };
         self.worlds.insert(id.clone(), (meta, BTreeMap::new()));
         Ok(id)
@@ -833,6 +879,7 @@ mod file {
             seed: u64,
             gen_version: u32,
             kind: WorldKind,
+            profile: WorldProfile,
         ) -> Result<WorldId, StoreError> {
             fs::create_dir_all(&self.dir).map_err(io)?;
             let mut n = 1u64;
@@ -848,6 +895,7 @@ mod file {
                 seed,
                 gen_version,
                 kind,
+                profile,
             };
             let text = ron::ser::to_string_pretty(&meta, Default::default())
                 .map_err(|e| StoreError::Corrupt(e.to_string()))?;

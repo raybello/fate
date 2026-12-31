@@ -685,6 +685,8 @@ xychart-beta
 
 `tests/cross_platform.rs` pins the hash of 16 cave chunks, natively and on wasm32.
 
+**Open worlds (FATE-128).** A world also records which terrain its seed makes: `WorldMeta::profile` is `Mission` (`Generator::new`) or `OpenWorld` (`Generator::open_world`). `create_world` takes it, and `attach_world_store` passes the live terrain's `ChunkSource::profile`. `WorldMeta::generator` builds the right generator at the saved version. A header saved before profiles were recorded has no `profile` and reads as `Mission`. The fate-meta store keeps the profile in the world's `settings_ron`: empty for a mission world, as before, and `(profile:OpenWorld)` for an open world. A scene given a saved world of another profile makes a new world of its own, because the saved edits were made on other ground. Two tests check this: `a_world_keeps_its_profile_and_older_saves_are_missions` (world `tests/persist.rs`) and `the_store_keeps_the_profile_and_a_mission_skips_an_open_world` (game `tests/world_meta.rs`).
+
 ```mermaid
 flowchart LR
   O["open world"] --> V{"saved gen_version"}
@@ -1148,11 +1150,11 @@ where $\rho$ is `per_ha`, $A$ the cell's area in hectares (0.1024), $f$ the spec
 
 **Drawing.** The client places the cells within the preset's distance with the same function, leaves out the dug ones, and draws each species instanced (`Frame::draw_foliage`), with the model's LOD chain choosing the level by distance. The trees and bushes sway in the vertex shader: a vertex $y$ m above the base moves sideways by about $s\,(y/10)^2$, with $s$ the species' `sway_m`, phased by where the plant stands, so a wood does not sway in step. Nothing is split into moving parts.
 
-| Tier | Trees and rocks drawn to | Bushes drawn to | Share of bushes |
-| --- | --- | --- | --- |
-| Low | 170 m | 50 m | 40 % |
-| Medium (web default) | 260 m | 90 m | 70 % |
-| High | 400 m | 140 m | 100 % |
+| Tier | Trees and rocks drawn to | Bushes drawn to | Share of bushes | Grass drawn to | Share of grass |
+| --- | --- | --- | --- | --- | --- |
+| Low | 170 m | 50 m | 40 % | off | |
+| Medium (web default) | 260 m | 90 m | 70 % | 40 m | 50 % |
+| High | 400 m | 140 m | 100 % | 75 m | 100 % |
 
 *Trees and rocks collide, so they are the same on every tier; tiers change only how far they are drawn, never under the 56 m their colliders reach. Bushes have no collider, so tiers thin them.*
 
@@ -1170,6 +1172,17 @@ where $\rho$ is `per_ha`, $A$ the cell's area in hectares (0.1024), $f$ the spec
 | Native, High | 7.19 ms | 15.75 ms | 11 of 1,770 | |
 
 *Without foliage the web sandbox ran at 7.7 to 8.0 ms p50 (PRs 285 and 296), so it costs little on the web's main thread. Natively, Medium goes from 5.05 to 5.76 ms p50. The machine was shared with other workers' builds.*
+
+**Grass** is the client's alone: no colliders, nothing in the simulation. `fate_world::foliage::grass_cell` places tufts on a jittered 1 m grid in 16 m cells, on grass ground (and dry tufts on half the mesa's dirt), on slopes under 0.8, at least 6 m from a road. It samples the generator once per lattice point, then takes each tuft's height by bilinear interpolation and its slope from the lattice. A tuft is nine thin blades, 0.35 to 0.7 m tall, leaning out from a small clump. It is a procedural mesh with both faces and normals up, so it lights like the ground under it; there is no model file. It is coloured by biome (`grass` in `data/foliage.ron`) and sways in the wind through `draw_foliage`. The client builds one cell per frame (about 300 generator samples). A cell an edit touches is placed again without the tufts the dig reached. Tufts shrink away over the last 30 % of the preset's distance.
+
+![Driving over grass between the trees](../assets/img/world/fate-128-grass-drive.gif)
+
+| | Web main thread p50 | p99 | Worst | Missed vsync |
+| --- | --- | --- | --- | --- |
+| Foliage, no grass | 7.7 ms | 11.6 ms | 26.5 ms | 0 |
+| Foliage and grass (Medium: 40 m, 50 %) | 9.4 ms | 15.9 ms | 28.6 ms | 1 of 1,770 |
+
+*`perf-web.mjs`, `world.sandbox`, WebGPU, median of three. Grass costs about 1.7 ms of main-thread time a frame on the web, mostly gathering and submitting about 3,000 tuft instances. The frame interval holds at 16.7 ms.*
 
 **The models** come from the asset-3d pipeline: GenCraft concepts (Codex was out of quota for this batch), TRELLIS.2, Blender (512 px textures, a `COL_` hull where they collide), then `fate-tools mesh-opt` with LOD chains. They live in `assets/props/<id>/`, with prompts and credits.
 
@@ -1190,7 +1203,6 @@ where $\rho$ is `per_ha`, $A$ the cell's area in hectares (0.1024), $f$ the spec
 
 ??? warning "Differences from Plane (FATE-128)"
     - **No impostors yet.** Far trees use their coarsest LOD level (288 to 2,292 triangles) out to the tier's distance, and the frame time holds (above). Billboard impostors would let High draw farther; they are a follow-up if the owner wants the draw distance raised.
-    - **Grass is a separate PR**: GPU-instanced blades near the camera, client-only, off roads.
     - **Roadside props** (signs, fences, wrecks) come with grass. The tunnel portals are already in.
     - **The second set of variants** (oak, young birch and meadow shrub on the plains; spruce, granite piles and heather in the hills; pinyon, low juniper, hoodoos and sage in mesa country) follows in the next PR, with their groups, once their models are through the pipeline. A species never ships before its model, so nothing collides unseen.
 
@@ -1231,10 +1243,25 @@ Residency keeps two sets. The **wanted set** is what the simulation loads, count
 *`cargo run --release -p fate-world --example far_lod_stats`. The columns compare what is drawn with and without the split. Triangles are of every drawn chunk's render mesh, not only those in view; the numbers in view are in [ADR 0015](../adr/0015-terra-concepts.md#the-fourth-level-fate-128). Memory goes up a little rather than down: the wanted set still holds its LOD 2 chunks for the simulation, and the LOD 3 extras (about 110 to 180 chunks, 72 KB each) come on top.*
 
 - **The synchronous ring** (FATE-124): every wanted chunk whose column is within `sync_m` (96 m) of the focus loads on every call, whatever the budget. That ring covers everything physics reads: the collider radius (48 m), its free margin (8 m), the neighbour chunks the collider meshes need (32 m) and the refresh distance (4 m), 92 m in all. So the simulation never depends on how fast the rest loads. `tests/terrain_stream.rs` drives flat out with every chunk loaded and with nothing beyond the ring, and gets the same hashes. A probe moving at 140 km/h always has a live collider under it.
-- **The rest** loads nearest first, at most `loads_per_update` (64) per call, and within `far_budget` ms when one is set (the web client uses 4 ms on its own clock). These chunks only feed rendering. `update_sync` loads the ring alone; scenes prime with it, so the first frame does not wait for the 1 km set. FATE-27 and FATE-28 move generation onto the job pool through `WorldData::build` and `insert`.
+- **The rest** loads within a time budget on the clients (FATE-128): `client_budget_ms` in `data/residency.ron`, 3 ms natively and 2 ms on the web (where it also shares the frame's streaming deadline), and at most `loads_per_update` (64) per call. Far chunks are built on the job pool, a batch the pool's size at a time, while the clock allows; nearest first, with chunks in the camera's view ahead of those behind it (`Residency::view_dir`, a distance key of $d\,(1 - 0.4\,\max(0, \hat v \cdot \hat t))$). These chunks only feed rendering. Headless runs and servers set no budget and load as before. `update_sync` loads the ring alone; scenes prime with it, so the first frame does not wait for the 1 km set.
+- **The wanted set's refresh is budgeted too.** A new column's layers come from sampling the generator, which costs much more in the open world (roads, shaping). With a budget, a refresh works out the layers of new columns beyond the synchronous ring only within the budget (`LayerSlice`: only the generator's time counts, not the walk over cached columns). The rest wait in a list, which later updates work through within their budgets without walking the set again. Once they are all in, the set is refreshed once more, where the refresh that left them was, so no new columns come into range. A column left for later counts as one surface chunk towards the cap, so the walk stops about where it will when it is in. The ring's layers are always worked out at once, so physics never waits.
+- **The draw set's layers stay cached.** The wanted set never asks for the LOD 3 columns, or for the LOD 2 ones past its cap, so the draw set keeps the layers of the columns it draws from one refresh to the next. Asking the generator for all of them again had cost the web client 13 ms every 4 m.
 - The wanted set is recomputed only when the focus has moved more than 4 m since the last time, or the cap is exceeded. While loads are pending, the same list is worked through. Re-scanning the 1 km set every update while a budgeted loader caught up had cost the web client most of each frame.
 - Chunks that leave the wanted set stay cached. When more than 3,000 (`cap`) are resident, plus the cave layers wanted under the focus (`Residency::limit`), the least recently wanted are evicted (LRU).
 - Every change goes to the world's event stream, drained with `WorldData::drain_events`: `Loaded`, `Dirty` and `Evicted`.
+
+### Streaming within a frame (FATE-128)
+
+Driving across the open world loads a row of chunks every few metres. Before the budget, one update could build the synchronous ring and 64 far chunks at once, work out the layers of every new column, and load the LOD 3 extras. That made 13 to 22 ms of `terrain_pre` in the worst frames, and the sandbox drive ran at a p99 of 17 to 18 ms of main-thread time on the web.
+
+Each update now loads the ring, then far chunks only within the budget, and the refresh works out new columns within it too. The table compares main (`731656a9`) with this branch, each the median of three runs of `fate-client-native --perf-capture` and `scripts/perf-web.mjs` (headless Chromium, WebGPU) on an M1 Pro. Each figure is the p99 frame (native: the larger of CPU and GPU time; web: main-thread time), with frames over 16.7 ms in brackets.
+
+| Scene | Native before | Native after | Web before | Web after |
+| --- | --- | --- | --- | --- |
+| Sandbox drive (`world.sandbox`) | 24.47 ms (64) | 13.57 ms (0) | 17.30 ms (26) | 11.50 ms (0) |
+| Mission 1 (`m1`) | 14.93 ms (40) | 11.72 ms (1) | 11.60 ms (3) | 10.50 ms (2) |
+
+In a `--features perf` web run, the sandbox drive went from 1,171 refreshes in 30 s (when the retry walked the whole set at the moving focus) to 68, about one per 4 m. Mission 1 replays exactly as before: headless runs set no budget, so no golden moves. Its p99 goes down with the rest.
 
 ### Bodies outside the collider ring (FATE-139)
 

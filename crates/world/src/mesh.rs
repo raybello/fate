@@ -46,6 +46,9 @@ pub struct MeshLod {
     /// Distance from the camera to the mesh's bounding sphere from which
     /// it may draw, m; infinite until the asset class is known.
     pub distance_m: f32,
+    /// Whether this is a structure's far version (FATE-128), which switches
+    /// at the preset's `structure_far_m` instead of `distance_m`.
+    pub far: bool,
 }
 
 impl MeshData {

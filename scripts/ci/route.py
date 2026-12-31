@@ -5,8 +5,11 @@ Each routable job goes to a self-hosted pool only when that pool has a free
 runner now, so a job never waits behind a busy pool while GitHub's hosted
 runners sit idle. The load is read from the Actions API: every queued or
 running job, in any workflow of this repository, whose labels name the pool
-(`rbpc` or `fate-mac`). A pool's free slots are its runner count
-(RBPC_SLOTS, MAC_SLOTS) minus that load. Jobs are then handed out in the
+(`rbpc` or `fate-mac`). A pool's free slots are its runner count minus that
+load. The runner count is read from the runners API when RUNNERS_TOKEN is
+set (the online runners carrying the pool's label, so an offline runner is
+not counted and a new one is counted at once); without the token, or if that
+read fails, it is RBPC_SLOTS or MAC_SLOTS. Jobs are then handed out in the
 order of KEYS below, each to the first pool its key is listed for that still
 has a free slot, otherwise to its hosted runner.
 
@@ -19,6 +22,8 @@ Inputs (environment):
   USE_RBPC, RBPC_JOBS, RBPC_SLOTS, USE_MAC, MAC_JOBS, MAC_SLOTS
                the repository variables (docs/guides/ci.md, "Runners")
   GH_TOKEN, GITHUB_REPOSITORY, GITHUB_API_URL, GITHUB_RUN_ID
+  RUNNERS_TOKEN optional: a token that may list the repository's runners
+               (Administration: read; the workflow token cannot)
   HOSTED       optional JSON object, job name -> hosted runner (default
                ubuntu-latest)
 
@@ -46,11 +51,11 @@ POOLS = {
 POOL_ORDER = ["rbpc", "mac"]
 
 
-def api(path):
+def api(path, token=None):
     url = os.environ.get("GITHUB_API_URL", "https://api.github.com") + path
     req = urllib.request.Request(url)
     req.add_header("Accept", "application/vnd.github+json")
-    req.add_header("Authorization", "Bearer " + os.environ["GH_TOKEN"])
+    req.add_header("Authorization", "Bearer " + (token or os.environ["GH_TOKEN"]))
     req.add_header("X-GitHub-Api-Version", "2022-11-28")
     with urllib.request.urlopen(req, timeout=20) as r:
         return json.load(r)
@@ -78,6 +83,24 @@ def pool_load(repo, own_run):
     return load
 
 
+def pool_runners(repo, token):
+    """Online runners per pool label, from the runners API."""
+    count = {POOLS[p][1]: 0 for p in POOLS}
+    page = 1
+    while True:
+        runners = api(f"/repos/{repo}/actions/runners?per_page=100&page={page}", token)["runners"]
+        for runner in runners:
+            if runner.get("status") != "online":
+                continue
+            labels = {label["name"] for label in runner.get("labels") or []}
+            for label in count:
+                if label in labels:
+                    count[label] += 1
+        if len(runners) < 100:
+            return count
+        page += 1
+
+
 def key_of(name):
     head, _, tail = name.rpartition("-")
     return head if head and tail.isdigit() else name
@@ -101,6 +124,12 @@ def main():
         enabled[p] = (listed, n) if on else (set(), 0)
 
     load = None
+    if any(n for _, n in enabled.values()) and env.get("RUNNERS_TOKEN"):
+        try:
+            online = pool_runners(env["GITHUB_REPOSITORY"], env["RUNNERS_TOKEN"])
+            enabled = {p: (listed, online[POOLS[p][1]] if listed else 0) for p, (listed, _) in enabled.items()}
+        except Exception as e:  # noqa: BLE001 (keep the SLOTS variables)
+            print(f"::warning::dispatcher: could not list the runners ({e}); using RBPC_SLOTS and MAC_SLOTS")
     if any(n for _, n in enabled.values()):
         try:
             load = pool_load(env["GITHUB_REPOSITORY"], env.get("GITHUB_RUN_ID", ""))

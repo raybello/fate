@@ -2,8 +2,7 @@
 
 A walk-through from a fresh clone to a change of your own: build the native and web clients, run
 an activity server with players, start the dev backend, and add a scenario. The Phase 3 gate's
-lead dry run follows this page; every command here works on `main`. Steps that land with a pull
-request still in review say so.
+lead dry run follows this page; every command here works on `main`.
 
 ```mermaid
 flowchart LR
@@ -71,12 +70,18 @@ same server: `scripts/transport-web-build.sh`, then `node scripts/transport-web.
 `playwright-core` and Chrome). See [Transport](../architecture/transport.md) and
 [Dev certificates](dev-certs.md).
 
-!!! note "In review: playing a real match"
-    With #240 (FATE-57), `fate-server-activity --listen 127.0.0.1:4433` hosts real players, and
-    `fate-client-native --join 127.0.0.1:4433 --join-hash <SHA-256> --join-token alice` joins with
-    prediction and interpolation; a second client with another token makes two. The web client
-    joins with `?join=…&hash=…&token=…`. [Run an activity server](run-server.md) gains the full
-    steps with it.
+**A real match.** `fate-server-activity --listen` hosts real players and prints its certificate's
+hash; two clients with different tokens make a duel:
+
+```sh
+target/release/fate-server-activity --activity activity.net_duel --listen 127.0.0.1:4433
+# in two more terminals, with the hash it printed:
+target/release/fate-client-native --join 127.0.0.1:4433 --join-hash <SHA-256> --join-token alice
+target/release/fate-client-native --join 127.0.0.1:4433 --join-hash <SHA-256> --join-token bob
+```
+
+The web client joins with `?join=127.0.0.1:4433&hash=<SHA-256>&token=carol`.
+[Run an activity server](run-server.md#play-a-networked-match) has the other activities and flags.
 
 ## 5. The dev backend
 
@@ -85,10 +90,9 @@ SpacetimeDB, publishes the module and points the clients and tools at it.
 [Admin tools](admin-tools.md) covers registering server keys, and
 [Matchmaking](../architecture/matchmaking.md#running-one) runs the orchestrator against it.
 
-!!! note "In review: the whole stack in Docker"
-    #247 (FATE-65) adds `docker-compose.dev.yml`. It runs SpacetimeDB, an S3 store (SeaweedFS), the
-    server keys, the orchestrator, a bot match that uploads its replay, and Caddy, with one
-    `docker compose -f docker-compose.dev.yml up`. Its guide, `dev-stack.md`, lands with it.
+**The whole stack in Docker:** `scripts/dev-stack.sh up` runs SpacetimeDB, an S3 store
+(SeaweedFS), the server keys, the orchestrator, a bot match that uploads its replay, and Caddy;
+`scripts/dev-stack.sh test` checks it end to end. See [The dev stack](dev-stack.md).
 
 ## 6. Add a scenario
 

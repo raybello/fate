@@ -778,12 +778,20 @@ pub fn attach_world_store(
     id: Option<&fate_world::persist::WorldId>,
 ) -> Result<fate_world::persist::WorldId, fate_world::persist::OpenError> {
     use fate_world::persist::{GEN_VERSION, SavedWorld, WorldKind};
-    let seed = app.world.resource::<Terrain>().world.seed;
+    let (seed, profile) = {
+        let w = &app.world.resource::<Terrain>().world;
+        (w.seed, w.source().profile())
+    };
+    // A world keeps the terrain it was made with (FATE-128): one saved with
+    // another profile is not this scene's ground, so it gets a new world.
     let id = match id {
-        Some(id) if store.world(id)?.is_some() => id.clone(),
-        _ => store.create_world(seed, GEN_VERSION, WorldKind::PlayerWorld)?,
+        Some(id) if store.world(id)?.is_some_and(|m| m.profile == profile) => id.clone(),
+        _ => store.create_world(seed, GEN_VERSION, WorldKind::PlayerWorld, profile)?,
     };
     let saved = SavedWorld::open(store, &id)?;
+    // The store's time, for timed world rules (FATE-128: loot caches
+    // refill by it). A local store has none.
+    crate::world_caches::read_store_clock(&mut app.world, store);
     let rebuilt = {
         let mut t = app.world.resource_mut::<Terrain>();
         let attached = t.world.attach_save(saved);
@@ -820,6 +828,9 @@ pub fn save_world_now(
     store: &mut dyn fate_world::persist::WorldStore,
 ) -> Result<(), fate_world::persist::StoreError> {
     let rules = fate_world::persist::SaveRules::builtin();
+    // Read the store's time again, so the ticks in between never drift far
+    // from it (FATE-128).
+    crate::world_caches::read_store_clock(&mut app.world, store);
     match app.world.get_resource_mut::<Terrain>() {
         Some(mut t) => t.world.save_now(store, rules),
         None => Ok(()),

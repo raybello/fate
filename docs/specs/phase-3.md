@@ -12,7 +12,7 @@ The web build is hosted on Cloudflare (Workers static assets) at `/play/`
 `tools/deploy/web/_headers`, so `SharedArrayBuffer` works for the threaded
 build and the browser network worker from the first load. GitHub Pages keeps
 a copy as the fallback, isolated by a service worker (`coi.js`,
-`coi-sw.js`). CI's `web isolation (headless Chrome)` job checks both kinds of
+`coi-sw.js`). CI's `web isolation and sign-in (headless Chrome)` job checks both kinds of
 host on every code PR. The docs workflow checks each Cloudflare deploy and
 the GitHub Pages copy. See [ADR 0014](../adr/0014-web-hosting.md) for the
 measurements: cold load to the title menu at 50 Mbps in a median 2.08 s
@@ -34,12 +34,14 @@ against the 5 s budget, and the core wasm at 4.65 MB brotli against 8 MB.
       Cloudflare Pages or our own Caddy. A Worker sets the headers per path
       and serves every asset from the same origin
       ([ADR 0014](../adr/0014-web-hosting.md)).
-    - **The wasm budget is 6.8 MB gzip, checked in CI** (`wasm_gz_mb` in
+    - **The wasm budget is 7.2 MB gzip, checked in CI** (`wasm_gz_mb` in
       `perf-budgets.toml`, the `wasm` job), not 07b's 8 MB brotli. CI
-      measures gzip, which is larger than brotli: the core wasm is 4.65 MB
-      brotli against the 8 MB menu budget.
-    - **The docker-compose dev stack is in review (#247)**, with
-      **SeaweedFS** (Apache-2.0) as the S3-compatible store instead of
+      measures gzip, which is larger than brotli: the core wasm was 4.65 MB
+      brotli against the 8 MB menu budget when ADR 0014 measured it. The
+      lobby's SpacetimeDB client is a second wasm module, loaded only for
+      online play and not counted here.
+    - **The [dev stack](../guides/dev-stack.md) uses SeaweedFS**
+      (Apache-2.0) as the S3-compatible store instead of
       MinIO, approved by the owner on 30 December 2026: MinIO's images and
       binaries are no longer published.
 
@@ -234,8 +236,9 @@ history. See [Activity server](../architecture/server-activity.md) and
     - **LOD tiers are decided every tick,** with a 1 s dwell and 10 m
       hysteresis, and part bodies below tier 1 are disabled and kept rather
       than pooled ([LOD tiers](lod-tiers.md)).
-    - **Snapshots are built on the simulation thread.** One rayon job per
-      client is in review (`fate-56-snapshot-jobs`).
+    - **Snapshots are built off the simulation thread,** on the job pool:
+      one job quantises the world, then one job per client encodes. The tick
+      does not wait for them.
     - **No tokio in the simulation:** the transport's tokio runtime lives
       behind the `Link` trait, and the sim thread never blocks on it.
 
@@ -258,12 +261,13 @@ run one.
 
 ## Match results and replays (FATE-61, FATE-64)
 
-The match report (signed, spooled and delivered, with the store rolling loot
-and moving mmr) is in review as #234 and #235. Match replays with
-checkpoints and `fate-tools replay verify` are in review as #238, and their
-upload to object storage as #247. Their pages land with them. Today the
-server writes a `.fatereplay` of every tick's inputs (`--record`), which
-`fate-sim-run --replay … --check` verifies against the stored hashes.
+The server signs, spools and delivers the match report, and the store checks
+it, rolls the loot and moves mmr: see
+[Match results](../architecture/match-results.md). Recorded matches
+(`--record`) carry a match log with checkpoints, which `fate-tools replay
+verify` re-simulates and compares, and they can upload to object storage: see
+[Match replays](../guides/replays.md) and
+[ADR 0017](../adr/0017-match-replays.md).
 
 ## MVP activities (FATE-62, FATE-63)
 
@@ -271,8 +275,13 @@ server writes a `.fatereplay` of every tick's inputs (`--record`), which
 the quarry scene with bots, and the server's `QuarryRules`. Its page,
 [Quarry Rush](../design/activities/quarry-rush.md), has its own
 "Differences from Plane" box (ore units in a bed, the 10 kg unit, the 5 s
-respawn, the vein count). Part 2 (objective cues, bots on the server) is
-#257. **Scrapyard Brawl** is on the server lane's branch and has no PR yet.
+respawn, the vein count).
+
+**Scrapyard Brawl** is on main too: 6 against 6 on the activity server, with
+teams drafted by mmr. Its page,
+[Scrapyard Brawl](../design/activities/scrapyard-brawl.md), has its
+"Differences from Plane" box (stock armed pickups instead of your own
+vehicle, one objective zone, no scoreboard on the client yet).
 
 ## Load test and cost (FATE-66, FATE-67)
 
@@ -283,11 +292,11 @@ respawn, the vein count). Part 2 (objective cues, bots on the server) is
     - **The bots run in the server's own process** (`--bots`, through the
       `Link` trait), not as a `fate-tools bot-swarm` of networked clients.
       Bandwidth is measured instead by the mixed match of real desktop and
-      browser players (in review, #259).
+      browser players (`scripts/mixed-match.mjs`).
     - **The nightly load test runs on GitHub's hosted Linux,** whose CPU is
       the same generation as the cloud class priced for the cost report.
       The reference machine and its ADR are still to choose.
-    - **The 1-hour soak hosts `server.yard30` as a free run** (in review,
-      #258), the yard of `activity.yard_skirmish`, because that activity's
+    - **The 1-hour soak hosts `server.yard30` as a free run**
+      (`scripts/ci/activity-soak.sh`), the yard of `activity.yard_skirmish`, because that activity's
       match ends after 10 minutes.
 

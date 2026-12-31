@@ -25,6 +25,7 @@ use fate_game::rewind::{self, RemotePartOffset, RewindState};
 use fate_game::vehicle::Vehicles;
 use fate_sim::{BodyState, PhysicsWorld};
 
+use crate::activity::ActivityView;
 use crate::config::NetConfig;
 use crate::entity::NetId;
 use crate::events::{Event, build_hash};
@@ -117,6 +118,18 @@ impl Overlay {
 /// snapshots replay from the nearest older snapshot in under 0.2 ms.
 const REWIND_SNAPSHOT_STRIDE: u32 = 4;
 
+/// A nearby stand-in closing on the own vehicle faster than this, m/s, is
+/// the one pushing (see `NetPlay::pose_near`).
+const PUSHING_MPS: f32 = 0.05;
+
+/// How much of a stand-in's velocity miss one tick's drive update makes up
+/// (see `NetPlay::pose_near`).
+const DRIVE_GAIN: f32 = 0.5;
+
+/// The most a stand-in's drive may accelerate it, m/s²: tyres and
+/// suspension, not an impact.
+const DRIVE_MAX_ACCEL: f32 = 40.0;
+
 /// A client's half of a networked match.
 pub struct NetPlay {
     cfg: NetConfig,
@@ -131,6 +144,10 @@ pub struct NetPlay {
     own: Option<NetId>,
     ids: BTreeMap<NetId, Entity>,
     remote_parts: BTreeMap<Entity, Vec<RemotePartOffset>>,
+    /// Each nearby dynamic stand-in's drive: the force that stands in for
+    /// what its tyres and the ground give it on the server, and the tick it
+    /// was last applied for.
+    drive: BTreeMap<NetId, (Vec3, u32)>,
     playing_from: Option<u32>,
     playing_until: Option<u32>,
     ring: PredictionRing<Option<RewindState>>,
@@ -149,6 +166,7 @@ pub struct NetPlay {
     world_pieces: Vec<Option<Vec<u8>>>,
     world_loaded: Option<u32>,
     notices: Vec<String>,
+    activity: ActivityView,
 }
 
 impl NetPlay {
@@ -171,6 +189,7 @@ impl NetPlay {
             own: None,
             ids: BTreeMap::new(),
             remote_parts: BTreeMap::new(),
+            drive: BTreeMap::new(),
             playing_from: None,
             playing_until: None,
             sent: Vec::new(),
@@ -187,6 +206,7 @@ impl NetPlay {
             world_pieces: Vec::new(),
             world_loaded: None,
             notices: Vec::new(),
+            activity: ActivityView::default(),
         }
     }
 
@@ -202,6 +222,13 @@ impl NetPlay {
     /// The overlay's numbers.
     pub fn overlay(&self) -> &Overlay {
         &self.overlay
+    }
+
+    /// The server's tick at local `now_us`, estimated, once a `TimeSync` has
+    /// arrived; `None` before (the overlay shows 0 then). The match's time
+    /// of day comes from it (FATE-128).
+    pub fn server_tick(&self, now_us: u64) -> Option<f64> {
+        self.clock.server_tick(now_us)
     }
 
     /// The vehicle this client drives, once joined.
@@ -256,6 +283,11 @@ impl NetPlay {
     /// The first tick the match plays, once the server has said.
     pub fn playing_from(&self) -> Option<u32> {
         self.playing_from
+    }
+
+    /// The activity's state, read-only: what its HUD shows (FATE-63).
+    pub fn activity(&self) -> &ActivityView {
+        &self.activity
     }
 
     /// Why the server dropped this client, if it did.
@@ -340,6 +372,10 @@ impl NetPlay {
             } => {
                 self.playing_from = Some(*playing_from);
                 self.playing_until = *playing_until;
+            }
+            Event::ActivityState(state) => {
+                let at = self.overlay.server_tick.max(0.0) as u32;
+                self.activity.receive((**state).clone(), at);
             }
             Event::Kick { reason } => self.kicked = Some(format!("{reason:?}")),
             Event::Damage {
@@ -618,6 +654,7 @@ impl NetPlay {
         Some(Chassis {
             pos: [a(0), a(1), a(2)],
             rot: s.rot,
+            vel: Some(s.lin_vel),
             ..Default::default()
         })
     }
@@ -729,6 +766,19 @@ impl NetPlay {
     /// updates the single chassis body in `Physics` and writes every attached
     /// part's ECS `Transform` directly without touching child physics bodies.
     fn move_remote(&self, app: &mut App, e: Entity, target: &BodyState) {
+        self.move_remote_to(app, e, target, target, false);
+    }
+
+    /// [`NetPlay::move_remote`]; with `kinematic`, the stand-in is kinematic
+    /// and the next step moves it on to `next`.
+    fn move_remote_to(
+        &self,
+        app: &mut App,
+        e: Entity,
+        target: &BodyState,
+        next: &BodyState,
+        kinematic: bool,
+    ) {
         let Some(offsets) = self.remote_parts.get(&e) else {
             Self::move_vehicle(app, e, target);
             return;
@@ -742,7 +792,8 @@ impl NetPlay {
             && let Some(mut p) = app.world.get_resource_mut::<Physics>()
             && p.world.body_exists(root)
         {
-            p.world.set_body_state(root, target);
+            p.world.set_body_kinematic(root, kinematic);
+            p.world.set_kinematic_pose(root, target, next);
         }
         for o in offsets {
             if let Some(mut t) = app.world.get_mut::<fate_core::Transform>(o.entity) {
@@ -753,29 +804,80 @@ impl NetPlay {
     }
 
     /// Poses the nearby vehicles where the server has them at tick `t`.
-    fn pose_near(&self, app: &mut App, t: u32) {
+    ///
+    /// A stand-in is a chassis with no tyres. Driving into the own vehicle
+    /// as a dynamic body, it slows in the contact and pushes less than the
+    /// real vehicle does on the server, so while it closes on the own
+    /// vehicle it is kinematic and the step moves it to where the server has
+    /// it at `t + 1`, pushing as hard as it takes. Otherwise (pushed, standing
+    /// or moving off) it stays dynamic, so the own vehicle meets its mass
+    /// (FATE-57), and a drive force for what its tyres and the ground give
+    /// it on the server, learned tick by tick from how far its velocity at
+    /// the end of a step misses the server's.
+    fn pose_near(&mut self, app: &mut App, t: u32) {
+        let mut drive = std::mem::take(&mut self.drive);
+        drive.retain(|id, _| self.near.contains(id));
         let origin = app
             .world
             .get_resource::<WorldOrigin>()
             .copied()
             .unwrap_or_default();
+        let own = self.own_chassis(app);
         for id in &self.near {
             let Some(&e) = self.ids.get(id) else { continue };
             let Some(p) = self.remote.pose_at(*id, f64::from(t)) else {
                 continue;
             };
-            self.move_remote(
-                app,
-                e,
-                &BodyState {
-                    pos: origin.to_local(world_pos(p.pos)),
-                    rot: p.rot,
-                    lin_vel: p.vel,
-                    ang_vel: p.ang,
-                    sleeping: false,
-                },
-            );
+            let state = |p: &crate::interp::Evaluated| BodyState {
+                pos: origin.to_local(world_pos(p.pos)),
+                rot: p.rot,
+                lin_vel: p.vel,
+                ang_vel: p.ang,
+                sleeping: false,
+            };
+            let now = state(&p);
+            let next = self
+                .remote
+                .pose_at(*id, f64::from(t + 1))
+                .map_or(now, |n| state(&n));
+            let closing = own.is_some_and(|o| {
+                let to_own = Vec3::new(
+                    (o.pos[0] - p.pos[0]) as f32,
+                    0.0,
+                    (o.pos[2] - p.pos[2]) as f32,
+                )
+                .normalize_or_zero();
+                p.vel.dot(to_own) > PUSHING_MPS
+            });
+            let root = app
+                .world
+                .get_resource::<Vehicles>()
+                .and_then(|vs| vs.0.iter().find(|v| v.entity == e))
+                .map(|v| v.assembly.root);
+            let d = drive.entry(*id).or_insert((Vec3::ZERO, u32::MAX));
+            if let Some(root) = root
+                && let Some(ph) = app.world.get_resource::<Physics>()
+                && ph.world.body_exists(root)
+                && !ph.world.is_kinematic(root)
+                && d.1.wrapping_add(1) == t
+            {
+                let m = ph.world.body_mass_com(root).0.unwrap_or(0.0);
+                let miss = p.vel - ph.world.body_state(root).lin_vel;
+                d.0 += DRIVE_GAIN * m * miss / ph.cfg.dt;
+                d.0 = d.0.clamp_length_max(m * DRIVE_MAX_ACCEL);
+            }
+            self.move_remote_to(app, e, &now, &next, closing);
+            if !closing
+                && let Some(root) = root
+                && let Some(mut ph) = app.world.get_resource_mut::<Physics>()
+                && ph.world.body_exists(root)
+            {
+                let at = ph.world.body_com(root);
+                ph.world.apply_force_at(root, d.0, at);
+                d.1 = t;
+            }
         }
+        self.drive = drive;
     }
 
     fn pose_remotes(&self, app: &mut App, poses: &[(NetId, crate::interp::RemotePose)]) {
@@ -833,6 +935,7 @@ impl NetPlay {
             Chassis {
                 pos: [a(0), a(1), a(2)],
                 rot: Quat::from_array(b.rot),
+                vel: Some(Vec3::from_array(b.lin_vel)),
                 ..Default::default()
             }
         };
@@ -840,7 +943,12 @@ impl NetPlay {
             return;
         }
         let Some(slot) = self.ring.get(s) else { return };
-        if !slot.chassis.needs_correction(&server, &self.pcfg) {
+        let pcfg = if self.near.is_empty() {
+            std::borrow::Cow::Borrowed(&self.pcfg)
+        } else {
+            std::borrow::Cow::Owned(self.pcfg.touching())
+        };
+        if !slot.chassis.needs_correction(&server, &pcfg) {
             return;
         }
         // Drawn pose before, for the smoothing offset.

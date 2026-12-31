@@ -5,6 +5,7 @@ use std::sync::Arc;
 use fate_core::InputFrame;
 use fate_game::garage::Loadout;
 use fate_game::replicate::{NetChanges, NetId, Replica};
+use fate_net::activity::ActivityState;
 
 use crate::lifecycle::Phase;
 use crate::session::{Joined, Pass, Refusal};
@@ -83,6 +84,8 @@ pub struct Snapshot {
     /// Every vehicle put in place of a scene's one so far, in order: each
     /// client does the same in its world.
     pub loadouts: Arc<Vec<SlotLoadout>>,
+    /// What the activity's HUD shows (FATE-63).
+    pub activity: Arc<ActivityState>,
 }
 
 /// A player's vehicle, in place of the one their slot had

@@ -447,6 +447,7 @@ fn the_door_says_why_and_the_end_of_a_match_reaches_the_client() {
     assert!(matches!(&got[1], Event::Notice { text } if text.contains("stock vehicle")));
     let spans: Vec<_> = got[2..]
         .iter()
+        .filter(|e| !matches!(e, Event::ActivityState(_)))
         .map(|e| match e {
             Event::MatchPhase {
                 playing_from,

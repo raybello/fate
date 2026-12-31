@@ -82,7 +82,7 @@ hurry: it is isolated today, and the test below keeps it that way.
 
 ## Consequences
 
-- **Test:** CI's `web isolation (headless Chrome)` job (optional) runs
+- **Test:** CI's `web isolation and sign-in (headless Chrome)` job (optional) runs
   `scripts/web-coi.mjs` on every code PR. It opens the packaged `/play/`
   and the threaded spike from a server that sends no headers, then from one
   that does. It checks `crossOriginIsolated`, `SharedArrayBuffer`, the

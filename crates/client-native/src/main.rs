@@ -66,6 +66,7 @@ mod pipes_capture;
 mod pumps_capture;
 mod quarry_capture;
 mod replay_viewer;
+mod structures_capture;
 mod terrain_capture;
 mod tread_capture;
 mod vfx_capture;
@@ -182,6 +183,11 @@ struct Args {
     /// costs, into this folder, then exit (FATE-128).
     #[arg(long, value_name = "DIR")]
     far_capture: Option<PathBuf>,
+    /// Capture placed structures at range from a height in the world
+    /// sandbox and Mission 1, near and far versions, with their cost, into
+    /// this folder, then exit (FATE-128).
+    #[arg(long, value_name = "DIR")]
+    structures_capture: Option<PathBuf>,
     /// Draw the navmesh over the terrain (FATE-126): polygon edges in cyan,
     /// walls and drops in orange.
     #[arg(long)]
@@ -357,6 +363,15 @@ struct Args {
     /// WebTransport port + 1).
     #[arg(long)]
     join_ws: Option<u16>,
+    /// The fallback's address from the join flow, with `{host}`, `{port}`
+    /// and `{ws_port}` placeholders: `wss://fate-play.DOMAIN/m/{ws_port}/play-ws`
+    /// through the playtest tunnel (ADR 0018). The certificate is checked
+    /// against the platform roots (`SSL_CERT_FILE` for a dev CA).
+    #[arg(long, value_name = "URL")]
+    join_ws_url: Option<String>,
+    /// Try WebTransport first (`off` behind a tunnel, which carries no UDP).
+    #[arg(long, value_name = "on|off", default_value = "on", value_parser = ["on", "off"])]
+    join_wt: String,
     /// The dev certificate's SHA-256, as the server prints it.
     #[arg(long, value_name = "HEX")]
     join_hash: Option<String>,
@@ -393,7 +408,11 @@ struct Args {
     /// inventory, workbench, garage, credits); for screenshots.
     #[arg(long, value_name = "SCREEN")]
     menu_screen: Option<String>,
-    /// HUD: `game` (from the scenario), `demo` (representative values) or `off`.
+    /// HUD: `game` (from the scenario), `demo` (representative values),
+    /// `activity_quarry`, `activity_brawl` or `activity_board` (a
+    /// representative activity HUD over the game's, FATE-63),
+    /// `activity_held` (the match's, scoreboard held, for recordings) or
+    /// `off`.
     #[arg(long, default_value = "game")]
     hud: String,
     /// Play mode: write the recorded inputs here on exit, for
@@ -596,6 +615,7 @@ impl Client {
         };
         cfg.preset =
             PresetId::parse(&self.args.preset).context("--preset must be low, medium or high")?;
+        let cfg_preset = cfg.preset;
         let mut renderer = pollster::block_on(Renderer::new(window.clone(), cfg))?;
         let time = self.args.time_option()?;
         if let Some(TimeOption::Preset(lighting)) = &time {
@@ -643,6 +663,11 @@ impl Client {
             self.args.menu,
         );
         ui.pixels_per_point = window.scale_factor() as f32;
+        // `--preset` given on the command line wins over the saved setting,
+        // as `?preset=` does on the web (screenshots and captures per tier).
+        if std::env::args().any(|a| a == "--preset" || a.starts_with("--preset=")) {
+            renderer.set_preset(cfg_preset);
+        }
         if self.args.playtest {
             ui.set_missions(playtest::Playtest::builtin().mission_rows());
         }
@@ -692,6 +717,7 @@ impl Client {
         // The HUD replaces the debug overlay unless asked for (--hud off).
         demo.show_overlay = !ui.show_hud;
         ui.demo_hud = self.args.hud == "demo";
+        ui.activity_preview = self.args.hud.strip_prefix("activity_").map(str::to_string);
         let mut viewer = viewer;
         if let Some(v) = viewer.as_mut() {
             // The HUD shows the scene's own vehicle, not the one followed.
@@ -1580,6 +1606,9 @@ fn main() -> Result<()> {
             .context("--size must be WIDTHxHEIGHT")?;
         return water_capture::gpu(p, size, args.frames.unwrap_or(60));
     }
+    if let Some(dir) = &args.structures_capture {
+        return structures_capture::run(dir, args.frames.unwrap_or(60));
+    }
     if let Some(dir) = &args.far_capture {
         return far_capture::run(dir, args.frames.unwrap_or(60));
     }
@@ -1743,21 +1772,26 @@ fn fate_client_web_solo_storage(
 /// the match's scene as the server did (FATE-57 part 3).
 fn join_server(renderer: &mut Renderer, args: &Args, addr: &str, token: &[u8]) -> Result<Demo> {
     use fate_transport::Transport;
-    use fate_transport::native::{
-        ClientOptions, NativeClient, PLAY_PATH, PLAY_WS_PATH, WT_TIMEOUT, parse_hash,
-    };
-    let (host, port) = addr.rsplit_once(':').context("--join takes host:port")?;
-    let port: u16 = port.parse().context("--join port")?;
-    let ws = args.join_ws.unwrap_or(port + 1);
+    use fate_transport::endpoint::{Route, match_urls};
+    use fate_transport::native::{ClientOptions, NativeClient, WT_TIMEOUT, parse_hash};
+    let urls = match_urls(
+        addr,
+        &Route {
+            ws_template: args.join_ws_url.clone(),
+            ws_port: args.join_ws,
+            webtransport: args.join_wt == "on",
+        },
+    )
+    .map_err(|e| anyhow::anyhow!("joining {addr}: {e}"))?;
     let mut link = NativeClient::connect(ClientOptions {
-        wt_url: Some(format!("https://{host}:{port}{PLAY_PATH}")),
+        wt_url: urls.wt,
         cert_hashes: args
             .join_hash
             .as_deref()
             .and_then(parse_hash)
             .into_iter()
             .collect(),
-        ws_url: Some(format!("ws://{host}:{ws}{PLAY_WS_PATH}")),
+        ws_url: Some(urls.ws),
         wt_timeout: WT_TIMEOUT,
         join: fate_net::netplay::NetPlay::join(token),
     })
