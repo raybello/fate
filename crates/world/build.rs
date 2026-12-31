@@ -1,7 +1,8 @@
-//! FATE-128: `data/foliage.ron` as a Rust constructor for wasm32, so the
-//! browser build carries no RON deserializer for it (about 30 KB gzip).
-//! Native builds parse the file at run time, and a test checks the two
-//! agree, so the data file stays the one source.
+//! FATE-128: `data/foliage.ron` and `data/worldgen.ron` as Rust
+//! constructors for wasm32, so the browser build carries no RON
+//! deserializer for them (their visitors were about 15 KB of gzip). Native
+//! builds parse the files at run time, and tests check the two agree, so
+//! the data files stay the one source.
 
 use std::fmt::Write;
 
@@ -95,7 +96,105 @@ struct Species {
     group: Option<(String, u8, u8)>,
 }
 
+/// The struct type at each path of `data/worldgen.ron`.
+fn worldgen_type(path: &str) -> &'static str {
+    match path {
+        "" => "WorldgenParams",
+        "continent" => "ContinentParams",
+        "mountains" | "detail" => "NoiseLayer",
+        "biomes" => "BiomeParams",
+        "rivers" => "RiverParams",
+        "surface" => "SurfaceParams",
+        "ores" => "OreParams",
+        "ores.kinds" => "OreKind",
+        "town" => "TownParams",
+        "settlement" => "SettlementParams",
+        "caves" => "CaveParams",
+        "open_world" => "OpenWorldParams",
+        "open_world.uplands" => "UplandParams",
+        "open_world.valleys" => "ValleyParams",
+        "open_world.mesas" => "MesaParams",
+        "open_world.roads" => "crate::roads::RoadParams",
+        other => panic!("data/worldgen.ron: no type for `{other}`"),
+    }
+}
+
+/// `v` at `path` of `data/worldgen.ron` as a Rust expression.
+fn emit(v: &ron::Value, path: &str, field: &str, o: &mut String) {
+    match v {
+        ron::Value::Map(m) => {
+            let _ = write!(o, "{} {{ ", worldgen_type(path));
+            for (k, val) in m.iter() {
+                let ron::Value::String(k) = k else {
+                    panic!("data/worldgen.ron: a key at `{path}` is not a name")
+                };
+                let child = if path.is_empty() {
+                    k.clone()
+                } else {
+                    format!("{path}.{k}")
+                };
+                let _ = write!(o, "{k}: ");
+                emit(val, &child, k, o);
+                o.push_str(", ");
+            }
+            o.push('}');
+        }
+        ron::Value::Seq(items) => {
+            o.push_str("vec![");
+            for it in items {
+                emit(it, path, field, o);
+                o.push_str(", ");
+            }
+            o.push(']');
+        }
+        ron::Value::String(s) if field == "material" => {
+            let _ = write!(o, "Material::{s}");
+        }
+        ron::Value::Number(n) => {
+            let f = n.into_f64();
+            if f.fract() == 0.0 && !format!("{n:?}").contains('F') {
+                let _ = write!(o, "{}", f as i64);
+            } else {
+                // The f32 the native parse gets, printed so it reads back
+                // exactly.
+                let _ = write!(o, "{:?}_f32", f as f32);
+            }
+        }
+        ron::Value::Bool(b) => {
+            let _ = write!(o, "{b}");
+        }
+        other => panic!("data/worldgen.ron: `{path}` holds {other:?}"),
+    }
+}
+
+fn worldgen() {
+    let path = "../../data/worldgen.ron";
+    println!("cargo:rerun-if-changed={path}");
+    let src = std::fs::read_to_string(path).expect("data/worldgen.ron");
+    // Bare enum names (the ores' materials) become strings, which a
+    // `ron::Value` can hold.
+    let src: String = src
+        .lines()
+        .map(|l| match l.find("material: ") {
+            Some(i) => {
+                let (a, b) = l.split_at(i + "material: ".len());
+                let end = b.find([',', ')']).unwrap_or(b.len());
+                format!("{a}\"{}\"{}", &b[..end], &b[end..])
+            }
+            None => l.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let v: ron::Value = ron::from_str(&src).expect("data/worldgen.ron is valid");
+    let mut o = String::new();
+    emit(&v, "", "", &mut o);
+    let out =
+        std::path::Path::new(&std::env::var("OUT_DIR").expect("OUT_DIR")).join("worldgen_data.rs");
+    std::fs::write(out, o).expect("write worldgen_data.rs");
+}
+
 fn main() {
+    worldgen();
     let path = "../../data/foliage.ron";
     println!("cargo:rerun-if-changed={path}");
     let src = std::fs::read_to_string(path).expect("data/foliage.ron");
