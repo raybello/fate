@@ -118,7 +118,7 @@ The differences are within the run's noise. The storm's fog fills more of the vi
 | `world.sandbox` | 22:30 | rain | 9.6 ms | 14.5 ms | 16.7 ms | 0 |
 | `activity.scrapyard_brawl` | — | (none) | 4.7 ms | 6.4 ms | 16.7 ms | 0 |
 
-Brawl has no weather. Its only change is the shaders' early return when the ground is dry. On desktop (`--perf-capture --perf-scenes brawl`, 1,800 frames) it runs at a median of 4.2 ms CPU and 4.0 ms GPU, with no frame over 16.7 ms.
+Brawl has no weather. Its only change is the shaders' early return when the ground is dry. On desktop (`--perf-capture` on `activity.scrapyard_brawl`, 1,800 frames) it runs at a median of 4.2 ms CPU and 4.0 ms GPU, with no frame over 16.7 ms.
 
 | WebGPU, dust | WebGL2, rain |
 | --- | --- |
