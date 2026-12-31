@@ -23,6 +23,7 @@ pub mod excavator;
 pub mod foliage;
 pub mod garage;
 pub mod haul;
+pub mod impostor;
 pub mod inventory_store;
 pub mod items;
 pub mod lag_comp;
