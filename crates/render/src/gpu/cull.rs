@@ -32,6 +32,92 @@ pub(super) const MAX_INSTANCE_GROUPS: usize = 2048;
 const MAX_CULL_PASSES: usize = 5;
 
 pub(crate) const CULL_SHADER: &str = include_str!("../shaders/cull.wgsl");
+pub(crate) const HIZ_1X_SHADER: &str = include_str!("../shaders/hiz.wgsl");
+pub(crate) const HIZ_MS_SHADER: &str = include_str!("../shaders/hiz_ms.wgsl");
+pub(crate) const HIZ_DOWN_SHADER: &str = include_str!("../shaders/hiz_down.wgsl");
+
+/// Uniforms for a Hi-Z downsample dispatch.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, bytemuck::Pod, bytemuck::Zeroable)]
+struct HizParamsRaw {
+    dims: [u32; 4],
+    extra: [u32; 4],
+}
+
+/// Previous-frame Hierarchical-Z max-depth pyramid (`R32Float`).
+struct HizPyramid {
+    width: u32,
+    height: u32,
+    mip_count: u32,
+    /// Full mip-chain view sampled by `cull.wgsl`.
+    full_view: wgpu::TextureView,
+    /// Per-mip views used during pyramid generation.
+    mip_views: Vec<wgpu::TextureView>,
+    /// One uniform buffer per mip level.
+    param_bufs: Vec<wgpu::Buffer>,
+    /// True once at least one frame has populated the pyramid at this size.
+    valid: bool,
+}
+
+impl HizPyramid {
+    fn new(device: &wgpu::Device, screen_w: u32, screen_h: u32) -> Self {
+        let width = (screen_w / 2).max(1);
+        let height = (screen_h / 2).max(1);
+        let mip_count = width.max(height).ilog2() + 1;
+        let tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("hiz depth pyramid"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: mip_count,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R32Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
+            view_formats: &[],
+            texture_binding_view_dimension: Some(wgpu::TextureViewDimension::D2),
+        });
+        let full_view = tex.create_view(&wgpu::TextureViewDescriptor {
+            label: Some("hiz full"),
+            dimension: Some(wgpu::TextureViewDimension::D2),
+            base_mip_level: 0,
+            mip_level_count: Some(mip_count),
+            ..Default::default()
+        });
+        let mip_views = (0..mip_count)
+            .map(|mip| {
+                tex.create_view(&wgpu::TextureViewDescriptor {
+                    label: Some("hiz mip"),
+                    dimension: Some(wgpu::TextureViewDimension::D2),
+                    base_mip_level: mip,
+                    mip_level_count: Some(1),
+                    ..Default::default()
+                })
+            })
+            .collect();
+        let param_bufs = (0..mip_count)
+            .map(|_| {
+                device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("hiz params"),
+                    size: std::mem::size_of::<HizParamsRaw>() as u64,
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                })
+            })
+            .collect();
+        Self {
+            width,
+            height,
+            mip_count,
+            full_view,
+            mip_views,
+            param_bufs,
+            valid: false,
+        }
+    }
+}
 
 /// Matches `wgpu::util::DrawIndexedIndirectArgs` (20 bytes).
 #[repr(C)]
@@ -286,10 +372,19 @@ pub(super) struct GpuCuller {
     passes: Vec<CullPassBuffers>,
     /// Previous frame's view-projection matrix (for Hi-Z reprojection).
     pub prev_view_proj: Option<Mat4>,
+    /// Whether Hi-Z occlusion culling is enabled (true by default when GPU culling is on).
+    pub hiz_enabled: bool,
+    hiz: HizPyramid,
+    hiz_1x_layout: wgpu::BindGroupLayout,
+    hiz_ms_layout: wgpu::BindGroupLayout,
+    hiz_down_layout: wgpu::BindGroupLayout,
+    hiz_1x_pipe: wgpu::ComputePipeline,
+    hiz_ms_pipe: wgpu::ComputePipeline,
+    hiz_down_pipe: wgpu::ComputePipeline,
 }
 
 impl GpuCuller {
-    pub fn new(device: &wgpu::Device, multi_draw_indirect: bool) -> Self {
+    pub fn new(device: &wgpu::Device, multi_draw_indirect: bool, w: u32, h: u32) -> Self {
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("gpu cull"),
             entries: &[
@@ -343,6 +438,16 @@ impl GpuCuller {
                     },
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         });
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -362,6 +467,98 @@ impl GpuCuller {
             compilation_options: Default::default(),
             cache: None,
         });
+
+        let make_hiz_layout = |label, src_ty| {
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some(label),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: src_ty,
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: wgpu::ShaderStages::COMPUTE,
+                        ty: wgpu::BindingType::StorageTexture {
+                            access: wgpu::StorageTextureAccess::WriteOnly,
+                            format: wgpu::TextureFormat::R32Float,
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                        },
+                        count: None,
+                    },
+                ],
+            })
+        };
+        let hiz_1x_layout = make_hiz_layout(
+            "hiz 1x",
+            wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Depth,
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+        );
+        let hiz_ms_layout = make_hiz_layout(
+            "hiz ms",
+            wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Depth,
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: true,
+            },
+        );
+        let hiz_down_layout = make_hiz_layout(
+            "hiz down",
+            wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+        );
+        let make_hiz_pipe = |label, layout: &wgpu::BindGroupLayout, src, entry| {
+            let m = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some(label),
+                source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(src)),
+            });
+            let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some(label),
+                bind_group_layouts: &[Some(layout)],
+                immediate_size: 0,
+            });
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(label),
+                layout: Some(&pl),
+                module: &m,
+                entry_point: Some(entry),
+                compilation_options: Default::default(),
+                cache: None,
+            })
+        };
+        let hiz_1x_pipe = make_hiz_pipe(
+            "hiz 1x",
+            &hiz_1x_layout,
+            HIZ_1X_SHADER,
+            "cs_hiz_from_depth_1x",
+        );
+        let hiz_ms_pipe = make_hiz_pipe(
+            "hiz ms",
+            &hiz_ms_layout,
+            HIZ_MS_SHADER,
+            "cs_hiz_from_depth_ms",
+        );
+        let hiz_down_pipe =
+            make_hiz_pipe("hiz down", &hiz_down_layout, HIZ_DOWN_SHADER, "cs_hiz_down");
+
         let passes = (0..MAX_CULL_PASSES)
             .map(|i| {
                 let label = match i {
@@ -388,7 +585,131 @@ impl GpuCuller {
             dynamic_buf: Stream::new(device, "cull dynamic inputs", wgpu::BufferUsages::STORAGE),
             passes,
             prev_view_proj: None,
+            hiz_enabled: true,
+            hiz: HizPyramid::new(device, w, h),
+            hiz_1x_layout,
+            hiz_ms_layout,
+            hiz_down_layout,
+            hiz_1x_pipe,
+            hiz_ms_pipe,
+            hiz_down_pipe,
         }
+    }
+
+    pub fn resize_hiz(&mut self, device: &wgpu::Device, w: u32, h: u32) {
+        self.hiz = HizPyramid::new(device, w, h);
+        self.prev_view_proj = None;
+    }
+
+    pub fn invalidate_hiz(&mut self) {
+        self.hiz.valid = false;
+        self.prev_view_proj = None;
+    }
+
+    /// Builds the Hi-Z max-depth pyramid from the just-rendered scene depth
+    /// buffer so the next frame's cull compute pass can occlusion-cull.
+    #[allow(clippy::too_many_arguments)]
+    pub fn build_hiz(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        enc: &mut wgpu::CommandEncoder,
+        timer: &mut Option<super::timer::GpuTimer>,
+        depth_view: &wgpu::TextureView,
+        screen_w: u32,
+        screen_h: u32,
+        samples: u32,
+    ) {
+        let mut mip_binds = Vec::with_capacity(self.hiz.mip_count as usize);
+
+        // Mip 0: downsample/resolve scene depth buffer into hiz mip 0.
+        let p0 = HizParamsRaw {
+            dims: [screen_w, screen_h, self.hiz.width, self.hiz.height],
+            extra: [samples.max(1), 0, 0, 0],
+        };
+        queue.write_buffer(&self.hiz.param_bufs[0], 0, bytemuck::bytes_of(&p0));
+        let layout0 = if samples > 1 {
+            &self.hiz_ms_layout
+        } else {
+            &self.hiz_1x_layout
+        };
+        let bg0 = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("hiz mip0"),
+            layout: layout0,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: self.hiz.param_bufs[0].as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(depth_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&self.hiz.mip_views[0]),
+                },
+            ],
+        });
+        mip_binds.push((bg0, self.hiz.width.div_ceil(8), self.hiz.height.div_ceil(8)));
+
+        // Mips 1..N: 2x2 conservative max reduction.
+        let (mut sw, mut sh) = (self.hiz.width, self.hiz.height);
+        for mip in 1..self.hiz.mip_count as usize {
+            let dw = (sw / 2).max(1);
+            let dh = (sh / 2).max(1);
+            let p = HizParamsRaw {
+                dims: [sw, sh, dw, dh],
+                extra: [1, 0, 0, 0],
+            };
+            queue.write_buffer(&self.hiz.param_bufs[mip], 0, bytemuck::bytes_of(&p));
+            let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("hiz down"),
+                layout: &self.hiz_down_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: self.hiz.param_bufs[mip].as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(&self.hiz.mip_views[mip - 1]),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::TextureView(&self.hiz.mip_views[mip]),
+                    },
+                ],
+            });
+            mip_binds.push((bg, dw.div_ceil(8), dh.div_ceil(8)));
+            sw = dw;
+            sh = dh;
+        }
+
+        let ts = timer.as_mut().and_then(|t| t.compute_pass("hiz"));
+        {
+            let mut cpass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("hiz"),
+                timestamp_writes: ts,
+            });
+            cpass.set_pipeline(if samples > 1 {
+                &self.hiz_ms_pipe
+            } else {
+                &self.hiz_1x_pipe
+            });
+            let (bg0, gx0, gy0) = &mip_binds[0];
+            cpass.set_bind_group(0, bg0, &[]);
+            cpass.dispatch_workgroups(*gx0, *gy0, 1);
+
+            if mip_binds.len() > 1 {
+                cpass.set_pipeline(&self.hiz_down_pipe);
+                for (bg, gx, gy) in &mip_binds[1..] {
+                    cpass.set_bind_group(0, bg, &[]);
+                    cpass.dispatch_workgroups(*gx, *gy, 1);
+                }
+            }
+        }
+        self.hiz.valid = true;
     }
 
     pub fn mark_meshes_dirty(&mut self) {
@@ -734,12 +1055,19 @@ impl GpuCuller {
             pb.draw_args.write(device, queue, args_bytes);
             pb.compacted.reserve(device, compacted_bytes);
 
+            let use_hiz =
+                !is_shadow && self.hiz_enabled && self.hiz.valid && self.prev_view_proj.is_some();
             let base_uniforms = CullUniforms {
                 frustum_planes: frustum.planes_raw(),
                 prev_view_proj: prev_vp.to_cols_array_2d(),
                 eye_lod: [eye.x, eye.y, eye.z, lod_scale],
                 lod_far: [clear_m, far.far_m, far.draw_m, far.fade],
-                hiz_params: [0.0; 4],
+                hiz_params: [
+                    self.hiz.width as f32,
+                    self.hiz.height as f32,
+                    self.hiz.mip_count as f32,
+                    if use_hiz { 1.0 } else { 0.0 },
+                ],
                 counts: [
                     0,
                     u32::from(is_shadow),
@@ -777,6 +1105,10 @@ impl GpuCuller {
                             binding: 4,
                             resource: pb.compacted.buf.as_entire_binding(),
                         },
+                        wgpu::BindGroupEntry {
+                            binding: 5,
+                            resource: wgpu::BindingResource::TextureView(&self.hiz.full_view),
+                        },
                     ],
                 });
                 dispatches.push((bg, self.static_count.div_ceil(64)));
@@ -809,6 +1141,10 @@ impl GpuCuller {
                         wgpu::BindGroupEntry {
                             binding: 4,
                             resource: pb.compacted.buf.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 5,
+                            resource: wgpu::BindingResource::TextureView(&self.hiz.full_view),
                         },
                     ],
                 });

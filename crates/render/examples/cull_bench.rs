@@ -54,8 +54,13 @@ fn bench_count(count: usize) {
     let cam = Camera::look_at(Vec3::new(0.0, 12.0, 35.0), Vec3::new(0.0, 2.0, -40.0));
 
     let frames = 15u32;
-    for &(label, gpu) in &[("CPU cull", false), ("GPU cull", true)] {
+    for &(label, gpu, hiz) in &[
+        ("CPU cull", false, false),
+        ("GPU cull", true, false),
+        ("GPU+HiZ ", true, true),
+    ] {
         r.set_gpu_culling(gpu);
+        r.set_hiz_culling(hiz);
         let mut cpu_ms = Vec::new();
         let mut gpu_ms = Vec::new();
         let mut draws = 0u32;
@@ -87,8 +92,93 @@ fn bench_count(count: usize) {
     }
 }
 
+fn bench_occluded(count: usize) {
+    let mut cfg = RenderConfig::new(1920, 1080);
+    cfg.vsync = false;
+    cfg.preset = PresetId::Medium;
+    let mut r = pollster::block_on(Renderer::headless(cfg)).expect("headless renderer");
+
+    let wall = r.upload_mesh(&MeshData::cuboid(Vec3::new(80.0, 30.0, 1.0)));
+    // ~256-triangle prop mesh (typical rock/tree LOD) hidden behind the ridge wall.
+    let cube = r.upload_mesh(&MeshData::sphere(0.8, 16));
+    let mat_wall = r.upload_material(&MaterialDesc::solid([0.35, 0.38, 0.42]));
+    let mat_prop = r.upload_material(&MaterialDesc::solid([0.55, 0.48, 0.32]));
+
+    let mut instances = Vec::with_capacity(count + 1);
+    instances.push(StaticInstance {
+        mesh: wall,
+        material: mat_wall,
+        transform: Mat4::from_translation(Vec3::new(0.0, 10.0, 5.0)),
+        sway_m: 0.0,
+        tint: [1.0; 3],
+    });
+    let side = (count as f32).sqrt().ceil() as usize;
+    for i in 0..count {
+        let gx = (i % side) as f32 - side as f32 * 0.5;
+        let gz = (i / side) as f32;
+        instances.push(StaticInstance {
+            mesh: cube,
+            material: mat_prop,
+            transform: Mat4::from_translation(Vec3::new(gx * 0.4, 2.0, -5.0 - gz * 0.4)),
+            sway_m: 0.0,
+            tint: [1.0; 3],
+        });
+    }
+    let group = r.upload_instance_group(&instances);
+    let cam = Camera::look_at(Vec3::new(0.0, 6.0, 20.0), Vec3::new(0.0, 6.0, -10.0));
+
+    let frames = 15u32;
+    for &(label, gpu, hiz) in &[
+        ("CPU cull", false, false),
+        ("GPU cull", true, false),
+        ("GPU+HiZ ", true, true),
+    ] {
+        r.set_gpu_culling(gpu);
+        r.set_hiz_culling(hiz);
+        let mut gpu_ms = Vec::new();
+        let mut scene_ms = Vec::new();
+        let mut hiz_ms = Vec::new();
+        for k in 0..frames + 3 {
+            let mut f = r.begin_frame(&cam);
+            f.draw_instance_group(group);
+            let _ = r.capture(f);
+            if k >= 3 {
+                let st = r.stats();
+                if let Some(g) = st.gpu_total_ms() {
+                    gpu_ms.push(f64::from(g));
+                }
+                if let Some(&(_, s)) = st.gpu_ms.iter().find(|(l, _)| *l == "scene") {
+                    scene_ms.push(f64::from(s));
+                }
+                if let Some(&(_, hz)) = st.gpu_ms.iter().find(|(l, _)| *l == "hiz") {
+                    hiz_ms.push(f64::from(hz));
+                }
+            }
+        }
+        println!(
+            "{count:>6} occl | {label:<8} | gpu: {:>6.2} ms | scene: {:>5.2} ms | hiz: {:>4.2} ms",
+            if gpu_ms.is_empty() {
+                0.0
+            } else {
+                median(gpu_ms)
+            },
+            if scene_ms.is_empty() {
+                0.0
+            } else {
+                median(scene_ms)
+            },
+            if hiz_ms.is_empty() {
+                0.0
+            } else {
+                median(hiz_ms)
+            }
+        );
+    }
+}
+
 fn main() {
     for &n in &[1_000, 10_000, 50_000] {
         bench_count(n);
     }
+    bench_occluded(50_000);
 }

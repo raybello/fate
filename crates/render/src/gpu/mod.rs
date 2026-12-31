@@ -29,7 +29,7 @@ use crate::{
 };
 
 #[cfg(test)]
-pub(crate) use cull::CULL_SHADER;
+pub(crate) use cull::{CULL_SHADER, HIZ_1X_SHADER, HIZ_DOWN_SHADER, HIZ_MS_SHADER};
 use pipelines::{Formats, Layouts, Pipelines};
 #[cfg(test)]
 pub(crate) use pipelines::{post_source, sources as shader_sources};
@@ -755,9 +755,10 @@ impl Renderer {
             &shadow_sampler,
             &probe_texture,
         );
-        let targets = targets(&device, w, h, hdr, eff.samples);
+        let targets = targets(&device, w, h, hdr, eff.samples, !backend.is_gl());
         let timer = timing.then(|| GpuTimer::new(&device, &queue));
-        let culler = indirect_first.then(|| cull::GpuCuller::new(&device, multi_draw_indirect));
+        let culler =
+            indirect_first.then(|| cull::GpuCuller::new(&device, multi_draw_indirect, w, h));
         let vertex = wgpu::BufferUsages::VERTEX;
         let vfx_layout = vfx::bind_layout(&device);
         let vfx_uniforms = Stream::new(&device, "vfx uniforms", wgpu::BufferUsages::UNIFORM);
@@ -939,7 +940,17 @@ impl Renderer {
         if let Some(s) = &self.surface {
             s.configure(&self.device, &self.config);
         }
-        self.targets = targets(&self.device, w, h, self.pipes.formats.hdr, self.eff.samples);
+        self.targets = targets(
+            &self.device,
+            w,
+            h,
+            self.pipes.formats.hdr,
+            self.eff.samples,
+            !self.backend.is_gl(),
+        );
+        if let Some(c) = &mut self.culler {
+            c.resize_hiz(&self.device, w, h);
+        }
     }
 
     /// Switches graphics preset: shadow maps, MSAA, particle pools, decal
@@ -982,7 +993,10 @@ impl Renderer {
                 },
             );
             let (w, h) = self.size();
-            self.targets = targets(&self.device, w, h, hdr, eff.samples);
+            self.targets = targets(&self.device, w, h, hdr, eff.samples, !self.backend.is_gl());
+            if let Some(c) = &mut self.culler {
+                c.invalidate_hiz();
+            }
         }
         if old.particles != eff.particles {
             for p in &mut self.pools {
@@ -1594,8 +1608,29 @@ impl Renderer {
     /// Turns GPU-driven culling and indirect drawing on or off (on by default
     /// when the backend supports compute + indirect first instance).
     pub fn set_gpu_culling(&mut self, on: bool) {
-        if let Some(c) = &mut self.culler {
+        if let Some(c) = &mut self.culler
+            && c.enabled != on
+        {
             c.enabled = on;
+            c.invalidate_hiz();
+        }
+    }
+
+    /// Turns previous-frame Hi-Z occlusion culling on or off (on by default
+    /// when GPU culling is active).
+    pub fn set_hiz_culling(&mut self, on: bool) {
+        if let Some(c) = &mut self.culler {
+            c.hiz_enabled = on;
+            if !on {
+                c.invalidate_hiz();
+            }
+        }
+    }
+
+    /// Resets the previous-frame Hi-Z history (call on camera teleport/cut).
+    pub fn reset_hiz(&mut self) {
+        if let Some(c) = &mut self.culler {
+            c.invalidate_hiz();
         }
     }
 
@@ -2237,6 +2272,7 @@ fn targets(
     h: u32,
     hdr: wgpu::TextureFormat,
     samples: u32,
+    depth_sampled: bool,
 ) -> Targets {
     let make = |label, width: u32, height: u32, format, samples, usage| {
         device
@@ -2275,7 +2311,14 @@ fn targets(
         hdr_ms: (samples > 1).then(|| make("hdr msaa", w, h, hdr, samples, rt)),
         hdr: make("hdr", w, h, hdr, 1, rt_tex),
         hdr2: make("hdr impact", w, h, hdr, 1, rt_tex),
-        depth: make("depth", w, h, DEPTH, samples, rt),
+        depth: make(
+            "depth",
+            w,
+            h,
+            DEPTH,
+            samples,
+            if depth_sampled { rt_tex } else { rt },
+        ),
         ldr: [
             make("ldr a", w, h, LDR, 1, rt_tex),
             make("ldr b", w, h, LDR, 1, rt_tex),

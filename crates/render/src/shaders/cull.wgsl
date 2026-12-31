@@ -64,6 +64,7 @@ struct CullUniforms {
 @group(0) @binding(2) var<storage, read> inputs: array<CullInstance>;
 @group(0) @binding(3) var<storage, read_write> draw_args: array<DrawIndirectArgs>;
 @group(0) @binding(4) var<storage, read_write> compacted: array<InstanceRaw>;
+@group(0) @binding(5) var hiz_tex: texture_2d<f32>;
 
 fn group_is_active(group_id: u32) -> bool {
     if group_id == 0xffffffffu {
@@ -96,6 +97,67 @@ fn frustum_sphere(centre: vec3<f32>, radius: f32) -> bool {
         }
     }
     return true;
+}
+
+// Conservative previous-frame Hi-Z occlusion test (main pass only).
+// Projects the 8 corners of the world-space bounding box of the sphere into
+// the previous frame's clip space. Returns true if the object is strictly
+// occluded behind the Hi-Z max-depth pyramid.
+fn hiz_occluded(centre: vec3<f32>, radius: f32) -> bool {
+    if u.counts.y != 0u || u.hiz_params.w < 0.5 {
+        return false;
+    }
+    var min_uv = vec2<f32>(2.0, 2.0);
+    var max_uv = vec2<f32>(-1.0, -1.0);
+    var min_z = 1.0;
+    let r = vec3<f32>(radius);
+    for (var c = 0u; c < 8u; c = c + 1u) {
+        let sx = select(-1.0, 1.0, (c & 1u) != 0u);
+        let sy = select(-1.0, 1.0, (c & 2u) != 0u);
+        let sz = select(-1.0, 1.0, (c & 4u) != 0u);
+        let corner = centre + vec3<f32>(sx, sy, sz) * r;
+        let clip = u.prev_view_proj * vec4<f32>(corner, 1.0);
+        // Straddles or behind previous frame's near plane: never cull.
+        if clip.w <= 0.001 {
+            return false;
+        }
+        let inv_w = 1.0 / clip.w;
+        let ndc = clip.xyz * inv_w;
+        let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+        min_uv = min(min_uv, uv);
+        max_uv = max(max_uv, uv);
+        min_z = min(min_z, ndc.z);
+    }
+    if min_z <= 0.0 {
+        return false;
+    }
+    // Keep objects that were even partially outside the previous viewport so
+    // camera panning never causes pop-in.
+    if min_uv.x < 0.0 || min_uv.y < 0.0 || max_uv.x > 1.0 || max_uv.y > 1.0 {
+        return false;
+    }
+
+    let hiz_w = u.hiz_params.x;
+    let hiz_h = u.hiz_params.y;
+    let max_mip = max(u32(u.hiz_params.z), 1u) - 1u;
+    let rect_w = (max_uv.x - min_uv.x) * hiz_w;
+    let rect_h = (max_uv.y - min_uv.y) * hiz_h;
+    let span = max(max(rect_w, rect_h), 1.0);
+    let mip = min(u32(ceil(log2(span))), max_mip);
+
+    let mip_w = max(u32(hiz_w) >> mip, 1u);
+    let mip_h = max(u32(hiz_h) >> mip, 1u);
+    let x0 = clamp(i32(floor(min_uv.x * f32(mip_w))), 0, i32(mip_w) - 1);
+    let y0 = clamp(i32(floor(min_uv.y * f32(mip_h))), 0, i32(mip_h) - 1);
+    let x1 = clamp(i32(floor(max_uv.x * f32(mip_w))), 0, i32(mip_w) - 1);
+    let y1 = clamp(i32(floor(max_uv.y * f32(mip_h))), 0, i32(mip_h) - 1);
+
+    let d00 = textureLoad(hiz_tex, vec2<i32>(x0, y0), i32(mip)).r;
+    let d10 = textureLoad(hiz_tex, vec2<i32>(x1, y0), i32(mip)).r;
+    let d01 = textureLoad(hiz_tex, vec2<i32>(x0, y1), i32(mip)).r;
+    let d11 = textureLoad(hiz_tex, vec2<i32>(x1, y1), i32(mip)).r;
+    let max_depth = max(max(d00, d10), max(d01, d11));
+    return min_z > max_depth + 0.0005;
 }
 
 fn select_lod(mesh_info: MeshMeta, dist: f32) -> u32 {
@@ -151,6 +213,9 @@ fn cs_cull(@builtin(global_invocation_id) gid: vec3<u32>) {
     let world_radius = mesh_info.sphere.w * max(sx, max(sy, sz));
 
     if !frustum_sphere(world_centre, world_radius) {
+        return;
+    }
+    if hiz_occluded(world_centre, world_radius) {
         return;
     }
 

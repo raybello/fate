@@ -810,20 +810,109 @@ mod shader_tests {
 
     #[test]
     fn gpu_cull_compute_shader_validates() {
-        let src = crate::gpu::CULL_SHADER;
-        let module = naga::front::wgsl::parse_str(src)
-            .unwrap_or_else(|e| panic!("cull.wgsl: {}", e.emit_to_string(src)));
-        naga::valid::Validator::new(
-            naga::valid::ValidationFlags::all(),
-            naga::valid::Capabilities::empty(),
-        )
-        .validate(&module)
-        .unwrap_or_else(|e| panic!("cull.wgsl validation: {e:?}"));
+        for (label, src, entry) in [
+            ("cull.wgsl", crate::gpu::CULL_SHADER, "cs_cull"),
+            (
+                "hiz.wgsl",
+                crate::gpu::HIZ_1X_SHADER,
+                "cs_hiz_from_depth_1x",
+            ),
+            (
+                "hiz_ms.wgsl",
+                crate::gpu::HIZ_MS_SHADER,
+                "cs_hiz_from_depth_ms",
+            ),
+            ("hiz_down.wgsl", crate::gpu::HIZ_DOWN_SHADER, "cs_hiz_down"),
+        ] {
+            let module = naga::front::wgsl::parse_str(src)
+                .unwrap_or_else(|e| panic!("{label}: {}", e.emit_to_string(src)));
+            naga::valid::Validator::new(
+                naga::valid::ValidationFlags::all(),
+                naga::valid::Capabilities::empty(),
+            )
+            .validate(&module)
+            .unwrap_or_else(|e| panic!("{label} validation: {e:?}"));
+            assert!(
+                module
+                    .entry_points
+                    .iter()
+                    .any(|ep| ep.name == entry && ep.stage == naga::ShaderStage::Compute),
+                "{label} missing compute entry point {entry}"
+            );
+        }
+    }
+
+    #[test]
+    fn gpu_hiz_occlusion_matches_cpu_headless() {
+        let cfg = crate::RenderConfig::new(256, 256);
+        let Ok(mut r) = pollster::block_on(crate::Renderer::headless(cfg)) else {
+            return;
+        };
+        if !r.gpu_culling() {
+            return;
+        }
+        let wall_mesh = r.upload_mesh(&crate::MeshData::cuboid(crate::Vec3::new(10.0, 10.0, 0.5)));
+        let cube = r.upload_mesh(&crate::MeshData::cuboid(crate::Vec3::ONE));
+        let wall_mat = r.upload_material(&crate::MaterialDesc::solid([0.3, 0.35, 0.4]));
+        let hidden_mat = r.upload_material(&crate::MaterialDesc::solid([0.95, 0.1, 0.1]));
+        let front_mat = r.upload_material(&crate::MaterialDesc::solid([0.1, 0.9, 0.2]));
+        let cam = crate::Camera::look_at(
+            crate::Vec3::new(0.0, 0.0, 10.0),
+            crate::Vec3::new(0.0, 0.0, 0.0),
+        );
+        let group = r.upload_instance_group(&[
+            // Large occluder wall in front of the hidden cubes.
+            crate::StaticInstance {
+                mesh: wall_mesh,
+                material: wall_mat,
+                transform: crate::Mat4::from_translation(crate::Vec3::new(0.0, 0.0, 2.0)),
+                sway_m: 0.0,
+                tint: [1.0; 3],
+            },
+            // Completely hidden behind the wall.
+            crate::StaticInstance {
+                mesh: cube,
+                material: hidden_mat,
+                transform: crate::Mat4::from_translation(crate::Vec3::new(0.0, 0.0, -5.0)),
+                sway_m: 0.0,
+                tint: [1.0; 3],
+            },
+            // Visible in front of the wall.
+            crate::StaticInstance {
+                mesh: cube,
+                material: front_mat,
+                transform: crate::Mat4::from_translation(crate::Vec3::new(0.0, 0.0, 5.0)),
+                sway_m: 0.0,
+                tint: [1.0; 3],
+            },
+        ]);
+
+        let render_frame = |r: &mut crate::Renderer| {
+            let mut f = r.begin_frame(&cam);
+            f.draw_instance_group(group);
+            r.capture(f)
+        };
+
+        r.set_gpu_culling(false);
+        let img_cpu = render_frame(&mut r);
+
+        // Render two frames with GPU + Hi-Z enabled: frame 1 builds Hi-Z,
+        // frame 2 occlusion-culls using frame 1's depth pyramid.
+        r.set_gpu_culling(true);
+        r.set_hiz_culling(true);
+        let _frame1 = render_frame(&mut r);
+        let img_hiz = render_frame(&mut r);
+
+        let max_diff = img_cpu
+            .rgba
+            .iter()
+            .zip(&img_hiz.rgba)
+            .map(|(&a, &b)| a.abs_diff(b))
+            .max()
+            .unwrap_or(0);
         assert!(
-            module
-                .entry_points
-                .iter()
-                .any(|ep| ep.name == "cs_cull" && ep.stage == naga::ShaderStage::Compute)
+            max_diff <= 2,
+            "Hi-Z occlusion render diverged from CPU (max channel diff = {max_diff})"
         );
     }
 

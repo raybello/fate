@@ -718,7 +718,15 @@ impl Renderer {
                     view: &self.targets.depth,
                     depth_ops: Some(wgpu::Operations {
                         load: wgpu::LoadOp::Clear(1.0),
-                        store: wgpu::StoreOp::Discard,
+                        store: if self
+                            .culler
+                            .as_ref()
+                            .is_some_and(|c| c.enabled && c.hiz_enabled)
+                        {
+                            wgpu::StoreOp::Store
+                        } else {
+                            wgpu::StoreOp::Discard
+                        },
                     }),
                     stencil_ops: None,
                 }),
@@ -903,6 +911,20 @@ impl Renderer {
                 vfx_calls = self.vfx_draw(&mut pass, &f.vfx, b);
                 draw_calls += vfx_calls;
             }
+        }
+
+        // Build previous-frame Hi-Z depth pyramid for next frame's occlusion culling.
+        if let Some(culler) = self.culler.as_mut().filter(|c| c.enabled && c.hiz_enabled) {
+            culler.build_hiz(
+                &self.device,
+                &self.queue,
+                &mut enc,
+                &mut self.timer,
+                &self.targets.depth,
+                w,
+                h,
+                self.eff.samples,
+            );
         }
 
         // Impact frame (FATE-105): reads the scene, writes the second HDR
