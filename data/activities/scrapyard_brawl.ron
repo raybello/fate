@@ -160,7 +160,7 @@
         bots: (
             team: [Holder, Hunter, Escort, Holder, Hunter, Escort],
             fire_m: 90.0,
-            stand_off_m: 22.0,
+            stand_off_m: 28.0,
             switch_m: 25.0,
             hold_at: 0.5,
             escort_m: 6.0,

@@ -119,6 +119,14 @@ the same weights:
 | **The real yard, seeds 4 to 6** | **656** | **659** | **607** | **5%** | **4 of 36** |
 | With clear-spot respawns and the gearbox fix (FATE-57), seeds 1 to 3 | 686 | 650 | 570 | 10% | 1 of 36 |
 | With clear-spot respawns and the gearbox fix (FATE-57), seeds 4 to 6 | 633 | 758 | 614 | 13% | 4 of 36 |
+| **Hunters stop at 28 m, not 22 m, seeds 1 to 3** | **562** | **681** | **620** | **10%** | **2 of 36** |
+| **Hunters stop at 28 m, not 22 m, seeds 4 to 6** | **557** | **578** | **576** | **2%** | **0 of 36** |
+
+Three matches are a small sample: the furthest role moves by several percent from one set of three to the
+next. Over seeds 1 to 12 the hunter was 7% above the mean before the gearbox fix and 11% after it, with
+the escort 8% below. Hunters closed to 22 m of their target; at 32 m (seeds 1 to 6) they fell 9% below.
+At 28 m, over seeds 1 to 12, holders earn 567, hunters 618 and escorts 582: 5% at most.
+Seeds 13 to 24, not used to choose it, give 659, 646 and 639: 2% at most, and 2.92 drops a match.
 
 "Before" is the same matches at 100 a kill, 25 an assist, 100 damage a point and 50 a hold.
 
@@ -131,13 +139,13 @@ xychart-beta
   line [754, 712, 656]
 ```
 
-What each role did in the real yard, on average (seeds 1 to 3):
+What each role did in the real yard with hunters at 28 m, on average (seeds 1 to 12):
 
 | Role | Kills | Assists | Damage | Holds | Times wrecked |
 | --- | --- | --- | --- | --- | --- |
-| Holder | 5.83 | 0.33 | 41,062 | 1.17 | 10.33 |
-| Hunter | 7.92 | 0.50 | 50,370 | 0.50 | 8.83 |
-| Escort | 5.83 | 0.17 | 35,706 | 1.33 | 8.25 |
+| Holder | 5.71 | 0.29 | 40,229 | 0.83 | 11.12 |
+| Hunter | 8.31 | 0.65 | 48,737 | 0.25 | 6.67 |
+| Escort | 5.69 | 0.31 | 36,363 | 1.10 | 9.02 |
 
 ### Drops
 
@@ -155,10 +163,13 @@ took it to 2.83. So it is now 190. Bots of seeds 1 to 6, 12 a match:
 | Real yard, a drop per 240 | 2.67 | 2.83 | 2.92 | 2.83 | 2.42 | 3.00 | **2.78** |
 | Real yard, a drop per 200 | 3.00 | 2.92 | 2.92 | 2.83 | 2.75 | 3.00 | **2.90** |
 | With both fixes, a drop per 200 | 2.92 | 2.92 | 2.83 | 2.83 | 2.67 | 2.83 | **2.83** |
-| **With both fixes, a drop per 190** | 2.92 | 2.92 | 2.92 | 2.83 | 2.92 | 2.83 | **2.89** |
+| With both fixes, a drop per 190 | 2.92 | 2.92 | 2.92 | 2.83 | 2.92 | 2.83 | **2.89** |
+| **And hunters stopping at 28 m** | 2.83 | 2.83 | 2.83 | 2.92 | 2.75 | 3.00 | **2.86** |
 
-By role that is 2.83 for holders, 3.00 for hunters and 2.83 for escorts. Of the 72 bots,
-64 get three drops and 8 get two.
+Over seeds 1 to 12 the last row's average is 2.90.
+
+By role, over seeds 1 to 6, that is 2.88 for holders, 2.96 for hunters and 2.75 for escorts. Of the
+72 bots, 62 get three drops and 10 get two.
 
 ### Limits
 
@@ -263,7 +274,7 @@ flowchart LR
     seed["seed + slot"] --> role{role}
     role -->|holder| H["park in the hold zone;<br/>shoot whoever contests it first"]
     role -->|escort| E["park beside the holder nearest the zone;<br/>shoot whoever is nearest to them"]
-    role -->|hunter| K["chase one enemy to 22 m;<br/>change only for one 25 m nearer"]
+    role -->|hunter| K["chase one enemy to 28 m;<br/>change only for one 25 m nearer"]
     H & E & K --> way["drive: the cheapest way<br/>round what stands in the yard"]
     way --> fire["fire inside 90 m<br/>when nothing tall is between"]
 ```
@@ -272,7 +283,7 @@ A bot finds its way with A* over 2.5 m cells, three times a second, and drives a
 it that a straight line reaches (`YardPlan`). It keeps 2 m from anything solid, and 4 m where it can. It
 does not know about wrecks and other trucks: it backs out after 3 s of driving without getting anywhere.
 It holds its fire while a piece over 2.2 m high is between it and its target, and shoots the nearest
-enemy it can hit instead. A hunter closes to 22 m and goes on until it has a shot. An escort with no
+enemy it can hit instead. A hunter closes to 28 m and goes on until it has a shot. An escort with no
 holder alive goes to the zone itself. A bot's input is a function of its memory and what a client sees,
 so the server's bots play from snapshots with the same code. `cargo run --release -p fate-game --example
 brawl_probe -- <scene> [ticks] [seed]` prints the score every 10 s.
