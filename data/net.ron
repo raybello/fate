@@ -13,6 +13,12 @@
     snapshot_every_ticks: 2,
     // OwnVehicleState, the full part state of your own vehicle: 15 Hz.
     own_state_every_ticks: 4,
+    // ... and with the next snapshot when the own chassis's velocity jumps
+    // by more than this between snapshots, m/s: a hit from outside, which
+    // the client cannot predict. The pickup's slalom changes it by at most
+    // 0.198 m/s in 2 ticks; a 1.5 m/s sideways knock shows as 0.38 to 0.56
+    // (the chassis shares it with its parts). 0.3 is about 0.9 g.
+    own_state_jolt_mps: 0.3,
     // Sent snapshots the server keeps per client for delta baselines.
     baseline_ring: 32,
     // A client that has acked nothing for this long gets a full snapshot (1 s).

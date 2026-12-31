@@ -770,6 +770,9 @@ impl AimHudTracker {
     }
 }
 
+/// Systems installed on a built scenario, in place of its script.
+pub type Install = Box<dyn FnOnce(&mut App)>;
+
 /// A running demo scene.
 pub struct Demo {
     /// The ECS app stepping the scenario.
@@ -795,6 +798,7 @@ pub struct Demo {
     pub(crate) draw_treads: bool,
     scenario: String,
     pub(crate) lighting_clock: Option<fate_render::day_night::Clock>,
+    irradiance: Option<fate_render::irradiance::Grid>,
     /// The save, the solo store and the world store (FATE-136).
     persist: persist::ClientPersist,
     frame_ms: f64,
@@ -812,6 +816,8 @@ pub struct Demo {
     pub foliage: foliage_view::FoliageView,
     /// Last frame's camera eye, local (foliage gathers around it).
     last_eye: fate_core::Vec3,
+    /// The open world's grass (FATE-128).
+    pub grass: foliage_view::GrassView,
     /// Material for bodies spawned after the scene started (soil clumps).
     late_material: Option<MaterialId>,
     /// The `render.showcase` scene.
@@ -1156,6 +1162,8 @@ pub struct SceneLoad {
     tints: std::collections::BTreeMap<[u8; 3], MaterialId>,
     /// The match on the network it joins (FATE-57), if any.
     net: Option<NetSession>,
+    /// What drives it instead of its script, if not the player (FATE-64).
+    custom: Option<Install>,
     /// Time spent on the simulation's scene, the vehicles and props, and the
     /// terrain meshes, ms.
     spent: [f64; 3],
@@ -1217,6 +1225,7 @@ impl SceneLoad {
             focus: None,
             tints: Default::default(),
             net: None,
+            custom: None,
             spent: [0.0; 3],
         }
     }
@@ -1386,6 +1395,9 @@ impl SceneLoad {
                     record_hashes.after(fate_core::FixedPostUpdate),
                 ));
             }
+        } else if let Some(install) = self.custom.take() {
+            self.scenario = None;
+            install(app);
         } else if let Some(s) = self.scenario.take() {
             scenarios::script(app, s);
         }
@@ -1524,6 +1536,11 @@ impl SceneLoad {
             draw_treads: true,
             scenario: id.to_string(),
             lighting_clock: (id == "world.sandbox").then(Default::default),
+            irradiance: fate_render::irradiance::Grid::new(if id == "world.sandbox" {
+                fate_render::irradiance::Tier::sandbox_default(r.backend())
+            } else {
+                fate_render::irradiance::Tier::platform_default()
+            }),
             persist: persist::ClientPersist::new(id),
             frame_ms: 16.7,
             aim: fate_core::Vec3::NEG_Z,
@@ -1532,6 +1549,7 @@ impl SceneLoad {
             game_terrain,
             foliage: Default::default(),
             last_eye: fate_core::Vec3::ZERO,
+            grass: Default::default(),
             late_material,
             showcase: None,
             vfx_view: None,
@@ -1577,6 +1595,11 @@ impl Demo {
         };
     }
 
+    /// Sets the quality of the local illumination volume.
+    pub fn set_irradiance(&mut self, tier: fate_render::irradiance::Tier) {
+        self.irradiance = fate_render::irradiance::Grid::new(tier);
+    }
+
     /// Builds scenario `id` with `seed` and uploads its meshes to `r`.
     pub fn new(r: &mut Renderer, id: &str, seed: u64) -> Result<Self, String> {
         Self::with_mode(r, id, seed, false)
@@ -1595,6 +1618,9 @@ impl Demo {
             draw_treads: true,
             scenario: id.to_string(),
             lighting_clock: (id == "world.sandbox").then(Default::default),
+            irradiance: fate_render::irradiance::Grid::new(
+                fate_render::irradiance::Tier::platform_default(),
+            ),
             persist: persist::ClientPersist::new(id),
             frame_ms: 16.7,
             aim: fate_core::Vec3::NEG_Z,
@@ -1603,6 +1629,7 @@ impl Demo {
             game_terrain: None,
             foliage: Default::default(),
             last_eye: fate_core::Vec3::ZERO,
+            grass: Default::default(),
             late_material: None,
             showcase: None,
             vfx_view: None,
@@ -1681,6 +1708,9 @@ impl Demo {
                 draw_treads: true,
                 scenario: id.to_string(),
                 lighting_clock: (id == "world.sandbox").then(Default::default),
+                irradiance: fate_render::irradiance::Grid::new(
+                    fate_render::irradiance::Tier::platform_default(),
+                ),
                 persist: persist::ClientPersist::new(id),
                 frame_ms: 16.7,
                 aim: fate_core::Vec3::NEG_Z,
@@ -1689,6 +1719,7 @@ impl Demo {
                 game_terrain: None,
                 foliage: Default::default(),
                 last_eye: fate_core::Vec3::ZERO,
+                grass: Default::default(),
                 late_material: None,
                 showcase: None,
                 vfx_view: Some(view),
@@ -1724,6 +1755,22 @@ impl Demo {
             });
         }
         SceneLoad::scenario(id, seed, play)?.whole(r)
+    }
+
+    /// Like [`Demo::new`], with the systems `install` puts on the built
+    /// scenario driving it instead of its script: the replay viewer's
+    /// playback (FATE-64).
+    pub fn with_install(
+        r: &mut Renderer,
+        id: &str,
+        seed: u64,
+        install: Install,
+    ) -> Result<Self, String> {
+        SceneLoad {
+            custom: Some(install),
+            ..SceneLoad::scenario(id, seed, false)?
+        }
+        .whole(r)
     }
 
     /// A networked match (FATE-57 part 3): scenario `id` with `seed`, as the
@@ -1799,6 +1846,9 @@ impl Demo {
             draw_treads: true,
             scenario: id.to_string(),
             lighting_clock: (id == "world.sandbox").then(Default::default),
+            irradiance: fate_render::irradiance::Grid::new(
+                fate_render::irradiance::Tier::platform_default(),
+            ),
             persist: persist::ClientPersist::new(id),
             frame_ms: 16.7,
             aim: fate_core::Vec3::NEG_Z,
@@ -1807,6 +1857,7 @@ impl Demo {
             game_terrain: None,
             foliage: Default::default(),
             last_eye: fate_core::Vec3::ZERO,
+            grass: Default::default(),
             late_material: None,
             showcase: None,
             vfx_view: None,
@@ -3727,7 +3778,12 @@ impl Demo {
             .contains_resource::<fate_game::foliage::Foliage>()
         {
             let eye = self.last_eye;
-            self.foliage.frame(r, &self.app, eye);
+            {
+                let _p = fate_core::prof::span("foliage gather");
+                self.foliage.frame(r, &self.app, eye);
+            }
+            let _p = fate_core::prof::span("grass gather");
+            self.grass.frame(r, &self.app, eye);
         }
         drop(p);
         let p = phase("meshes");
@@ -3933,6 +3989,25 @@ impl Demo {
         drop(p);
         let _p = phase("draw_list");
         let mut f = r.begin_frame(&cam);
+        if let Some(probes) = &mut self.irradiance
+            && let Some(physics) = self.app.world.get_resource::<fate_game::physics::Physics>()
+        {
+            use fate_sim::PhysicsWorld as _;
+            let focus = cam.eye;
+            let filter = fate_sim::QueryFilter {
+                groups: fate_sim::CollisionGroups::new(
+                    fate_sim::groups::ALL,
+                    fate_sim::groups::TERRAIN,
+                ),
+                ..Default::default()
+            };
+            probes.shade(&mut f, focus, origin, |pos, dir, length| {
+                physics
+                    .world
+                    .raycast(pos, dir, length, filter)
+                    .map(|hit| hit.toi)
+            });
+        }
         if r.lighting.headlight > 0.0
             && let Some(pose) = root.and_then(|e| shown(&self.app.world, e))
         {
@@ -4174,7 +4249,11 @@ impl Demo {
         if let Some(g) = &self.game_terrain {
             g.draw(&mut f, &self.app);
         }
-        self.foliage.draw(&mut f);
+        {
+            let _p = fate_core::prof::span("foliage draw list");
+            self.foliage.draw(&mut f);
+            self.grass.draw(&mut f);
+        }
         let fps = if self.frame_ms > 0.0 {
             1e3 / self.frame_ms
         } else {
