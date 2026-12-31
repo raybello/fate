@@ -42,11 +42,12 @@ flowchart LR
 
 `demo.rs` owns the scene's spine: the `Demo` state, stepping it and putting the frame together. The rest
 of `Demo` is in files next to it (FATE-157), compiled into both clients the same way. A test
-(`crates/client-web/tests/demo_size.rs`) caps `demo.rs` at 1,300 lines so new code lands in these files:
+(`crates/client-web/tests/demo_size.rs`) caps `demo.rs` at 700 lines so new code lands in these files:
 
 ```mermaid
 flowchart TB
   d["demo.rs<br/>Demo: state, step, frame"]
+  d --> fr2["demo_frame.rs<br/>Demo::frame phases: sim, saves, props and VFX, terrain, meshes, camera, bodies, groups, overlay"]
   d --> load["demo_load.rs<br/>SceneLoad steps, constructors, terrain scenes"]
   d --> net["demo_net.rs<br/>networked session"]
   d --> cin["demo_cinema.rs<br/>cutscenes, preview"]
