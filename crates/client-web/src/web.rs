@@ -6,7 +6,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use fate_render::{BackendPreference, Lighting, PresetId, RenderConfig, Renderer, SurfaceTarget};
+use fate_render::{BackendPreference, PresetId, RenderConfig, Renderer, SurfaceTarget};
 use fate_ui::settings::{Action, PadAxis, PadButton, Wheel};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
@@ -145,8 +145,9 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
         .await
         .map_err(err)?;
     renderer.set_model_lods(!opts.lods_off);
-    if let Some(l) = Lighting::preset(&opts.time) {
-        renderer.lighting = l;
+    let time = fate_render::day_night::TimeOption::parse(&opts.time);
+    if let Some(fate_render::day_night::TimeOption::Preset(lighting)) = &time {
+        renderer.lighting = *lighting;
     }
     let t_renderer = now();
     canvas.set_attribute("data-backend", renderer.backend().name())?;
@@ -267,6 +268,9 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
         }
         crate::demo::next_frame().await;
     };
+    if let Some(time) = time {
+        demo.set_time(time);
+    }
     let save_slot = {
         let s = &mut *state.borrow_mut();
         if let Some(s) = demo.showcase.as_mut() {

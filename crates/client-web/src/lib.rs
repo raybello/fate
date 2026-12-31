@@ -8,7 +8,7 @@
 //! - `?backend=webgl2` forces the WebGL2 fallback on a WebGPU browser;
 //! - `?scene=smoke.drop` picks another scenario, `?seed=N` its seed;
 //! - `?preset=low|medium|high` picks the graphics preset (FATE-30);
-//! - `?time=noon|dusk` picks the lighting from `data/lighting.ron`;
+//! - `?time=cycle|0..24|noon|dusk` runs, freezes, or picks the lighting;
 //! - `?flash=1` runs the post-slot flash in `render.showcase`;
 //! - `?play=1` drives the scenario's vehicle from the keyboard, mouse or a
 //!   gamepad (FATE-38); a click on the canvas locks the pointer;
@@ -104,7 +104,7 @@ impl UrlOptions {
             scene: "smoke.pickup1".into(),
             seed: 1,
             preset: "medium".into(),
-            time: "noon".into(),
+            time: String::new(),
             flash: false,
             play: false,
             hud: "game".into(),
