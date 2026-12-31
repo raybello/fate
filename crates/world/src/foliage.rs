@@ -525,7 +525,7 @@ pub fn scatter_cell(g: &Generator, p: &FoliageParams, cell: FoliageCell) -> Vec<
 }
 
 /// The stream id of satellite draws.
-const SATELLITE_STREAM: u64 = 0x5a7e_1117_e5;
+const SATELLITE_STREAM: u64 = 0x005a_7e11_17e5;
 
 /// Whether foliage may stand at `(x, z)` (of `col`): dry land off sand,
 /// mud and asphalt, clear of the route and the roadside props, `road_clear`

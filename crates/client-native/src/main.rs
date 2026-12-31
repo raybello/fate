@@ -209,6 +209,10 @@ struct Args {
     /// of the look.
     #[arg(long)]
     dressing_strays: bool,
+    /// With `--dressing-capture`: the ground cover (cliffs, scree, stumps,
+    /// fallen trees, rock clusters) before and after instead of the look.
+    #[arg(long)]
+    dressing_cover: bool,
     /// Capture placed structures at range from a height in the world
     /// sandbox and Mission 1, near and far versions, with their cost, into
     /// this folder, then exit (FATE-128).
@@ -1666,7 +1670,7 @@ fn main() -> Result<()> {
         return world_capture::run(dir);
     }
     if let Some(dir) = &args.dressing_capture {
-        return dressing_capture::run(dir, args.dressing_strays);
+        return dressing_capture::run(dir, args.dressing_strays, args.dressing_cover);
     }
     if let Some(dir) = &args.structures_capture {
         return structures_capture::run(dir, args.frames.unwrap_or(60));

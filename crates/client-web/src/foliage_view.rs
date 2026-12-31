@@ -47,6 +47,8 @@ pub struct FoliageView {
     pub drawn: usize,
     /// Stray items not drawn (captures' before frames).
     pub hide_litter: bool,
+    /// Species not drawn, by id (captures' before frames).
+    pub hidden: Vec<String>,
 }
 
 impl Default for FoliageView {
@@ -58,6 +60,7 @@ impl Default for FoliageView {
             batch: vec![Vec::new(); n],
             drawn: 0,
             hide_litter: false,
+            hidden: Vec::new(),
         }
     }
 }
@@ -185,8 +188,11 @@ impl FoliageView {
                 let inside = dc + reach < bush_far.min(far);
                 let c = &self.cells[&cell];
                 for (species, m, tint, p) in &c.items {
-                    let kind = params.species[*species as usize].kind;
-                    if self.hide_litter && kind == FoliageKind::Litter {
+                    let s = &params.species[*species as usize];
+                    let kind = s.kind;
+                    if (self.hide_litter && kind == FoliageKind::Litter)
+                        || (!self.hidden.is_empty() && self.hidden.contains(&s.id))
+                    {
                         continue;
                     }
                     if !inside {
