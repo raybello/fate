@@ -18,12 +18,16 @@
 //   (FATE-128; never under the 56 m their colliders reach).
 // - bush_distance_m, bush_density: how far bushes are drawn and the share of
 //   them that is (they have no colliders).
+// - prop_distance_m: how far the open world's roadside props (pylons, signs,
+//   rails, outposts) and power cables are drawn (FATE-128).
+// - ambient_density: how much client-only ambient life shows, 0 to 1 (dust,
+//   leaves, birds, night glow; data/ambient.ron); 0 turns it off.
 (
     version: 1,
     presets: [
-        (id: Low,    shadow_size: 1024, cascades: 1, shadow_distance: 60.0,  terrain_texture: 256, particles: 2048,  decals: 16, bloom: false, fxaa: false, msaa: 1, part_lod_distance: 40.0, lod_distance_scale: 0.6, vfx_density: 0.4, foliage_distance_m: 170.0, bush_distance_m: 50.0, bush_density: 0.4),
-        (id: Medium, shadow_size: 2048, cascades: 3, shadow_distance: 150.0, terrain_texture: 512, particles: 8192,  decals: 64, bloom: true,  fxaa: true,  msaa: 4, part_lod_distance: 60.0, lod_distance_scale: 1.0, vfx_density: 0.65, foliage_distance_m: 260.0, bush_distance_m: 90.0, bush_density: 0.7),
-        (id: High,   shadow_size: 2048, cascades: 4, shadow_distance: 220.0, terrain_texture: 512, particles: 16384, decals: 64, bloom: true,  fxaa: true,  msaa: 4, part_lod_distance: 90.0, lod_distance_scale: 1.5, vfx_density: 1.0, foliage_distance_m: 400.0, bush_distance_m: 140.0, bush_density: 1.0),
+        (id: Low,    shadow_size: 1024, cascades: 1, shadow_distance: 60.0,  terrain_texture: 256, particles: 2048,  decals: 16, bloom: false, fxaa: false, msaa: 1, part_lod_distance: 40.0, lod_distance_scale: 0.6, vfx_density: 0.4, foliage_distance_m: 170.0, bush_distance_m: 50.0, bush_density: 0.4, prop_distance_m: 260.0, ambient_density: 0.35),
+        (id: Medium, shadow_size: 2048, cascades: 3, shadow_distance: 150.0, terrain_texture: 512, particles: 8192,  decals: 64, bloom: true,  fxaa: true,  msaa: 4, part_lod_distance: 60.0, lod_distance_scale: 1.0, vfx_density: 0.65, foliage_distance_m: 260.0, bush_distance_m: 90.0, bush_density: 0.7, prop_distance_m: 420.0, ambient_density: 0.7),
+        (id: High,   shadow_size: 2048, cascades: 4, shadow_distance: 220.0, terrain_texture: 512, particles: 16384, decals: 64, bloom: true,  fxaa: true,  msaa: 4, part_lod_distance: 90.0, lod_distance_scale: 1.5, vfx_density: 1.0, foliage_distance_m: 400.0, bush_distance_m: 140.0, bush_density: 1.0, prop_distance_m: 650.0, ambient_density: 1.0),
     ],
     // Practical split scheme: 0 is uniform, 1 is logarithmic.
     cascade_lambda: 0.8,

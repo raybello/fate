@@ -17,6 +17,9 @@
 //   Ball(radius_m, centre_m) a ball; Box(half_m, centre_m) a box turned with the
 //   model. Bushes have none.
 // - sway_m: wind sway at the top of a 10 m tree (vertex shader only).
+// - kind Prop (FATE-128): roadside and landmark props, placed along the roads
+//   by data/roadside.ron and never scattered (per_ha 0); listed after the
+//   plants so they shift no plant's draws.
 // - group: (group, band, count): species of one group share the land between
 //   them in broad areas (birch woods here, oak woods there), so each area
 //   keeps one look while the biome stays one family. No group: everywhere.
@@ -41,5 +44,19 @@
         (id: "rock_boulder", model: ("assets/props/rock_boulder/rock_boulder.glb", "rock_boulder"), kind: Rock, biomes: [RockyHills, Plains],     per_ha: 3.0,  forest: 0.0,  scale: (0.6, 1.6),   max_slope: 0.9,  road_clear_m: 8.0,  collider: Some(Ball(radius_m: 1.1, centre_m: 0.9)),   sway_m: 0.0),
         (id: "rock_slab",    model: ("assets/props/rock_slab/rock_slab.glb", "rock_slab"),          kind: Rock, biomes: [Mesa],                   per_ha: 4.0,  forest: 0.0,  scale: (0.6, 1.5),   max_slope: 1.0,  road_clear_m: 8.0,  collider: Some(Box(half_m: (3.3, 0.65, 1.9), centre_m: 0.65)), sway_m: 0.0),
         (id: "bush_scrub",   model: ("assets/props/bush_scrub/bush_scrub.glb", "bush_scrub"),       kind: Bush, biomes: [Mesa, RockyHills, Plains], per_ha: 24.0, forest: 0.3, scale: (0.6, 1.4),  max_slope: 0.8,  road_clear_m: 6.0,  collider: None,                                        sway_m: 0.2),
+        // Roadside and landmark props (FATE-128, data/roadside.ron places them
+        // along the roads; never scattered). Box colliders at scale 1 from the
+        // models' COL_ hulls; the pylon's is its four legs only (its arms are
+        // 8.5 m up).
+        (id: "power_pylon",      model: ("assets/props/power_pylon/power_pylon.glb", "power_pylon"),                kind: Prop, biomes: [], per_ha: 0.0, forest: 0.0, scale: (1.0, 1.0), max_slope: 1.0, road_clear_m: 0.0, collider: Some(Box(half_m: (2.4, 4.2, 2.4), centre_m: 4.2)),   sway_m: 0.0),
+        (id: "grid_pylon",       model: ("assets/props/grid_pylon/grid_pylon.glb", "grid_pylon"),                   kind: Prop, biomes: [], per_ha: 0.0, forest: 0.0, scale: (1.0, 1.0), max_slope: 1.0, road_clear_m: 0.0, collider: Some(Box(half_m: (0.57, 1.6, 0.53), centre_m: 1.6)), sway_m: 0.0),
+        (id: "guard_rail",       model: ("assets/props/guard_rail/guard_rail.glb", "guard_rail"),                   kind: Prop, biomes: [], per_ha: 0.0, forest: 0.0, scale: (1.0, 1.0), max_slope: 1.0, road_clear_m: 0.0, collider: Some(Box(half_m: (2.0, 0.4, 0.17), centre_m: 0.4)),   sway_m: 0.0),
+        (id: "road_sign",        model: ("assets/props/road_sign/road_sign.glb", "road_sign"),                      kind: Prop, biomes: [], per_ha: 0.0, forest: 0.0, scale: (1.0, 1.0), max_slope: 1.0, road_clear_m: 0.0, collider: Some(Box(half_m: (0.1, 1.25, 0.1), centre_m: 1.25)),  sway_m: 0.0),
+        (id: "wreck_roadside",   model: ("assets/props/wreck_roadside/wreck_roadside.glb", "wreck_roadside"),       kind: Prop, biomes: [], per_ha: 0.0, forest: 0.0, scale: (1.0, 1.0), max_slope: 1.0, road_clear_m: 0.0, collider: Some(Box(half_m: (2.25, 0.7, 0.9), centre_m: 0.7)),   sway_m: 0.0),
+        (id: "fence_wood",       model: ("assets/props/fence_wood/fence_wood.glb", "fence_wood"),                   kind: Prop, biomes: [], per_ha: 0.0, forest: 0.0, scale: (1.0, 1.0), max_slope: 1.0, road_clear_m: 0.0, collider: Some(Box(half_m: (2.0, 0.78, 0.13), centre_m: 0.78)), sway_m: 0.0),
+        (id: "yard_fence_chain", model: ("assets/props/yard_fence_chain/yard_fence_chain.glb", "yard_fence_chain"), kind: Prop, biomes: [], per_ha: 0.0, forest: 0.0, scale: (1.0, 1.0), max_slope: 1.0, road_clear_m: 0.0, collider: Some(Box(half_m: (5.0, 2.0, 0.17), centre_m: 2.0)),   sway_m: 0.0),
+        (id: "concrete_barrier", model: ("assets/props/concrete_barrier/concrete_barrier.glb", "concrete_barrier"), kind: Prop, biomes: [], per_ha: 0.0, forest: 0.0, scale: (1.0, 1.0), max_slope: 1.0, road_clear_m: 0.0, collider: Some(Box(half_m: (1.0, 0.4, 0.3), centre_m: 0.4)),    sway_m: 0.0),
+        (id: "shack_abandoned",  model: ("assets/props/shack_abandoned/shack_abandoned.glb", "shack_abandoned"),    kind: Prop, biomes: [], per_ha: 0.0, forest: 0.0, scale: (1.0, 1.0), max_slope: 1.0, road_clear_m: 0.0, collider: Some(Box(half_m: (3.2, 2.5, 3.0), centre_m: 2.5)),    sway_m: 0.0),
+        (id: "outpost_tower",    model: ("assets/props/outpost_tower/outpost_tower.glb", "outpost_tower"),          kind: Prop, biomes: [], per_ha: 0.0, forest: 0.0, scale: (1.0, 1.0), max_slope: 1.0, road_clear_m: 0.0, collider: Some(Box(half_m: (1.5, 3.5, 1.5), centre_m: 3.5)),    sway_m: 0.0),
     ],
 )

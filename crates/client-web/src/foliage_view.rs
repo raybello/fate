@@ -68,11 +68,13 @@ impl FoliageView {
         let preset = GraphicsTable::builtin().preset(r.preset());
         let far = preset.foliage_distance_m;
         let (bush_far, bush_keep) = (preset.bush_distance_m, preset.bush_density);
+        // Roadside props (FATE-128) are drawn farther: pylons stand 18 m tall.
+        let prop_far = preset.prop_distance_m.max(far);
         let at = origin.to_world(eye);
         let at = at.chunk.as_vec3() * fate_core::CHUNK_SIZE + at.local;
         let (a, b) = (
-            cell_of(params, at.x - far, at.z - far),
-            cell_of(params, at.x + far, at.z + far),
+            cell_of(params, at.x - prop_far, at.z - prop_far),
+            cell_of(params, at.x + prop_far, at.z + prop_far),
         );
         if self.cells.len() > CELL_CACHE {
             self.cells.clear();
@@ -88,7 +90,8 @@ impl FoliageView {
                 let (x0, z0) = (cx as f32 * params.cell_m, cz as f32 * params.cell_m);
                 let dx = (x0 - at.x).max(0.0).max(at.x - (x0 + params.cell_m));
                 let dz = (z0 - at.z).max(0.0).max(at.z - (z0 + params.cell_m));
-                if dx * dx + dz * dz > far * far {
+                let cell_d2 = dx * dx + dz * dz;
+                if cell_d2 > prop_far * prop_far {
                     continue;
                 }
                 let list = self
@@ -98,6 +101,10 @@ impl FoliageView {
                     .clone();
                 for (i, f) in list.iter().enumerate() {
                     let s = &params.species[f.species as usize];
+                    // Beyond the plants' distance only props are drawn.
+                    if cell_d2 > far * far && s.kind != FoliageKind::Prop {
+                        continue;
+                    }
                     let p = f.pos.chunk.as_vec3() * fate_core::CHUNK_SIZE + f.pos.local;
                     let d2 = (p.x - at.x) * (p.x - at.x) + (p.z - at.z) * (p.z - at.z);
                     if s.kind == FoliageKind::Bush
@@ -105,7 +112,12 @@ impl FoliageView {
                     {
                         continue;
                     }
-                    if d2 > far * far || foliage.is_removed(cell, i) {
+                    let reach = if s.kind == FoliageKind::Prop {
+                        prop_far
+                    } else {
+                        far
+                    };
+                    if d2 > reach * reach || foliage.is_removed(cell, i) {
                         continue;
                     }
                     let local = origin.to_local(f.pos);
@@ -114,7 +126,11 @@ impl FoliageView {
                     // towards yellow or green.
                     let (k1, k2) = (keep_value(cell, i + 7919), keep_value(cell, i + 104_729));
                     let b = 0.88 + 0.24 * k1;
-                    let tint = [b * (0.97 + 0.06 * k2), b, b * (1.03 - 0.06 * k2)];
+                    let tint = if s.kind == FoliageKind::Prop {
+                        [1.0; 3]
+                    } else {
+                        [b * (0.97 + 0.06 * k2), b, b * (1.03 - 0.06 * k2)]
+                    };
                     self.batch[f.species as usize].push((
                         Mat4::from_scale_rotation_translation(Vec3::splat(f.scale), rot, local),
                         tint,

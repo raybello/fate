@@ -1,0 +1,71 @@
+// Ambient life of the open world (FATE-128): the client's alone, never in the
+// simulation, so it changes no replay. Every effect is instanced (particle
+// pools or one instanced bird mesh) and scaled by the preset's
+// ambient_density (data/graphics.ron; 0 turns it off). Catalogue:
+// docs/reference/vfx.md, "Ambient life"; captures by
+// `fate-client-native --ambient-capture`.
+//
+// - dust: motes blown by the wind around the camera, `rate_per_s` within
+//   `radius_m` and up to `height_m` above the ground, coloured by the biome
+//   under the camera (linear RGBA: plains, rocky, mesa).
+// - leaves: flecks blown and falling in the plains and woods, two colours.
+// - birds: `flocks` flocks circling over the highest ground within `search_m`
+//   that rises `min_rise_m` above the camera's, `height_*_m` over it, at
+//   `speed_mps`, flapping at `flap_hz`. By day only (none once `glow` is full).
+// - glow: by night (the sun's height, as the y of its direction, from
+//   `from_sun` down to `full_sun`), fireflies in the plains and glowing spores
+//   over rocky ground and mesas (HDR linear RGB, so they bloom).
+(
+    version: 1,
+    dust: (
+        rate_per_s: 36.0,
+        radius_m: 26.0,
+        height_m: 2.5,
+        wind_mps: 3.2,
+        size_min_m: 0.04,
+        size_max_m: 0.1,
+        life_min_s: 2.5,
+        life_max_s: 4.5,
+        plains: [0.56, 0.52, 0.42, 0.22],
+        rocky: [0.62, 0.6, 0.56, 0.28],
+        mesa: [0.78, 0.52, 0.33, 0.34],
+    ),
+    leaves: (
+        rate_per_s: 9.0,
+        radius_m: 22.0,
+        height_m: 7.0,
+        fall_mps: 0.6,
+        size_min_m: 0.08,
+        size_max_m: 0.15,
+        life_min_s: 4.0,
+        life_max_s: 7.0,
+        color_a: [0.34, 0.27, 0.08, 0.9],
+        color_b: [0.18, 0.24, 0.06, 0.9],
+    ),
+    birds: (
+        flocks: 3,
+        per_flock_min: 4,
+        per_flock_max: 7,
+        search_m: 320.0,
+        min_rise_m: 14.0,
+        height_min_m: 20.0,
+        height_max_m: 38.0,
+        radius_min_m: 12.0,
+        radius_max_m: 28.0,
+        speed_mps: 9.0,
+        flap_hz: 2.6,
+        wingspan_m: 0.9,
+    ),
+    glow: (
+        rate_per_s: 16.0,
+        radius_m: 22.0,
+        height_m: 1.8,
+        life_min_s: 3.0,
+        life_max_s: 6.0,
+        size_m: 0.13,
+        fireflies: [2.6, 3.2, 0.8],
+        spores: [0.5, 1.6, 3.0],
+        from_sun: 0.06,
+        full_sun: -0.1,
+    ),
+)

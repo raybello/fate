@@ -87,6 +87,23 @@ pub struct GraphicsPreset {
     /// Share of bushes drawn, 0 to 1 (they have no colliders).
     #[serde(default = "default_bush_density")]
     pub bush_density: f32,
+    /// How far the open world's roadside and landmark props are drawn, m
+    /// (FATE-128: pylons, signs, rails, outposts; and the power cables).
+    /// Never less than `foliage_distance_m`.
+    #[serde(default = "default_prop_distance")]
+    pub prop_distance_m: f32,
+    /// How much ambient life the client shows, 0 to 1 (FATE-128: dust,
+    /// leaves, birds and night glow, `data/ambient.ron`); 0 turns it off.
+    #[serde(default = "default_ambient_density")]
+    pub ambient_density: f32,
+}
+
+fn default_prop_distance() -> f32 {
+    420.0
+}
+
+fn default_ambient_density() -> f32 {
+    0.7
 }
 
 fn default_foliage_distance() -> f32 {

@@ -21,6 +21,7 @@
 //!
 //! See `docs/architecture/world.md`.
 
+pub mod ambient;
 pub mod bench;
 pub mod colliders;
 pub mod edit;
@@ -36,6 +37,7 @@ pub mod persist;
 pub mod prefab;
 pub mod residency;
 pub mod roads;
+pub mod roadside;
 pub mod sdf;
 pub mod serial;
 pub mod source;

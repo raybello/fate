@@ -1,0 +1,75 @@
+// Roadside and landmark props of the open world (FATE-128), placed along the
+// road network from the seed (crates/world/src/roadside.rs). They are foliage
+// species of kind Prop (data/foliage.ron: model, collider), so they collide,
+// stream and are dug away like rocks, the same on every machine and tier.
+// Only open worlds get them.
+//
+// - power: lines of `pylon` along the mission road from the town to the
+//   settlement (whose grid point they feed) and along each road from the
+//   settlement out to an outpost, which ends at a `terminal` (a grid point).
+//   A pylon every `spacing_m` along the road, `offset_m` to one side (the side
+//   drawn per line), none in a tunnel or on ground steeper than `max_slope`.
+//   `attach_across_m`, `attach_height_m`: where the cables hang on the pylon
+//   model (its arm tips), one wire each side per entry; `sag`: cable sag at
+//   mid-span per metre of span; `terminal_m`: how far from the outpost the
+//   terminal stands.
+// - rails: a `rail` run (4 m segments, `segment_m`) on the outside of a bend
+//   that turns more than `min_turn_deg` within `window_m`, `offset_m` from the
+//   centre line, and on any stretch with a fill drop of more than `drop_m`.
+// - signs: a `sign` `end_m` from each end of every road, and one in every
+//   `every_m` stretch beyond, on the right shoulder facing the traffic.
+// - wrecks: `per_km` per kilometre of road, `offset_m` from the centre line.
+// - fences: `per_km` runs of `fence` per kilometre of road through the plains,
+//   each `run_m` long, `offset_m` from the centre line.
+// - outposts: at each seeded point of interest, a `shack` and a `tower` with
+//   `chain` fence runs and `barrier`s at the road end; no trees within
+//   `clear_m` of it.
+(
+    version: 1,
+    power: (
+        pylon: "power_pylon",
+        terminal: "grid_pylon",
+        spacing_m: 58.0,
+        offset_m: 17.0,
+        max_slope: 0.55,
+        attach_across_m: [5.0, 4.4, 3.2],
+        attach_height_m: [8.7, 11.6, 14.0],
+        sag: 0.035,
+        terminal_m: 9.0,
+    ),
+    rails: (
+        rail: "guard_rail",
+        min_turn_deg: 45.0,
+        window_m: 48.0,
+        offset_m: 5.6,
+        segment_m: 4.0,
+        drop_m: 5.0,
+    ),
+    signs: (
+        sign: "road_sign",
+        end_m: 45.0,
+        every_m: 650.0,
+        offset_m: 5.8,
+    ),
+    wrecks: (
+        wreck: "wreck_roadside",
+        per_km: 1.4,
+        offset_min_m: 6.5,
+        offset_max_m: 10.0,
+    ),
+    fences: (
+        fence: "fence_wood",
+        per_km: 1.4,
+        run_min_m: 24.0,
+        run_max_m: 72.0,
+        offset_m: 10.5,
+        segment_m: 4.0,
+    ),
+    outposts: (
+        shack: "shack_abandoned",
+        tower: "outpost_tower",
+        chain: "yard_fence_chain",
+        barrier: "concrete_barrier",
+        clear_m: 26.0,
+    ),
+)

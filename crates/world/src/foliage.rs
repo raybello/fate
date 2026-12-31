@@ -18,6 +18,11 @@
 //!
 //! Trees and big rocks collide (a trunk capsule, a rock ball); bushes do
 //! not. Grass is the client's alone and is not placed here.
+//!
+//! A cell's instances end with the roadside props whose base is in it
+//! ([`crate::roadside`]): power pylons, guard rails, signs, wrecks, fences
+//! and outposts, placed along the roads from the seed. Plants and rocks keep
+//! clear of the ground those props stand on.
 
 use std::sync::OnceLock;
 
@@ -39,6 +44,10 @@ pub enum FoliageKind {
     Rock,
     /// Sways; no collider.
     Bush,
+    /// A roadside or landmark prop (FATE-128, [`crate::roadside`]): still,
+    /// with a box collider, never scattered (its `per_ha` is 0); placed
+    /// along the roads and drawn farther out than plants.
+    Prop,
 }
 
 /// A collider for a species, in its model's frame at scale 1.
@@ -250,8 +259,14 @@ pub fn scatter_cell(g: &Generator, p: &FoliageParams, cell: FoliageCell) -> Vec<
     let x0 = cx as f32 * p.cell_m;
     let z0 = cz as f32 * p.cell_m;
     let sea = g.params().sea_level_m;
+    let roadside = crate::roadside::layout(g);
     let mut out = Vec::new();
     for (si, s) in p.species.iter().enumerate() {
+        // Props are placed along the roads, not scattered (they come last in
+        // the file, so skipping them shifts no plant's draws).
+        if s.kind == FoliageKind::Prop {
+            continue;
+        }
         // Every species draws the same number of values per candidate, kept
         // or not, so one species' rules never shift another's draws.
         let centre = Vec2::new(x0 + p.cell_m * 0.5, z0 + p.cell_m * 0.5);
@@ -291,7 +306,8 @@ pub fn scatter_cell(g: &Generator, p: &FoliageParams, cell: FoliageCell) -> Vec<
             {
                 continue;
             }
-            if g.route_clearance(Vec2::new(x, z)) < p.route_clear_m {
+            if g.route_clearance(Vec2::new(x, z)) < p.route_clear_m || roadside.cleared(cell, x, z)
+            {
                 continue;
             }
             if roads
@@ -312,6 +328,11 @@ pub fn scatter_cell(g: &Generator, p: &FoliageParams, cell: FoliageCell) -> Vec<
                 scale: s.scale.0 + (s.scale.1 - s.scale.0) * k,
             });
         }
+    }
+    // The roadside props after the plants, so indices of plants stay as
+    // they were placed.
+    if let Some(props) = roadside.cells.get(&cell) {
+        out.extend_from_slice(props);
     }
     out
 }

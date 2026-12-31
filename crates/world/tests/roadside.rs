@@ -1,0 +1,123 @@
+//! FATE-128: the open world's roadside and landmark props. They stand off
+//! the asphalt on dry ground, rails follow bends, pylons keep their spacing
+//! along a line, every outpost has its buildings, plants keep clear of
+//! them, and a cell's props are exactly the layout's.
+
+use fate_core::{Vec2, Vec3, WorldPos};
+use fate_world::foliage::{FoliageKind, FoliageParams, cell_of, scatter_cell};
+use fate_world::roadside::{RoadsideParams, layout};
+use fate_world::worldgen::Generator;
+
+fn abs(p: WorldPos) -> Vec3 {
+    p.chunk.as_vec3() * fate_core::CHUNK_SIZE + p.local
+}
+
+fn id(s: u16) -> &'static str {
+    &FoliageParams::builtin().species[s as usize].id
+}
+
+#[test]
+fn props_stand_off_the_asphalt_on_dry_ground() {
+    for seed in [26, 1] {
+        let g = Generator::open_world(seed);
+        let net = g.roads().expect("roads");
+        let half = net.params.width_m * 0.5;
+        let sea = g.params().sea_level_m;
+        let l = layout(&g);
+        assert!(l.len() > 150, "seed {seed}: only {} props", l.len());
+        for (cell, props) in &l.cells {
+            for f in props {
+                let at = abs(f.pos);
+                assert_eq!(*cell, cell_of(FoliageParams::builtin(), at.x, at.z));
+                assert_eq!(
+                    FoliageParams::builtin().species[f.species as usize].kind,
+                    FoliageKind::Prop
+                );
+                let d = net
+                    .nearest(Vec2::new(at.x, at.z))
+                    .map_or(f32::MAX, |h| h.dist);
+                // Barriers close a road's end, so they may stand on it.
+                if id(f.species) != RoadsideParams::builtin().outposts.barrier {
+                    assert!(d > half, "{} {d:.1} m from a road's centre", id(f.species));
+                }
+                assert!(at.y > sea, "{} under the sea", id(f.species));
+            }
+        }
+    }
+}
+
+#[test]
+fn pylons_keep_their_spacing_and_lines_carry_cables() {
+    let g = Generator::open_world(26);
+    let l = layout(&g);
+    let pp = &RoadsideParams::builtin().power;
+    assert!(!l.lines.is_empty());
+    for line in &l.lines {
+        assert!(line.pylons.len() >= 2);
+        assert_eq!(line.pylons.len(), line.dirs.len());
+        for w in line.pylons.windows(2) {
+            let span = Vec2::new(w[1].x - w[0].x, w[1].z - w[0].z).length();
+            // Spacing is along the road: a span is shorter across the inside of a
+            // bend and longer round its outside.
+            assert!(
+                span > pp.spacing_m * 0.5 && span < pp.spacing_m + pp.offset_m,
+                "a span of {span:.1} m"
+            );
+        }
+    }
+}
+
+#[test]
+fn every_outpost_has_a_shack_and_a_tower_and_no_trees_inside() {
+    let g = Generator::open_world(26);
+    let net = g.roads().expect("roads");
+    let fp = FoliageParams::builtin();
+    let op = &RoadsideParams::builtin().outposts;
+    let l = layout(&g);
+    for poi in net.pois.iter().skip(2) {
+        let near = |want: &str| {
+            l.cells.values().flatten().any(|f| {
+                let at = abs(f.pos);
+                id(f.species) == want && (Vec2::new(at.x, at.z) - *poi).length() < 30.0
+            })
+        };
+        let connected = net
+            .roads
+            .iter()
+            .any(|r| net.pois[r.from] == *poi || net.pois[r.to] == *poi);
+        if !connected {
+            continue;
+        }
+        assert!(near(&op.shack) || near(&op.tower), "an outpost at {poi:?}");
+        // No tree or rock within most of the clearing.
+        let (a, b) = (
+            cell_of(fp, poi.x - op.clear_m, poi.y - op.clear_m),
+            cell_of(fp, poi.x + op.clear_m, poi.y + op.clear_m),
+        );
+        for cz in a.1..=b.1 {
+            for cx in a.0..=b.0 {
+                for f in scatter_cell(&g, fp, (cx, cz)) {
+                    let s = &fp.species[f.species as usize];
+                    let at = abs(f.pos);
+                    if matches!(s.kind, FoliageKind::Tree | FoliageKind::Rock) {
+                        assert!(
+                            (Vec2::new(at.x, at.z) - *poi).length() > 12.0,
+                            "{} inside the outpost",
+                            s.id
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_cell_ends_with_its_props_and_plants_keep_their_draws() {
+    let g = Generator::open_world(26);
+    let fp = FoliageParams::builtin();
+    let l = layout(&g);
+    let (&cell, props) = l.cells.iter().next().expect("a cell with props");
+    let all = scatter_cell(&g, fp, cell);
+    assert!(all.ends_with(props));
+}

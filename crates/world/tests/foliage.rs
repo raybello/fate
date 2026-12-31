@@ -38,6 +38,10 @@ fn foliage_follows_its_rules() {
     let mut kinds = [0usize; 3];
     for f in &all {
         let s = &p.species[f.species as usize];
+        // Roadside props follow their own rules (tests/roadside.rs).
+        if s.kind == FoliageKind::Prop {
+            continue;
+        }
         let at = abs(f.pos);
         let col = g.column(at.x, at.z);
         assert!(s.biomes.contains(&col.biome), "{} in {:?}", s.id, col.biome);
@@ -56,6 +60,7 @@ fn foliage_follows_its_rules() {
             FoliageKind::Tree => 0,
             FoliageKind::Rock => 1,
             FoliageKind::Bush => 2,
+            FoliageKind::Prop => unreachable!(),
         }] += 1;
     }
     assert!(
