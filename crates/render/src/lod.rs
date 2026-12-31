@@ -138,7 +138,8 @@ pub struct LodRange {
 /// How levels are picked this frame, the same for every draw.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct LodView {
-    /// The preset's `lod_distance_scale`.
+    /// The preset's `lod_distance_scale`, times the view's pixels per
+    /// metre over the reference view's.
     pub scale: f32,
     /// Distance at which 1 m covers `max_error_px` pixels, m: a level
     /// that strays by `e` metres draws only beyond `e` times this.
@@ -149,10 +150,16 @@ pub struct LodView {
 
 impl LodView {
     /// For a view `height_px` high with a vertical field of view `fov_y`.
+    /// The switch distances follow the mesh's size on screen: they are
+    /// `distance_m` at the reference view (`reference_px_per_m`, 1080
+    /// pixels and 60 degrees), and move in and out with the pixels a metre
+    /// covers, inside `screen_scale`. The preset's `scale` multiplies that.
     pub fn new(fov_y: f32, height_px: u32, scale: f32, t: &fate_core::lods::ModelLods) -> Self {
         let px_at_1m = height_px as f32 / (2.0 * (fov_y * 0.5).tan());
+        let (lo, hi) = t.screen_scale;
+        let screen = (px_at_1m / t.reference_px_per_m).clamp(lo, hi);
         Self {
-            scale,
+            scale: scale * screen,
             clear_m: px_at_1m / t.max_error_px,
             hysteresis: t.hysteresis,
         }
@@ -249,13 +256,44 @@ pub fn far_draws(near: u8, far: u8, distance: f32, v: &FarView) -> Vec<(u8, Dith
     vec![(far, Dither::Solid)]
 }
 
-/// The level each draw had last frame. A draw is known by its mesh and its
-/// turn among that mesh's draws this frame. When draws come and go, a turn
-/// may take over another's level; that only matters within the hysteresis
-/// band, where both levels look the same.
+/// A draw's level this frame, and the level it is fading from.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct Fade {
+    /// The level [`select`] picked.
+    pub level: u8,
+    /// While a switch fades (FATE-127): the level going out and how far
+    /// the fade is, 0 to 1.
+    pub from: Option<(u8, f32)>,
+}
+
+impl Fade {
+    /// The draws: the level alone, or across a switch the level going out
+    /// and the one coming in, dithered into each other as at a
+    /// structure's far switch ([`far_draws`]), so every pixel draws once.
+    pub fn draws(self) -> Vec<(u8, Dither)> {
+        match self.from {
+            Some((from, t)) => vec![(from, Dither::Out(t)), (self.level, Dither::In(t))],
+            None => vec![(self.level, Dither::Solid)],
+        }
+    }
+}
+
+/// One draw's memory: the level it switched to, the one before, and how
+/// far the fade between them is (1 when done).
+#[derive(Copy, Clone, Debug, PartialEq)]
+struct Slot {
+    level: u8,
+    from: u8,
+    t: f32,
+}
+
+/// The level each draw had last frame, and its fade. A draw is known by
+/// its mesh and its turn among that mesh's draws this frame. When draws
+/// come and go, a turn may take over another's level; that only matters
+/// within the hysteresis band, where both levels look the same.
 #[derive(Debug, Default)]
 pub struct LodMemory {
-    last: std::collections::HashMap<crate::MeshId, (usize, Vec<u8>)>,
+    last: std::collections::HashMap<crate::MeshId, (usize, Vec<Slot>)>,
 }
 
 impl LodMemory {
@@ -269,16 +307,44 @@ impl LodMemory {
     }
 
     /// The level of the next draw of `mesh`: `pick` maps last frame's to
-    /// this frame's.
-    pub fn next(&mut self, mesh: crate::MeshId, pick: impl FnOnce(u8) -> u8) -> u8 {
+    /// this frame's. A switch fades over `1 / step` frames (`step` is the
+    /// frame's time over `data/model_lods.ron` `fade_s`); a draw seen for
+    /// the first time starts at its level without one. A switch back
+    /// during a fade runs the same fade backwards, so nothing pops.
+    pub fn next(&mut self, mesh: crate::MeshId, step: f32, pick: impl FnOnce(u8) -> u8) -> Fade {
         let (turn, seen) = self.last.entry(mesh).or_default();
         if *turn == seen.len() {
-            seen.push(0);
+            let level = pick(0);
+            seen.push(Slot {
+                level,
+                from: level,
+                t: 1.0,
+            });
+            *turn += 1;
+            return Fade { level, from: None };
         }
-        let l = pick(seen[*turn]);
-        seen[*turn] = l;
+        let s = &mut seen[*turn];
         *turn += 1;
-        l
+        let level = pick(s.level);
+        if level != s.level {
+            let t = if level == s.from && s.t < 1.0 {
+                1.0 - s.t
+            } else {
+                0.0
+            };
+            *s = Slot {
+                level,
+                from: s.level,
+                t,
+            };
+        }
+        if s.t < 1.0 {
+            s.t = (s.t + step.max(0.0)).min(1.0);
+        }
+        Fade {
+            level,
+            from: (s.t < 1.0).then_some((s.from, s.t)),
+        }
     }
 }
 
@@ -428,17 +494,74 @@ mod tests {
     fn each_draw_of_a_mesh_remembers_its_own_level() {
         let mut m = LodMemory::default();
         let (a, b) = (crate::MeshId(1), crate::MeshId(2));
+        let at = |level| Fade { level, from: None };
         m.begin();
-        assert_eq!(m.next(a, |l| l + 1), 1);
-        assert_eq!(m.next(a, |l| l + 2), 2);
-        assert_eq!(m.next(b, |l| l), 0);
+        assert_eq!(m.next(a, 1.0, |l| l + 1), at(1), "first seen: no fade");
+        assert_eq!(m.next(a, 1.0, |l| l + 2), at(2));
+        assert_eq!(m.next(b, 1.0, |l| l), at(0));
         m.begin();
-        assert_eq!(m.next(a, |l| l), 1);
-        assert_eq!(m.next(a, |l| l), 2);
+        assert_eq!(m.next(a, 1.0, |l| l), at(1));
+        assert_eq!(m.next(a, 1.0, |l| l), at(2));
         // Not drawn for a frame: forgotten.
         m.begin();
         m.begin();
-        assert_eq!(m.next(a, |l| l), 0);
+        assert_eq!(m.next(a, 1.0, |l| l), at(0));
+    }
+
+    #[test]
+    fn a_switch_fades_and_a_switch_back_runs_the_fade_backwards() {
+        let mut m = LodMemory::default();
+        let a = crate::MeshId(1);
+        let frame = |m: &mut LodMemory, level: u8| {
+            m.begin();
+            m.next(a, 0.25, |_| level)
+        };
+        assert_eq!(frame(&mut m, 0).from, None);
+        assert_eq!(frame(&mut m, 1).from, Some((0, 0.25)));
+        assert_eq!(frame(&mut m, 1).from, Some((0, 0.5)));
+        // Back to 0 halfway: from 1 at the same mix, so no pixel jumps.
+        assert_eq!(frame(&mut m, 0).from, Some((1, 0.75)));
+        assert_eq!(
+            frame(&mut m, 0),
+            Fade {
+                level: 0,
+                from: None
+            }
+        );
+        // A fade draws both levels on complementary pixels.
+        let f = Fade {
+            level: 2,
+            from: Some((1, 0.4)),
+        };
+        assert_eq!(f.draws(), vec![(1, Dither::Out(0.4)), (2, Dither::In(0.4))]);
+        assert_eq!(
+            Fade {
+                level: 2,
+                from: None
+            }
+            .draws(),
+            vec![(2, Dither::Solid)]
+        );
+        // No fade time: switches at once.
+        m.begin();
+        assert_eq!(m.next(a, f32::INFINITY, |_| 3).from, None);
+    }
+
+    #[test]
+    fn switch_distances_follow_the_size_on_screen() {
+        let t = fate_core::lods::ModelLods::builtin();
+        let fov = 60f32.to_radians();
+        let reference = LodView::new(fov, 1080, 1.0, t);
+        assert!((reference.scale - 1.0).abs() < 0.01, "{}", reference.scale);
+        // Half the pixels: meshes are half the size on screen, so they
+        // switch at half the distance; a wider view likewise.
+        let small = LodView::new(fov, 720, 1.0, t);
+        assert!((small.scale - 720.0 / 1080.0).abs() < 0.01);
+        let wide = LodView::new(90f32.to_radians(), 1080, 1.0, t);
+        assert!(wide.scale < reference.scale);
+        // Inside `screen_scale`, times the preset's.
+        let tiny = LodView::new(fov, 100, 1.5, t);
+        assert!((tiny.scale - 1.5 * t.screen_scale.0).abs() < 1e-5);
     }
 
     #[test]

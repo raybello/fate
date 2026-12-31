@@ -53,10 +53,20 @@ pub const SCENES: &[(&str, &str, Option<u32>)] = &[
     ("ford", "world.ford", Some(1800)),
     // The open world: shaped hills, valleys and mesas (FATE-128).
     ("sandbox", "world.sandbox", Some(1800)),
-    // Scrapyard Brawl with its bots (FATE-160 measured the weather's cost
-    // against it).
-    ("brawl", "activity.scrapyard_brawl", Some(1800)),
+    // The same at midnight, its clock stopped: lamps and night glow
+    // (FATE-127's LOD timings).
+    ("night", "world.sandbox", Some(1800)),
+    // Scrapyard Brawl, 12 bots in the yard (FATE-62).
+    ("brawl", "test.brawl.bots12", Some(1800)),
 ];
+
+/// The lighting clock a scene runs on, if not its scenario's.
+fn scene_time(name: &str) -> Option<fate_render::day_night::TimeOption> {
+    match name {
+        "night" => fate_render::day_night::TimeOption::parse("0"),
+        _ => None,
+    }
+}
 
 /// The longest a mission autoplay runs.
 const MISSION_CAP: u32 = 30_000;
@@ -301,6 +311,9 @@ fn capture(
     r.set_model_lods(model_lods);
     let load = Instant::now();
     let mut d = Demo::new(&mut r, scene, 1).map_err(anyhow::Error::msg)?;
+    if let Some(t) = scene_time(name) {
+        d.set_time(t);
+    }
     let load_ms = load.elapsed().as_secs_f64() * 1e3;
     let mission = frames.is_none();
     let cap = frames.unwrap_or(MISSION_CAP);

@@ -68,6 +68,11 @@ struct Cli {
     /// Run as fast as possible instead of at 60 Hz.
     #[arg(long)]
     unpaced: bool,
+    /// When a bot match closes, start the next one in the same process
+    /// (seed + 1, + 2, ...) until --ticks have run: the soak of an activity
+    /// whose match ends sooner (FATE-67 row 8).
+    #[arg(long, requires = "ticks", conflicts_with_all = ["listen", "match_id", "record", "tick_log", "metrics"])]
+    rematch: bool,
     /// Write every tick's wall and CPU time in ms and its boosted vehicles.
     #[arg(long, value_name = "FILE")]
     tick_log: Option<PathBuf>,
@@ -116,6 +121,9 @@ struct Report {
     phase: String,
     scores: Vec<f32>,
     aim_snaps: u64,
+    /// Matches played, one after another with --rematch; the phase, scores,
+    /// standings and parts are the last one's, the tick times all of them.
+    matches: u32,
     players: usize,
     bots: usize,
     ticks: u64,
@@ -242,30 +250,46 @@ fn run(cli: &Cli) -> Result<()> {
         (None, Some(_)) => 0,
         (None, None) => players,
     };
-    // A scene whose bots read the world lends them to the link.
-    let live = server
-        .host()
-        .app
-        .world
-        .get_resource::<activity::BotInputs>()
-        .cloned();
     let loss = cli.loss_pct / 100.0;
-    let mut link = match live {
-        Some(live) => BotLink::live(&def.scenario, live, bots, loss, cli.seed),
-        None => BotLink::new(&def.scenario, bots, loss, cli.seed),
-    }
-    .context("no such activity")?;
-    let ticks_dropped = if cli.unpaced {
-        for _ in 0..ticks {
-            if server.closed() {
-                break;
+    let mut link = bot_link(&server, &def.scenario, bots, loss, cli.seed)?;
+    // The matches before this one, with --rematch.
+    let mut past = clock::TickTimes::default();
+    let mut matches = 1u32;
+    let mut ticks_dropped = 0;
+    loop {
+        let left = ticks.saturating_sub(u32::try_from(past.count() + server.times.count())?);
+        ticks_dropped += if cli.unpaced {
+            for _ in 0..left {
+                if server.closed() {
+                    break;
+                }
+                server.poll_tick(&mut link);
             }
-            server.poll_tick(&mut link);
+            0
+        } else {
+            clock::run_realtime(&mut server, &mut link, left)
+        };
+        if !(cli.rematch
+            && server.closed()
+            && past.count() + server.times.count() < u64::from(ticks))
+        {
+            break;
         }
-        0
-    } else {
-        clock::run_realtime(&mut server, &mut link, ticks)
-    };
+        past.merge(&server.times);
+        let seed = cli.seed + u64::from(matches);
+        matches += 1;
+        tracing::info!(
+            matches,
+            seed,
+            ticks = past.count(),
+            "match closed: the next one starts"
+        );
+        server = ActivityServer::new(&cli.activity, seed).map_err(|e| anyhow!(e))?;
+        if let Some(n) = cli.players {
+            server.expect_players(n);
+        }
+        link = bot_link(&server, &def.scenario, bots, loss, seed)?;
+    }
     let parts: Vec<PartState> = link
         .last
         .iter()
@@ -277,13 +301,15 @@ fn run(cli: &Cli) -> Result<()> {
         .flatten()
         .collect();
     let round = |x: f64| (x * 100.0).round() / 100.0;
-    let t = &server.times;
+    past.merge(&server.times);
+    let t = &past;
     let report = Report {
         activity: cli.activity.clone(),
         seed: cli.seed,
         phase: format!("{:?}", server.phase()),
         scores: server.scores(),
         aim_snaps: server.aim_snaps(),
+        matches,
         players,
         bots,
         ticks: t.count(),
@@ -334,6 +360,28 @@ fn run(cli: &Cli) -> Result<()> {
     (report.replay_bytes, report.replay_upload) = record(cli, server)?;
     println!("{}", serde_json::to_string_pretty(&report)?);
     Ok(())
+}
+
+/// The bots' link for a server: a scene whose bots read the world lends
+/// them to it.
+fn bot_link(
+    server: &ActivityServer,
+    scenario: &str,
+    bots: usize,
+    loss: f32,
+    seed: u64,
+) -> Result<BotLink> {
+    let live = server
+        .host()
+        .app
+        .world
+        .get_resource::<activity::BotInputs>()
+        .cloned();
+    match live {
+        Some(live) => BotLink::live(scenario, live, bots, loss, seed),
+        None => BotLink::new(scenario, bots, loss, seed),
+    }
+    .context("no such activity")
 }
 
 /// Writes the tick times to `--tick-log` and the match to `--record`, if
