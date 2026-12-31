@@ -1,0 +1,14 @@
+// Scrapyard Brawl prop (FATE-62): A single crushed car shell. The model is
+// assets/props/yard_shell_single/yard_shell_single.glb (Codex/GenCraft + TRELLIS.2, fitted to the Brawl
+// map's footprint, origin at ground centre); these boxes are its collision,
+// inside the footprint, the cover a vehicle hides behind.
+(
+    version: 1,
+    id: "yard.shell_single",
+    mesh: "assets/props/yard_shell_single/yard_shell_single.glb#yard_shell_single",
+    model: Some(("assets/props/yard_shell_single/yard_shell_single.glb", "yard_shell_single")),
+    salvage: None,
+    pieces: [
+        (name: "shell", half: (2.5, 0.55, 1.1), offset: (0, 0.55, 0), mass: 5000.0, break_impulse: None, colour: (0.3, 0.38, 0.55)),
+    ],
+)
