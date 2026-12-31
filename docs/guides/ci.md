@@ -209,12 +209,12 @@ change before the FATE-159 workflow was on `main` without moving the old workflo
 | Variable | Value (set in FATE-159) | Effect |
 | --- | --- | --- |
 | `USE_RBPC` | `"true"` | RBPC takes the jobs in `RBPC_JOBS`; anything else is its kill switch |
-| `RBPC_JOBS` | `"lint,soak,shard,physics-bench,wasm-threads"` (comma-separated, no spaces; was `"lint,soak"`, then `"lint,soak,shard"`); FATE-159 part 2 proposes adding `docs` | The keys that may go to RBPC |
+| `RBPC_JOBS` | `"lint,soak,shard,physics-bench,wasm-threads,docs"` (comma-separated, no spaces; was `"lint,soak"`, then `"lint,soak,shard"`; `docs` added with FATE-159 part 2) | The keys that may go to RBPC |
 | `RBPC_SLOTS` | `"4"` (was `"2"`; 4 since `rbpc-wsl-3` and `-4`) | RBPC's runner count, for the dispatcher, when it cannot list the runners |
 | `USE_MAC` | `"true"` | The Mac pool takes the jobs in `MAC_JOBS`; anything else is its kill switch |
 | `MAC_JOBS` | `"native-macos,shard,physics-bench,docs"` (`wasm-threads` left on 30 December 2026; see the dispatcher's costs above) | The keys that may go to the Macs |
 | `MAC_SLOTS` | `"3"` (new) | The Macs' runner count, for the dispatcher, when it cannot list the runners |
-| `RUNNERS_TOKEN` (a secret, optional; FATE-159 part 2) | a fine-grained token for this repository with Administration: read | The dispatcher counts each pool's online runners itself, so a new runner needs no `*_SLOTS` change |
+| `RUNNERS_TOKEN` (a secret, optional; FATE-159 part 2) | not set (the owner would create it): a fine-grained token for this repository with Administration: read | When set, the dispatcher counts each pool's online runners itself, so a new runner needs no `*_SLOTS` change; unset, `RBPC_SLOTS` and `MAC_SLOTS` are the counts |
 
 A key in both lists tries RBPC first. A routed job's `runs-on`, `lint` here:
 
