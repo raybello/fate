@@ -269,6 +269,73 @@ on its handbrake, and pushes it for 20 s), in simulated time at a 17 ms RTT:
 0.054 m)` and `near 1` for slot 1. All corrections now fall in the impact: 5 to 10 cm, as each
 side meets the other's unknown input (the client steps the other vehicle on the hold input).
 
+#### The stand-in at a 2 cm threshold
+
+A frozen remote vehicle is one chassis body carrying its parts' colliders, with no tyres. At
+`position_m: 0.02` (the threshold the server-knock case below wants) that one-body stand-in was not
+close enough, so the stand-in now does two things in `NetPlay::pose_near`:
+
+- **Kinematic while it closes on the own vehicle** (faster than 0.05 m/s towards it): the step
+  moves it from the server's pose at the tick to the server's pose at the next tick, pushing as
+  hard as that takes. As a dynamic body it slowed in the contact and pushed less than the real
+  vehicle does with its tyres behind it.
+- **Otherwise dynamic, with a drive force**: what its tyres and the ground give it on the
+  server, learned each tick, $F_{k+1} = F_k + g\,m\,(v_\text{server} - v_\text{end of step})/\Delta t$
+  with $g = 0.5$ and $|F| \le 40\,m$ N. Standing still, it settles at its weight,
+  $F \approx m\,g_0$: for the 1,561 kg pickup, 15 kN up (measured 14.9 to 15.1 kN).
+
+`touching_vehicles_need_few_corrections`, corrections a minute in the push after the impact:
+
+| `position_m` | Stand-in | Slot 0 (pushed) | Slot 1 (pushing) |
+| --- | --- | --- | --- |
+| 0.05 | dynamic | 0 | 0 |
+| 0.02 | dynamic | 449 | (not reached: slot 0 fails first) |
+| 0.02 | kinematic always | 0 | 449 |
+| 0.02 | kinematic while closing | 0 | 168 |
+| 0.02 | kinematic while closing, drive otherwise (this branch) | **0** | **127** |
+| 0.05 | kinematic while closing, drive otherwise | 0 | 0 |
+| 0.02, and 0.05 while touching (`position_touching_m`, shipped) | kinematic while closing, drive otherwise | **0** | **0** |
+
+**The pushing side at 2 cm.** Its corrections came every 28 ticks at the same 2.09 cm and 0.7°,
+and a re-run from the server's state came back to them at once: a standing offset, not a drift.
+The pushing vehicle rests 2 cm off where it rests on the server, most likely because the pushed
+vehicle's parts give on their joints there, which a rigid one-body stand-in cannot do, and the
+snapshots carry no part poses. So the own state is compared at `position_touching_m` (5 cm)
+while any stand-in is posed (within `contact_radius_m`, released at 1.5 radii), and at
+`position_m` (2 cm) otherwise. The later fix is to replicate the part poses of a vehicle in
+contact, so the stand-in gives as the real one does and one threshold serves both.
+
+#### A knock the client cannot predict
+
+`server_only_knocks_are_reconciled_within_the_budget` knocks the server's pickup sideways at
+1.5 m/s three times, at 100 ms RTT and 2 % loss. The gate (07b, row 5) allows 10 cm of drawn
+error. The largest drawn error is the same before and after smoothing: it is prediction error
+from before the correction arrives, so blending a correction over more frames cannot lower it.
+What sets it is how soon the client learns of the knock: the wait for an own state, the 50 ms
+one way, and the client's lead.
+
+Two changes bring that in, both numbers in `data/`:
+
+- **An own state early after a hit** (`own_state_jolt_mps: 0.3`, `data/net.ron`): when the own
+  chassis's velocity changes by more than 0.3 m/s between two snapshots, its player gets an
+  OwnVehicleState with that snapshot instead of at the next 4-tick slot. The slalom changes it
+  by at most 0.198 m/s per snapshot; the knocks show as 0.38 to 0.56 m/s (the chassis shares
+  the impulse with its parts). It costs one extra own state per hit.
+- **Velocity in the comparison** (`velocity_mps: 0.3`, `data/prediction.ron`): one tick after
+  the knock the position is still under 2 cm off, so the early own state alone corrected
+  nothing; its velocity is off by about 0.4 m/s. Not compared while touching.
+
+| | Knock 0 | Knock 1 | Knock 2 | Max | Margin to 10 cm | Corrections |
+| --- | --- | --- | --- | --- | --- | --- |
+| `position_m` 0.05 (#255) | | | | 14.4 cm | −4.4 cm | 4 |
+| `position_m` 0.02 | 8.46 cm | 10.15 cm | 7.86 cm | 10.15 cm | −0.15 cm | 3 |
+| own state every 2 ticks (tried, not shipped) | 7.94 cm | 9.40 cm | 7.86 cm | 9.40 cm | 0.60 cm | 3 |
+| early own state alone | 7.94 cm | 10.15 cm | 7.86 cm | 10.15 cm | −0.15 cm | 3 |
+| **early own state and velocity (shipped)** | **6.83 cm** | **7.87 cm** | **6.92 cm** | **7.87 cm** | **2.13 cm** | 3 |
+
+The peaks now come 133 to 150 ms after each knock instead of 183 ms. Mean drawn error over the
+600 ticks: 0.25 cm.
+
 Tried and dropped, in wall-time runs (none moved the numbers beyond run-to-run noise):
 - **Re-running when a snapshot shows a nearby vehicle off its pose** (1 cm, then 2 mm): 1 to 35
   extra re-runs, the same corrections.
@@ -280,8 +347,9 @@ Tried and dropped, in wall-time runs (none moved the numbers beyond run-to-run n
 !!! warning "Differences from Plane (FATE-57)"
     - **Nearby vehicles are posed on the server's path at the predicted tick, not as kinematic
       bodies on their interpolated paths.** The interpolated path is the past, which is what
-      made the contacts wrong. `fate-sim` cannot switch a body to kinematic at run time, so the
-      vehicle stays dynamic and is set again every tick, with its velocities.
+      made the contacts wrong. The stand-in is kinematic only while it drives into the own
+      vehicle; otherwise it is dynamic, set again every tick with its velocities, and driven by
+      a learned force for its tyres (see [above](#the-stand-in-at-a-2-cm-threshold)).
     - **The target of fewer than 5 corrections a minute holds while touching (0 a minute in a
       20 s push). A first contact still costs 2 to 5 corrections in its first 2.5 s.**
     - **No correction blend.** Corrections were already drawn smoothed (see

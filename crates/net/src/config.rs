@@ -135,6 +135,11 @@ pub struct NetConfig {
     pub snapshot_every_ticks: u32,
     /// Ticks between OwnVehicleState messages.
     pub own_state_every_ticks: u32,
+    /// A chassis whose velocity changes by more than this between two
+    /// snapshots, m/s, took a hit from outside (a round, a ram, a blast):
+    /// its player gets an OwnVehicleState with the next snapshot instead of
+    /// at the next slot (FATE-57).
+    pub own_state_jolt_mps: f32,
     /// Sent snapshots kept per client.
     pub baseline_ring: usize,
     /// Without an ack this recent, send a full snapshot.
@@ -172,6 +177,14 @@ pub const MAX_WHEELS: usize = 10;
 pub const MAX_VITAL: usize = 8;
 
 impl NetConfig {
+    /// Whether a snapshot at `tick` carries an OwnVehicleState: at every
+    /// `own_state_every_ticks`, and early when the chassis velocity went
+    /// from `before` (the last snapshot's) to `now` with a jolt.
+    pub fn own_state_due(&self, tick: u32, before: Option<glam::Vec3>, now: glam::Vec3) -> bool {
+        tick.is_multiple_of(self.own_state_every_ticks)
+            || before.is_some_and(|b| (now - b).length() > self.own_state_jolt_mps)
+    }
+
     /// Parses and checks a config.
     pub fn from_ron(text: &str) -> Result<Self, String> {
         let c: Self = ron::from_str(text).map_err(|e| e.to_string())?;
