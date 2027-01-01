@@ -5,7 +5,7 @@
 #   tools/dev/spacetime.sh up       start a local server; publish the dev build and the production build
 #   tools/dev/spacetime.sh test     run the fate-meta-spacetime tests against it
 #   tools/dev/spacetime.sh bindings regenerate crates/meta-spacetime/src/module_bindings
-#   tools/dev/spacetime.sh allow-issuer <url>
+#   tools/dev/spacetime.sh allow-issuer <url> [audience...]
 #                                   allow an identity provider's tokens on the dev database
 #                                   (FATE-99; the publisher's call)
 #   tools/dev/spacetime.sh match-loop
@@ -182,8 +182,14 @@ case "${1:-}" in
     cli generate -l rust -o "$ROOT/crates/meta-spacetime/src/module_bindings" -b "$DEV_WASM" -y --no-config
     (cd "$ROOT" && cargo fmt -p fate-meta-spacetime) ;;
   allow-issuer)
-    [ -n "${2:-}" ] || { echo "usage: $0 allow-issuer <issuer url>" >&2; exit 2; }
-    cli call -s fatelocal -y "$DB" allow_issuer "\"$2\"" true ;;
+    # The issuer, and each audience its tokens may have (FATE-99): the dev
+    # provider's is `fate`.
+    [ -n "${2:-}" ] || { echo "usage: $0 allow-issuer <issuer url> [audience...]" >&2; exit 2; }
+    iss=$2; shift 2
+    cli call -s fatelocal -y "$DB" allow_issuer "\"$iss\"" true
+    for aud in "${@:-fate}"; do
+      cli call -s fatelocal -y "$DB" allow_issuer "\"$iss\\n$aud\"" true
+    done ;;
   down)
     if [ -f "$STATE/server.pid" ]; then kill "$(cat "$STATE/server.pid")" 2>/dev/null || true; rm -f "$STATE/server.pid"; fi ;;
   *) sed -n 2,22p "$0"; exit 1 ;;

@@ -97,6 +97,24 @@ struct Species {
     sway_m: f32,
     #[serde(default)]
     group: Option<(String, u8, u8)>,
+    #[serde(default)]
+    min_slope: f32,
+    #[serde(default)]
+    face_downhill: bool,
+    #[serde(default)]
+    sink_m: f32,
+    #[serde(default)]
+    satellites: Option<Satellites>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Satellites {
+    species: String,
+    count_min: u8,
+    count_max: u8,
+    radius_m: f32,
+    downhill_m: f32,
 }
 
 /// The struct type at each path of `data/worldgen.ron`.
@@ -328,9 +346,16 @@ fn main() {
             None => "None".to_string(),
             Some((n, b, c)) => format!("Some(({n:?}.to_string(), {b}, {c}))"),
         };
+        let satellites = match &s.satellites {
+            None => "None".to_string(),
+            Some(t) => format!(
+                "Some(Satellites {{ species: {:?}.to_string(), count_min: {}, count_max: {}, radius_m: {:?}, downhill_m: {:?} }})",
+                t.species, t.count_min, t.count_max, t.radius_m, t.downhill_m
+            ),
+        };
         let _ = write!(
             o,
-            "FoliageSpecies {{ id: {:?}.to_string(), model: ({:?}.to_string(), {:?}.to_string()), kind: FoliageKind::{:?}, biomes: vec![{}], per_ha: {:?}, forest: {:?}, scale: {:?}, max_slope: {:?}, road_clear_m: {:?}, collider: {}, sway_m: {:?}, group: {} }},",
+            "FoliageSpecies {{ id: {:?}.to_string(), model: ({:?}.to_string(), {:?}.to_string()), kind: FoliageKind::{:?}, biomes: vec![{}], per_ha: {:?}, forest: {:?}, scale: {:?}, max_slope: {:?}, road_clear_m: {:?}, collider: {}, sway_m: {:?}, group: {}, min_slope: {:?}, face_downhill: {}, sink_m: {:?}, satellites: {} }},",
             s.id,
             s.model.0,
             s.model.1,
@@ -343,7 +368,11 @@ fn main() {
             s.road_clear_m,
             collider,
             s.sway_m,
-            group
+            group,
+            s.min_slope,
+            s.face_downhill,
+            s.sink_m,
+            satellites
         );
     }
     o.push_str("] }");

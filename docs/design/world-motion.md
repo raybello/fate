@@ -22,7 +22,7 @@ moves, and two clients may see a gust at different moments.
 its mean speed and its gust strength (`fate_render::wind::Wind`). The game
 sets it with `Renderer::set_wind`, from the weather state once that lands
 (`Wind::along` takes the weather's ground-plane direction); until then
-`data/wind.ron`'s default blows. The wind goes to the shaders in three
+`WindParams::BUILTIN`'s default blows. The wind goes to the shaders in three
 `vec4`s, in the scene globals and in each shadow cascade's uniform, so a
 tree's shadow sways with the tree.
 
@@ -59,7 +59,10 @@ small to flutter; they wave.
 so a far tree sways with the near ones. They are not drawn yet; the LOD
 chains work wires them.
 
-### Parameters (`data/wind.ron`)
+### Parameters (`WindParams::BUILTIN`, `crates/render/src/wind.rs`)
+
+A Rust constant rather than a `data/*.ron` file: parsing a table would
+put its deserialiser in the web build, which sits at its size budget.
 
 | Field | Value | Meaning |
 | --- | --- | --- |
