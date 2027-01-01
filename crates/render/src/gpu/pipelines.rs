@@ -6,43 +6,31 @@ use super::{DEPTH, LDR, SHADOW, TerrainVertex, Vertex, WaterVertex};
 use crate::particles::ParticleRaw;
 use crate::{InstanceRaw, RectRaw, TerrainInstanceRaw, TreadInstanceRaw};
 
-pub(super) const COMMON: &str = include_str!("../shaders/common.wgsl");
+pub(super) const COMMON: &str = shader!("common.wgsl");
 /// The wind field (FATE-128 motion), for the lit and shadow shaders.
-pub(super) const WIND: &str = include_str!("../shaders/wind.wgsl");
-pub(super) const FULLSCREEN: &str = include_str!("../shaders/fullscreen.wgsl");
-pub(super) const POST_PRELUDE: &str = include_str!("../shaders/post_prelude.wgsl");
+pub(super) const WIND: &str = shader!("wind.wgsl");
+pub(super) const FULLSCREEN: &str = shader!("fullscreen.wgsl");
+pub(super) const POST_PRELUDE: &str = shader!("post_prelude.wgsl");
 
 /// Every shader as compiled: (label, source with its prelude).
 pub(crate) fn sources() -> Vec<(&'static str, String)> {
     let scene = |s: &str| format!("{COMMON}\n{s}");
     let full = |s: &str| format!("{FULLSCREEN}\n{s}");
     vec![
-        (
-            "lit",
-            scene(&format!("{WIND}\n{}", include_str!("../shaders/lit.wgsl"))),
-        ),
-        ("terrain", scene(include_str!("../shaders/terrain.wgsl"))),
-        ("sky", scene(include_str!("../shaders/sky.wgsl"))),
-        ("water", scene(include_str!("../shaders/water.wgsl"))),
-        (
-            "particles",
-            scene(include_str!("../shaders/particles.wgsl")),
-        ),
-        ("overlay", scene(include_str!("../shaders/overlay.wgsl"))),
-        (
-            "shadow",
-            format!("{WIND}\n{}", include_str!("../shaders/shadow.wgsl")),
-        ),
-        ("bloom", full(include_str!("../shaders/bloom.wgsl"))),
-        ("dof", full(include_str!("../shaders/dof.wgsl"))),
-        (
-            "volumetric",
-            scene(include_str!("../shaders/volumetric.wgsl")),
-        ),
-        ("exposure", full(include_str!("../shaders/exposure.wgsl"))),
-        ("tonemap", full(include_str!("../shaders/tonemap.wgsl"))),
-        ("present", full(include_str!("../shaders/present.wgsl"))),
-        ("ui", include_str!("../shaders/ui.wgsl").to_string()),
+        ("lit", scene(&format!("{WIND}\n{}", shader!("lit.wgsl")))),
+        ("terrain", scene(shader!("terrain.wgsl"))),
+        ("sky", scene(shader!("sky.wgsl"))),
+        ("water", scene(shader!("water.wgsl"))),
+        ("particles", scene(shader!("particles.wgsl"))),
+        ("overlay", scene(shader!("overlay.wgsl"))),
+        ("shadow", format!("{WIND}\n{}", shader!("shadow.wgsl"))),
+        ("bloom", full(shader!("bloom.wgsl"))),
+        ("dof", full(shader!("dof.wgsl"))),
+        ("volumetric", scene(shader!("volumetric.wgsl"))),
+        ("exposure", full(shader!("exposure.wgsl"))),
+        ("tonemap", full(shader!("tonemap.wgsl"))),
+        ("present", full(shader!("present.wgsl"))),
+        ("ui", shader!("ui.wgsl").to_string()),
     ]
 }
 

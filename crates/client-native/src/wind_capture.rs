@@ -3,7 +3,7 @@
 //!
 //! - `wind-<calm|breeze|gale>.gif` (480 × 270, 15 fps, 3 s): the plains
 //!   roadside with the most trees, from the road, in no wind, the default
-//!   breeze (`data/wind.ron`) and a 16 m/s gale with strong gusts;
+//!   breeze (`WindParams::BUILTIN`) and a 16 m/s gale with strong gusts;
 //! - `wind-grass-<breeze|gale>.gif`: low over the grass beside the road;
 //! - `wind-<calm|breeze|gale>.png` (1280 × 720): a still of each.
 //!
