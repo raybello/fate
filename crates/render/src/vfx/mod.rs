@@ -17,6 +17,14 @@
 //! Every particle is computed by the vertex shader from its seed, so the
 //! same path runs on WebGPU, native and WebGL2, with no per-particle CPU work.
 
+/// `src/vfx/<path>` (a ported shader) as built by `build.rs`: without line
+/// indentation on wasm32, comments and notices kept.
+macro_rules! vfx_wgsl {
+    ($path:literal) => {
+        include_str!(concat!(env!("OUT_DIR"), "/vfx/", $path))
+    };
+}
+
 pub mod crimson;
 pub mod impact;
 pub mod meteor;

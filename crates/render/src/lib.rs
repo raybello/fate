@@ -866,6 +866,29 @@ mod shader_tests {
         }
     }
 
+    /// The web build's shaders (`build.rs`): the engine's without comments,
+    /// the ported ones without indentation.
+    #[test]
+    fn every_stripped_shader_validates_and_translates_to_webgl2() {
+        for (label, src) in &crate::gpu::shader_sources() {
+            let stripped = crate::gpu::wgsl_strip::strip(src);
+            assert!(!stripped.contains("//"), "{label}");
+            check(label, &stripped);
+        }
+        let s = crate::gpu::wgsl_strip::strip("a /* b /* c */ d */b // e\n  f\n\n");
+        assert_eq!(s, "a  b\nf\n");
+        let trim = crate::gpu::wgsl_strip::trim_lines;
+        for src in crate::vfx::ported::PORTED {
+            for (k, (vs, fs)) in src.shaders.iter().enumerate() {
+                check(&format!("{}/{k}.vert", src.id), &trim(vs));
+                check(&format!("{}/{k}.frag", src.id), &trim(fs));
+            }
+        }
+        for (k, fs) in crate::vfx::impact::SHADERS.iter().enumerate() {
+            check(&format!("impact-frame/{k}"), &trim(fs));
+        }
+    }
+
     #[test]
     fn every_ported_vfx_shader_validates_and_translates_to_webgl2() {
         for src in crate::vfx::ported::PORTED {

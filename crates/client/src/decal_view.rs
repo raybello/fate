@@ -85,9 +85,13 @@ impl DecalView {
         // The cells whose nearest point is within reach, nearest first.
         let (cx, cz) = cell_of(p, at.x, at.z);
         let reach = (far / p.cell_m).ceil() as i32 + 1;
-        let mut cells: Vec<(f32, (i32, i32))> = Vec::new();
-        for dz in -reach..=reach {
-            for dx in -reach..=reach {
+        // Found in (x, z) order; sorted by distance, then that order, as one
+        // u64 key (a distance's bits order like the distance: it is not
+        // negative), so the web build reuses the `u64` sort it already has.
+        let mut cells: Vec<(i32, i32)> = Vec::new();
+        let mut order: Vec<u64> = Vec::new();
+        for dx in -reach..=reach {
+            for dz in -reach..=reach {
                 let c = (cx + dx, cz + dz);
                 if !l.cells.contains_key(&c) {
                     continue;
@@ -97,13 +101,14 @@ impl DecalView {
                 let nz = at.z.clamp(lo.1, lo.1 + p.cell_m) - at.z;
                 let d = (nx * nx + nz * nz).sqrt();
                 if d <= far {
-                    cells.push((d, c));
+                    order.push(u64::from(d.to_bits()) << 32 | cells.len() as u64);
+                    cells.push(c);
                 }
             }
         }
-        cells.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        order.sort();
         let local = |v: Vec3| origin.to_local(WorldPos::new(I64Vec3::ZERO, v));
-        'cells: for (_, c) in cells {
+        'cells: for c in order.iter().map(|k| cells[(*k as u32) as usize]) {
             self.cells += 1;
             for d in &l.cells[&c] {
                 if self.draws.len() >= budget {

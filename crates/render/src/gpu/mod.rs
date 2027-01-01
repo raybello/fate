@@ -2,11 +2,20 @@
 //! graph (shadow cascades, the HDR scene pass, bloom, tone mapping, the post
 //! slot, presentation and the overlay).
 
+/// `src/shaders/<name>` as built by `build.rs`: without comments on wasm32.
+macro_rules! shader {
+    ($name:literal) => {
+        include_str!(concat!(env!("OUT_DIR"), "/shaders/", $name))
+    };
+}
+
 mod frame;
 mod pipelines;
 mod timer;
 mod ui;
 mod vfx;
+#[cfg(test)]
+pub(crate) mod wgsl_strip;
 
 /// The dent uniform: one header vec4, then every dent slot's vec4s.
 /// The frame uniform at group 2: two header rows (dent settings, the

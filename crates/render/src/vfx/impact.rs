@@ -426,9 +426,9 @@ pub static LAYOUT: std::sync::LazyLock<BlockLayout> = std::sync::LazyLock::new(|
 
 /// The ported fragment shaders: brush, clean, terminal.
 pub const SHADERS: [&str; 3] = [
-    include_str!("ported_post/impact-frame/brush.frag.wgsl"),
-    include_str!("ported_post/impact-frame/clean.frag.wgsl"),
-    include_str!("ported_post/impact-frame/terminal.frag.wgsl"),
+    vfx_wgsl!("ported_post/impact-frame/brush.frag.wgsl"),
+    vfx_wgsl!("ported_post/impact-frame/clean.frag.wgsl"),
+    vfx_wgsl!("ported_post/impact-frame/terminal.frag.wgsl"),
 ];
 
 /// The full-screen vertex stage for the passes: three.js-style uv (y up).
