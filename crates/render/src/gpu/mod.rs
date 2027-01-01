@@ -94,6 +94,20 @@ struct Globals {
     cut: [[f32; 4]; 2],
     /// Weather (FATE-160): wetness, puddle share, rain, unused.
     weather: [f32; 4],
+    /// Per cascade, the share of the shadow map's side it draws into
+    /// (FATE-128 noon perf: the farthest one may use less).
+    shadow_scale: [f32; 4],
+}
+
+/// The farthest cascade's map as last drawn (FATE-128 noon perf), reused
+/// for up to `shadow_far_every` frames while it still covers the view.
+#[derive(Copy, Clone, Debug)]
+struct FarShadow {
+    cascade: crate::cascades::Cascade,
+    sun: Vec3,
+    cascades: u32,
+    size: u32,
+    age: u32,
 }
 
 #[repr(C)]
@@ -393,6 +407,8 @@ pub struct Renderer {
     dense_of: std::collections::HashMap<MeshId, (MeshId, u32)>,
     /// The LOD each draw had last frame, for the hysteresis.
     lod_memory: lod::LodMemory,
+    /// The farthest shadow cascade as last drawn (FATE-128 noon perf).
+    far_shadow: Option<FarShadow>,
     /// Renderer time at the last frame, s: how far LOD fades move.
     lod_time: f32,
     /// Whether models switch LODs (off for before-and-after captures).
@@ -819,6 +835,7 @@ impl Renderer {
             groups: Vec::new(),
             dense_of: Default::default(),
             lod_memory: Default::default(),
+            far_shadow: None,
             lod_time: 0.0,
             model_lods: true,
             far_structures: true,
