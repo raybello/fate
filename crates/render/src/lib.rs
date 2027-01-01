@@ -21,6 +21,15 @@
 //!
 //! See `docs/architecture/render.md` for the frame graph.
 
+/// A shader from `src/shaders`, by file name. `build.rs` copies them into
+/// `OUT_DIR`: as written for native builds, stripped of comments and
+/// indentation for the web (wasm size budget).
+macro_rules! shader {
+    ($name:literal) => {
+        include_str!(concat!(env!("OUT_DIR"), "/shaders/", $name))
+    };
+}
+
 mod backend;
 pub mod camera;
 pub mod cascades;
@@ -855,6 +864,19 @@ mod shader_tests {
         assert!(all.len() >= 10);
         for (label, src) in &all {
             check(label, src);
+        }
+    }
+
+    include!("../wgsl_strip.rs");
+
+    /// The web build's copies (`build.rs` strips comments and indentation)
+    /// validate and translate as well.
+    #[test]
+    fn every_stripped_shader_validates_and_translates_to_webgl2() {
+        for (label, src) in &crate::gpu::shader_sources() {
+            let stripped = strip_wgsl(src);
+            assert!(stripped.len() < src.len(), "{label}");
+            check(label, &stripped);
         }
     }
 

@@ -1078,7 +1078,7 @@ impl Renderer {
     }
 
     /// Sets the wind the foliage moves in (FATE-128 motion), from the
-    /// weather state; until then `data/wind.ron`'s default blows.
+    /// weather state; until then `WindParams::BUILTIN`'s default blows.
     pub fn set_wind(&mut self, wind: crate::wind::Wind) {
         self.wind.wind = wind;
     }

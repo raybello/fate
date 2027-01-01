@@ -1,9 +1,10 @@
 # World landmarks
 
 FATE-128. Landmarks are hand-authored set pieces that tell the story of a
-fallen world: a crashed airliner, a half-collapsed apartment block, and
-(in later slices) collapsed overpasses, toppled towers, vehicle graveyards
-and a derailed train. The world generator places them from the seed, so
+fallen world: a crashed airliner, half-collapsed apartment blocks, a
+burnt-out gas station, a collapsed overpass, a toppled water tower and a
+toppled radio mast, and (in later slices) vehicle graveyards and a derailed
+train. The world generator places them from the seed, so
 every open world has every landmark, the same on the server and every
 client.
 
@@ -45,10 +46,18 @@ and keeps the first site where:
 | every test point of the disc (a grid every `sample_m`) off every road's asphalt and shoulder by | `road_gap_m` | 6 m (grid 6 m) |
 | distance from the mission route (town, road, settlement pad), beyond the disc | `route_gap_m` | 30 m |
 | the disc is dry and above the sea | | |
-| the ground rises at most `max_relief_m` across the disc | per kind | 5 m (airliner), 3 m (block) |
+| the ground rises at most `max_relief_m` across the disc | per kind | 2.5 to 5 m |
+| a road-side kind's centre within `near_road_m` of a road's centre line | per kind | 40 m (gas station), 55 m (overpass) |
 | gap to every other landmark, beyond both discs | `min_gap_m` | 300 m |
 
-The site's yaw is drawn too, and the landmark's parts are laid out in its
+A road-side kind (`near_road_m` above 0) draws its sites along the roads
+instead: a road point (uniform over every road's points), a side, and a
+set-back from just clear of the road (shoulder, `road_gap_m` and its
+radius) to `near_road_m`; its frame faces the road (its +z points away), so
+the gas station's forecourt is on the road side. The ring and every other
+rule above still apply.
+
+The site's yaw is drawn too (for a road-side kind, set by the road), and the landmark's parts are laid out in its
 frame: a part at $(u, v)$ stands at
 
 $$
@@ -62,7 +71,7 @@ $\psi = 90°$ at $c = (-288.5, 632.8)$ stands at $(-288.5 - 1, 632.8 - 17)
 collider reaches a road's asphalt or shoulder (`no_prop_collider_reaches_a_road`).
 Trees and rocks keep off `clear_m` around the centre.
 
-![Seed 26 from above: roads dark grey, the town ring at the centre, the settlement's square to the north; the airliner's ring orange, the apartment blocks' magenta](../assets/img/fate-128/landmarks/map-seed-26.jpg)
+![Seed 26 from above: roads dark grey, the town ring at the centre, the settlement's square to the north; landmark rings: airliner orange, apartment blocks magenta, gas station red, overpass cyan, water tower blue, radio mast white](../assets/img/fate-128/landmarks/map-seed-26.jpg)
 
 Seed 26 (`cargo run --release -p fate-world --example landmark_map -- 26 map.png 6400 1280`):
 
@@ -71,6 +80,10 @@ Seed 26 (`cargo run --release -p fate-world --example landmark_map -- 26 map.png
 | Crashed airliner | (−288.5, 632.8) | 695 m |
 | Half-collapsed apartment block | (−588.8, 1425.9) | 1,543 m |
 | Half-collapsed apartment block | (1255.6, 899.9) | 1,545 m |
+| Burnt-out gas station | (737.5, −205.6) | 766 m |
+| Collapsed overpass | (1399.3, 97.7) | 1,403 m |
+| Toppled water tower | (−1806.9, 113.3) | 1,810 m |
+| Toppled radio mast | (486.1, 472.0) | 678 m |
 
 ## The landmarks
 
@@ -133,6 +146,84 @@ fell into a rubble heap, with a car crushed by the debris.
 - **Lighting moment:** grit sifts off the broken floors, and a stairwell
   light by the door stutters at night.
 
+### Burnt-out gas station
+
+One per world, a disc of 22 m, beside a road (its centre within 40 m of the
+centre line). A burnt shop with its roof caved in, the forecourt canopy
+fallen onto its columns, two scorched pump islands and a wreck pushed off
+the forecourt.
+
+| Part | Species | At (u, v) | Turn | Sunk | Collider (half extents) |
+| --- | --- | --- | --- | --- | --- |
+| shop | `gas_station_burnt` | (0, 7) | 0° | 0.1 m | 6.0 × 2.5 × 3.6 m |
+| canopy | `lm_gas_canopy` | (0, −6) | 7° | | 7.0 × 1.0 × 3.6 m (the low part of the tilted slab) |
+| pump island | `lm_fuel_pumps` | (−3.5, −5.5) | 0° | | 1.6 × 1.0 × 0.6 m |
+| pump island | `lm_fuel_pumps` | (3.5, −6.5) | 12° | | 1.6 × 1.0 × 0.6 m |
+| wreck | `wreck_roadside` | (9, −12) | 35° | | 2.25 × 0.7 × 0.9 m |
+
+- **Loot:** a salvage crate behind the shop at (−6, 12), rolling
+  `salvage.landmark.gas_station` (`data/loot/landmark_gas_station.ron`:
+  two picks of polymer, rubber, wire, steel and glass, or a tyre).
+- **Lighting moment:** smoke still rises from the caved-in roof, and the
+  shop's sign light stutters at night.
+
+| Day | Night |
+| --- | --- |
+| ![Gas station by day](../assets/img/fate-128/landmarks/landmark-gas_station_burnt-day.jpg) | ![Gas station by night](../assets/img/fate-128/landmarks/landmark-gas_station_burnt-night.jpg) |
+
+![An orbit of the gas station at dusk](../assets/img/fate-128/landmarks/landmark-gas_station_burnt.gif)
+
+### Collapsed overpass
+
+One per world, a disc of 22 m, beside a road (within 55 m). An old
+overpass deck broke and fell: one end rests on the ground, the other still
+on its pier; the next pier stands alone 18 m away with its rebar torn, and
+the broken end lies in a rubble heap.
+
+| Part | Species | At (u, v) | Turn | Sunk | Collider (half extents) |
+| --- | --- | --- | --- | --- | --- |
+| deck and pier | `overpass_collapsed` | (0, 0) | 0° | 0.3 m | 12.0 × 2.5 × 4.2 m (the low part of the ramp) |
+| standing pier | `lm_overpass_pier` | (−18, 0) | 0° | 0.2 m | 2.9 × 4.25 × 1.2 m |
+| rubble heap | `lm_rubble_heap` | (−9, 6) | 40° | 0.6 m | 4.0 × 1.0 × 2.8 m |
+
+- **Loot:** an abandoned van to strip (`cache_wreck`) at (2, 9), rolling
+  `salvage.landmark.overpass` (`data/loot/landmark_overpass.ron`: steel,
+  rubber, wire and polymer, or an armour panel or tyre).
+- **Lighting moment:** grit sifts down from the deck where it still meets
+  its pier.
+
+| Day | Night |
+| --- | --- |
+| ![Overpass by day](../assets/img/fate-128/landmarks/landmark-overpass_collapsed-day.jpg) | ![Overpass by night](../assets/img/fate-128/landmarks/landmark-overpass_collapsed-night.jpg) |
+
+![An orbit of the overpass at dusk](../assets/img/fate-128/landmarks/landmark-overpass_collapsed.gif)
+
+### Toppled water tower
+
+One per world, a disc of 14 m. A steel water tower lies on its side, its
+lattice legs bent. Collider 7.0 × 2.5 × 3.0 m (`lm_water_tower`). Loot: a
+salvage crate at (−2, 6), rolling `salvage.landmark.ruin`. No lighting
+moment.
+
+| Day | Night |
+| --- | --- |
+| ![Water tower by day](../assets/img/fate-128/landmarks/landmark-water_tower_toppled-day.jpg) | ![Water tower by night](../assets/img/fate-128/landmarks/landmark-water_tower_toppled-night.jpg) |
+
+![An orbit of the water tower at dusk](../assets/img/fate-128/landmarks/landmark-water_tower_toppled.gif)
+
+### Toppled radio mast
+
+One per world, a disc of 20 m. A 30 m lattice mast lies buckled across the
+ground. Collider 15.0 × 1.2 × 1.3 m (`lm_radio_mast`). Loot: a salvage crate
+at (−12, 4), rolling `salvage.landmark.ruin`. Lighting moment: its aircraft
+warning light, at the tip, still stutters at night.
+
+| Day | Night |
+| --- | --- |
+| ![Radio mast by day](../assets/img/fate-128/landmarks/landmark-radio_mast_toppled-day.jpg) | ![Radio mast by night](../assets/img/fate-128/landmarks/landmark-radio_mast_toppled-night.jpg) |
+
+![An orbit of the radio mast at dusk](../assets/img/fate-128/landmarks/landmark-radio_mast_toppled.gif)
+
 ## Models
 
 Every part went through the asset pipeline: a Codex concept, TRELLIS.2, Blender (`optimize_glb.py`, then `tools/blender/split_yard.py` to fit, name and add a `COL_` box), and `fate-tools mesh-opt` LOD chains. Each has its `<id>.prompt.md`, preview and credit row in `assets/props/<id>/`. None has a moving part. Size is length × depth × height, base at y = 0.
@@ -148,6 +239,13 @@ Every part went through the asset pipeline: a Codex concept, TRELLIS.2, Blender 
 | ![scorch trench (no collider)](../assets/img/fate-128/landmarks/lm_scorch_trench.png) | `lm_scorch_trench` | scorch trench (no collider) | 30 × 7 × 0.6 m | 1,999 |
 | ![apartment block](../assets/img/fate-128/landmarks/lm_ruin_block.png) | `building_demolished` | apartment block (model `lm_ruin_block`) | 14 × 13.3 × 14 m | 10,000 |
 | ![rubble heap](../assets/img/fate-128/landmarks/lm_rubble_heap.png) | `lm_rubble_heap` | rubble heap | 10 × 7.1 × 2.6 m | 4,000 |
+| ![gas station](../assets/img/fate-128/landmarks/lm_gas_station.png) | `gas_station_burnt` | gas station shop (model `lm_gas_station`) | 12 × 7.3 × 5.0 m | 8,000 |
+| ![canopy](../assets/img/fate-128/landmarks/lm_gas_canopy.png) | `lm_gas_canopy` | fallen canopy | 14 × 7.3 × 4.0 m | 5,000 |
+| ![pumps](../assets/img/fate-128/landmarks/lm_fuel_pumps.png) | `lm_fuel_pumps` | pump island | 3.2 × 1.2 × 2.0 m | 3,000 |
+| ![overpass](../assets/img/fate-128/landmarks/lm_overpass_deck.png) | `overpass_collapsed` | deck and pier (model `lm_overpass_deck`) | 26 × 8.7 × 8.0 m | 8,999 |
+| ![pier](../assets/img/fate-128/landmarks/lm_overpass_pier.png) | `lm_overpass_pier` | standing pier | 5.9 × 2.4 × 8.5 m | 4,000 |
+| ![water tower](../assets/img/fate-128/landmarks/lm_water_tower.png) | `lm_water_tower` | toppled water tower | 14 × 6.1 × 6.0 m | 6,000 |
+| ![radio mast](../assets/img/fate-128/landmarks/lm_radio_mast.png) | `lm_radio_mast` | toppled radio mast | 30 × 2.7 × 3.0 m | 5,000 |
 
 ## Lighting moments
 
@@ -169,20 +267,25 @@ renderer's pools, so they cost no draw calls of their own.
 At each landmark's capture view (`--landmark-capture`, `world.sandbox`, Medium,
 1280 × 720, 11:30), 300 frames: this branch against the same build with every
 landmark's parts and moments taken out (the same sites, so the same view).
-Five interleaved pairs on the Mac Pro (shared with a VM); medians of each side
-and the median of the paired differences.
+Five interleaved pairs on the Mac Pro (shared with a VM); the medians of each
+side, and in brackets the median of the paired differences.
 
-| View | CPU p50 before → after (Δ) | GPU p50 before → after (Δ) | GPU p99 before → after (Δ) | Draws | Triangles |
-| --- | --- | --- | --- | --- | --- |
-| Crashed airliner | 6.87 → 6.75 ms (+0.17) | 7.33 → 7.59 ms (+0.24) | 11.42 → 13.07 ms (+0.52) | 2,424 → 2,446 | +33,800 |
-| Apartment block | 5.92 → 6.22 ms (+0.30) | 6.54 → 6.59 ms (+0.12) | 13.74 → 14.10 ms (+0.36) | 1,748 → 1,751 | +17,400 |
+| View | CPU p50 | CPU p99 | GPU p50 | GPU p99 | Draws | Triangles |
+| --- | --- | --- | --- | --- | --- | --- |
+| Crashed airliner | 5.05 → 5.04 ms (−0.06) | 13.57 → 10.52 ms (−3.05) | 9.44 → 8.34 ms (−1.32) | 11.88 → 10.08 ms (−2.80) | 2,436 → 2,460 | +29,800 |
+| Apartment block | 4.69 → 4.70 ms (−0.11) | 6.68 → 5.94 ms (−0.66) | 6.26 → 6.29 ms (+0.06) | 9.75 → 8.64 ms (+0.05) | 1,752 → 1,755 | +17,400 |
+| Gas station | 5.19 → 5.16 ms (−0.05) | 5.71 → 5.91 ms (+0.01) | 6.26 → 6.39 ms (+0.16) | 8.74 → 9.97 ms (+0.25) | 2,496 → 2,538 | +17,000 |
+| Collapsed overpass | 4.99 → 4.88 ms (−0.11) | 6.07 → 5.55 ms (−0.76) | 6.22 → 6.27 ms (−0.03) | 9.60 → 8.80 ms (−0.83) | 2,261 → 2,306 | +15,400 |
+| Water tower | 5.09 → 4.94 ms (−0.13) | 7.48 → 6.05 ms (−0.58) | 5.44 → 5.44 ms (0.00) | 9.26 → 9.56 ms (+0.04) | 2,035 → 2,029 | −2,600 |
+| Radio mast | 5.27 → 5.33 ms (−0.06) | 6.25 → 6.38 ms (−0.05) | 7.48 → 7.62 ms (+0.14) | 9.69 → 11.31 ms (+0.75) | 2,297 → 2,291 | +5,000 |
 
-The CPU p99 swings from 15 to 39 ms between runs of the same build on this
-machine (load from the VM), so it is not compared; its paired median moved
-+1.2 ms (airliner) and +0.04 ms (block). The GPU stays well inside the
-16.7 ms frame on both views. Each seat row and luggage pile is its own draw
-(the foliage instancing draws per instance), which is the airliner's 22 extra
-draws.
+Every change is within the machine's run-to-run noise (the airliner's p99
+swings by several milliseconds between runs of the same build), and every
+view holds under 16.7 ms on both CPU and GPU, before and after. Each seat
+row, luggage pile and pump island is its own draw (the foliage instancing
+draws per instance), which is most of the extra draws. Where a landmark's
+draws or triangles fall, the trees and rocks it clears are more than its own
+parts.
 
 ## Tests
 
