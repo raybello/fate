@@ -107,14 +107,14 @@ pub struct ActivityDef {
     /// Quarry Rush's rules (FATE-63), for an activity that plays them.
     #[serde(default)]
     pub quarry: Option<crate::quarry::QuarryDef>,
-    /// Scrapyard Brawl's rules (FATE-62), for an activity that plays them.
-    #[serde(default)]
-    pub brawl: Option<crate::brawl::BrawlDef>,
     /// New players may join after the match has started (FATE-57): they get
     /// the world as it is and play from there. Off, only reconnects come in
     /// once it runs.
     #[serde(default)]
     pub late_join: bool,
+    /// Scrapyard Brawl's rules (FATE-62), for an activity that plays them.
+    #[serde(default)]
+    pub brawl: Option<crate::brawl::BrawlDef>,
 }
 
 impl ActivityDef {
@@ -156,13 +156,6 @@ impl ActivityDef {
                 return Err("an activity plays one set of rules".into());
             }
         }
-        if d.results.as_ref().is_some_and(|r| {
-            r.loot.is_empty()
-                || !r.contribution_per_point.is_finite()
-                || r.contribution_per_point < 0.0
-        }) {
-            return Err("results needs a loot table and a contribution of 0 or more".into());
-        }
         Ok(d)
     }
 
@@ -191,8 +184,8 @@ impl ActivityDef {
             },
             results: None,
             quarry: None,
-            brawl: None,
             late_join: false,
+            brawl: None,
         }
     }
 }
@@ -219,9 +212,29 @@ impl MatchClock {
     }
 }
 
+/// In a networked client's world, the slot the server has just respawned,
+/// and where ([`follow_respawn`]).
+#[derive(bevy_ecs::prelude::Resource)]
+struct ServerRespawn(usize, fate_sim::Isometry);
+
+/// True in a networked client's world: respawns and clearing husks are the
+/// server's to decide.
+fn server_decides(world: &World) -> bool {
+    world
+        .get_resource::<crate::damage::ServerAuthority>()
+        .is_some()
+}
+
 /// Wrecked vehicles whose player is due a fresh one: wrecked at least
-/// `after` ticks ago and not yet replaced, by slot.
+/// `after` ticks ago and not yet replaced, by slot. A networked client has
+/// none but the one the server names ([`follow_respawn`]).
 pub fn respawn_due(world: &mut World, after: u32) -> Vec<(Entity, DriverInput)> {
+    if server_decides(world) {
+        let Some(slot) = world.get_resource::<ServerRespawn>().map(|r| r.0) else {
+            return Vec::new();
+        };
+        return driven_by(world, slot).into_iter().collect();
+    }
     let now = world.resource::<fate_core::Tick>().0;
     let mut due: Vec<(Entity, DriverInput)> = world
         .query::<(Entity, &crate::damage::Wrecked, &DriverInput)>()
@@ -231,6 +244,133 @@ pub fn respawn_due(world: &mut World, after: u32) -> Vec<(Entity, DriverInput)> 
         .collect();
     due.sort_by_key(|d| d.1.0);
     due
+}
+
+/// The vehicle `slot` drives.
+fn driven_by(world: &mut World, slot: usize) -> Option<(Entity, DriverInput)> {
+    world
+        .query::<(Entity, &DriverInput)>()
+        .iter(world)
+        .find(|(_, d)| d.0 == slot)
+        .map(|(e, d)| (e, *d))
+}
+
+/// A networked client: the server gave the player in `slot` a fresh vehicle,
+/// so this world does too, by the scene's own rules, at `at`. Returns the
+/// vehicle they had and the fresh one.
+pub fn follow_respawn(
+    world: &mut World,
+    slot: usize,
+    at: fate_sim::Isometry,
+) -> Option<(Entity, Entity)> {
+    let (old, _) = driven_by(world, slot)?;
+    world.insert_resource(ServerRespawn(slot, at));
+    if world.get_resource::<crate::brawl::BrawlRespawn>().is_some() {
+        crate::brawl::brawl_respawn(world);
+    } else if world
+        .get_resource::<crate::quarry::QuarryRespawn>()
+        .is_some()
+    {
+        crate::quarry::quarry_respawn(world);
+    }
+    world.remove_resource::<ServerRespawn>();
+    let (fresh, _) = driven_by(world, slot)?;
+    (fresh != old).then_some((old, fresh))
+}
+
+/// Whether respawns happen now: while the match plays, and whenever the
+/// server says so.
+pub fn respawns_run(world: &World, playing: bool) -> bool {
+    playing || world.get_resource::<ServerRespawn>().is_some()
+}
+
+/// Where the server put the vehicle it has just respawned, in a networked
+/// client's world.
+fn server_spot(world: &World) -> Option<fate_sim::Isometry> {
+    world.get_resource::<ServerRespawn>().map(|r| r.1)
+}
+
+/// What a wrecked player gets in this scene, if it respawns anyone.
+pub fn respawn_vehicle(world: &World) -> Option<fate_sim::vehicle::VehicleDef> {
+    if let Some(r) = world.get_resource::<crate::brawl::BrawlRespawn>() {
+        return Some(r.0.clone());
+    }
+    world
+        .get_resource::<crate::quarry::QuarryRespawn>()?
+        .0
+        .clone()
+}
+
+/// Makes `slot` the driver of vehicle `e`, or nobody, and gives it `team`,
+/// as a respawn does.
+pub fn seat(world: &mut World, e: Entity, slot: Option<usize>, team: Option<crate::weapons::Team>) {
+    let quarry = world.contains_resource::<crate::quarry::QuarryRun>();
+    let mut v = world.entity_mut(e);
+    if let Some(t) = team {
+        v.insert(t);
+    }
+    let Some(slot) = slot else {
+        v.remove::<DriverInput>();
+        return;
+    };
+    v.insert(DriverInput(slot));
+    if !v.contains::<crate::weapons::WeaponControl>() {
+        v.insert(crate::weapons::WeaponControl::default());
+    }
+    if quarry && !v.contains::<crate::quarry::OreLoad>() {
+        v.insert(crate::quarry::OreLoad::default());
+    }
+}
+
+/// Orders spawn points for a respawn: by distance from the player's `own`,
+/// which comes first, and as given (by number) where that is equal.
+pub fn nearest_first(own: fate_core::Vec3, spots: &mut [fate_sim::Isometry]) {
+    let far = |s: &fate_sim::Isometry| libm::hypotf(s.pos.x - own.x, s.pos.z - own.z);
+    spots.sort_by(|a, b| far(a).total_cmp(&far(b)));
+}
+
+/// Where the player of `wreck` respawns: where the server put them, or else
+/// the first of `spots` ([`nearest_first`]) with no vehicle or husk within
+/// `clear_m`. `None` while none is clear, and they wait: a husk on the spot
+/// would wreck them again. Their own husk stops counting `husk_life` ticks
+/// after the wreck, so the scene must run [`clear_wrecks`] with that time
+/// after its respawns, on the same tick.
+pub fn respawn_spot(
+    world: &World,
+    wreck: Entity,
+    spots: impl IntoIterator<Item = fate_sim::Isometry>,
+    clear_m: f32,
+    husk_life: u32,
+) -> Option<fate_sim::Isometry> {
+    let now = world.resource::<fate_core::Tick>().0;
+    let leaving = world
+        .get::<crate::damage::Wrecked>(wreck)
+        .filter(|w| now >= w.tick + husk_life)
+        .map(|_| wreck);
+    server_spot(world).or_else(|| clear_spot(world, spots, clear_m, leaving))
+}
+
+/// The first of `spots` with no vehicle or husk within `clear_m` of it.
+/// `leaving` does not count: a husk that goes as soon as it is replaced.
+fn clear_spot(
+    world: &World,
+    spots: impl IntoIterator<Item = fate_sim::Isometry>,
+    clear_m: f32,
+    leaving: Option<Entity>,
+) -> Option<fate_sim::Isometry> {
+    use fate_sim::PhysicsWorld as _;
+    let p = world.get_resource::<crate::physics::Physics>()?;
+    let taken: Vec<fate_core::Vec3> = world
+        .get_resource::<crate::vehicle::Vehicles>()?
+        .0
+        .iter()
+        .filter(|v| Some(v.entity) != leaving && p.world.body_exists(v.assembly.root))
+        .map(|v| p.world.body_state(v.assembly.root).pos)
+        .collect();
+    spots.into_iter().find(|s| {
+        let near = |t: &fate_core::Vec3| libm::hypotf(t.x - s.pos.x, t.z - s.pos.z) < clear_m;
+        !taken.iter().any(near)
+    })
 }
 
 /// Gives the player of `wreck` a fresh `def` at `at`: their spark ends, their input slot,
@@ -271,8 +411,12 @@ pub fn respawn_at(
 
 /// Removes the husks of replaced wrecks older than `after` ticks, so a long
 /// match does not pile up bodies (the 12-bot Brawl ran 112 respawns in 10
-/// minutes). Parts that broke off stay as debris.
+/// minutes). Parts that broke off stay as debris. A networked client waits
+/// for the server's `Despawn`.
 pub fn clear_wrecks(world: &mut World, after: u32) {
+    if server_decides(world) {
+        return;
+    }
     let now = world.resource::<fate_core::Tick>().0;
     let old: Vec<Entity> = world
         .query::<(Entity, &crate::damage::Wrecked)>()
