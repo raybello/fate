@@ -62,6 +62,17 @@
         lift_m: 2.5,
         hide_within_m: 6.0,
     ),
+    // Targets that come in groups (an Enemy marker over each vehicle). They
+    // fade from full strength at near_m to far_alpha at far_m. Where their
+    // texts would overlap the nearest keeps its place, the next ones stack
+    // above it on up to stack_rows lines, and the rest show the diamond only.
+    crowd: (
+        kinds: [Enemy],
+        near_m: 40.0,
+        far_m: 140.0,
+        far_alpha: 0.65,
+        stack_rows: 2,
+    ),
     arrow: (
         size_px: 20.0,
         margin_px: 56.0,
@@ -72,6 +83,10 @@
     // The camp's stations get a cue when the player is this close and no
     // objective is in hand.
     station_range_m: 30.0,
+    // The nearest world cache with something left in it (a crate, a car
+    // trunk, a locker, luggage) gets a cue when the player is this close
+    // and no objective is in hand.
+    loot_range_m: 25.0,
     // Which cues each kind of target shows, and the HUD hint line it adds
     // when the objective has none of its own.
     kinds: [
@@ -85,5 +100,9 @@
         (kind: Station,  cues: [Ring, Marker],              hint: None),
         // Another player's vehicle in a match (FATE-60).
         (kind: Opponent, cues: [Marker, Arrow, Hint],       hint: Some("Wreck the other vehicle before time runs out")),
+        // A vehicle of the other team in a team match (FATE-62).
+        (kind: Enemy,    cues: [Marker, Arrow],             hint: None),
+        // A world cache not yet emptied, the nearest in range.
+        (kind: Loot,     cues: [Ring, Marker, Hint],        hint: Some("Stop by it and hold E to open it")),
     ],
 )

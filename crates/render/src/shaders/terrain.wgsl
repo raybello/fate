@@ -51,25 +51,49 @@ fn vs_main(v: Vertex, i: Instance) -> VsOut {
     return out;
 }
 
-fn triplanar(layer: u32, world: vec3<f32>, w: vec3<f32>) -> vec3<f32> {
+// One material's triplanar colour (FATE-128 noon perf): a plane whose
+// weight is under 2 % is not sampled (on open ground that is two of the
+// three), so the gradients are taken once, outside the branches, and the
+// samples use them.
+fn triplanar(layer: u32, world: vec3<f32>, w: vec3<f32>, dx: vec3<f32>, dy: vec3<f32>) -> vec3<f32> {
     let scale = 1.0 / max(tp.layers[layer].x, 0.1);
-    let x = textureSample(layers_tex, layers_samp, world.zy * scale, layer).rgb;
-    let y = textureSample(layers_tex, layers_samp, world.xz * scale, layer).rgb;
-    let z = textureSample(layers_tex, layers_samp, world.xy * scale, layer).rgb;
-    return x * w.x + y * w.y + z * w.z;
+    var c = vec3<f32>(0.0);
+    if w.x > 0.02 {
+        c += w.x * textureSampleGrad(layers_tex, layers_samp, world.zy * scale, layer, dx.zy * scale, dy.zy * scale).rgb;
+    }
+    if w.y > 0.02 {
+        c += w.y * textureSampleGrad(layers_tex, layers_samp, world.xz * scale, layer, dx.xz * scale, dy.xz * scale).rgb;
+    }
+    if w.z > 0.02 {
+        c += w.z * textureSampleGrad(layers_tex, layers_samp, world.xy * scale, layer, dx.xy * scale, dy.xy * scale).rgb;
+    }
+    return c;
 }
 
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let n = normalize(in.normal);
     var w = pow(abs(n), vec3<f32>(4.0));
+    // Planes under 2 % are skipped; the rest share their weight.
+    w = select(w, vec3<f32>(0.0), w < vec3<f32>(0.02 * (w.x + w.y + w.z)));
     w = w / (w.x + w.y + w.z);
     let a = min(in.ids.x, 15u);
     let b = min(in.ids.y, 15u);
-    let ca = triplanar(a, in.world, w);
-    let cb = triplanar(b, in.world, w);
-    // Sharpen the blend a little so the two materials read as patches.
-    let t = smoothstep(0.2, 0.8, in.weight.x);
+    let dx = dpdx(in.world);
+    let dy = dpdy(in.world);
+    // Sharpen the blend a little so the two materials read as patches; a
+    // material with no share is not sampled. Far away (FATE-128) the band
+    // narrows to a step, so past 128 m each fragment samples one material.
+    let k = smoothstep(64.0, 128.0, distance(in.world, g.eye.xyz)) * 0.29;
+    let t = smoothstep(0.2 + k, 0.8 - k, in.weight.x);
+    var ca = vec3<f32>(0.0);
+    var cb = vec3<f32>(0.0);
+    if t < 1.0 {
+        ca = triplanar(a, in.world, w, dx, dy);
+    }
+    if t > 0.0 {
+        cb = triplanar(b, in.world, w, dx, dy);
+    }
     var albedo = mix(ca, cb, t);
     albedo = mix(albedo, in.tint.rgb, in.tint.a);
     let rough = mix(tp.layers[a].y, tp.layers[b].y, t);

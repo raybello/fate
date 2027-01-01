@@ -98,10 +98,13 @@
         pile_merge_m: 6.0,
         // Terrain edits per tick across all players; more wait a tick.
         edits_per_tick: 64,
-        // A wrecked player's next pickup comes at their spawn point this
-        // long after the wreck, s; the ore in the wreck's bed stays as a
-        // pile.
+        // A wrecked player's next pickup comes this long after the wreck, s;
+        // the ore in the wreck's bed stays as a pile.
         respawn_s: 5.0,
+        // It comes at their own spawn point, or the nearest one with no
+        // vehicle or husk within this distance, m. The spawn points are 7 m
+        // apart, so a vehicle parked on one does not block the next.
+        respawn_clear_m: 6.0,
         // A replaced wreck's husk is cleared this long after the wreck, s.
         wreck_clear_s: 20.0,
         contribution: (

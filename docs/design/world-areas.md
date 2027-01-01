@@ -55,6 +55,34 @@ navmesh ([Navigation](../architecture/navigation.md)) as they always have.
 
 --8<-- "reference/generated/world-areas-kinds.md"
 
+### Hollow at the landmarks
+
+The world's landmarks have their own Hollow. `landmarks` in
+`data/world_areas.ron` lists them by the prop's species id:
+
+| Landmark | Hollow | Chance | Drones (share of the tier's) |
+| --- | --- | --- | --- |
+| `airliner_crashed` | nest 35 m off | 100 % | 125 % |
+| `train_derailed` | patrol on a 30 m loop round it | 100 % | 100 % |
+| `building_demolished` | nest 20 m off | 70 % | 100 % |
+| `gas_station_burnt` | nest 25 m off | 60 % | 100 % |
+| `overpass_collapsed` | patrol on a 30 m loop round it | 80 % | 100 % |
+| `shack_abandoned` | nest 20 m off | 35 % | 50 % |
+
+`fate_game::world_areas::place_at_landmarks` places them after the grid,
+from a seed stream of their own, so no other area moves. A landmark gets
+nothing within 80 m of another area, inside the settlement's safe ring or
+beyond the farthest area. The tier comes from distance, as for any area, so
+a crashed airliner 2.6 km out holds more and tougher drones than one at
+700 m. Each site and patrol point stands on the **navmesh**: the placer
+builds the tiles under it from the generator's ground with
+`data/nav.ron`'s settings (`GroundMesh`, as the live mesh is built from
+the terrain) and moves the point onto the nearest walkable polygon within
+6 m. A site with no mesh near it (under water, too steep) is skipped, and
+so is a patrol with fewer than 3 loop points on the mesh. The landmark ids
+are the landmarks lane's, and a world without a landmark's prop gets none
+of its Hollow.
+
 ## Difficulty by distance
 
 The tier is the first one whose outer distance is beyond the area:
@@ -106,6 +134,22 @@ its kind's table for its tier (`salvage.crate.t2` is
 `data/loot/cache_crate_t2.ron`), rolled by the store as any salvage is.
 `fate_game::world_caches::place` places them from the seed and the areas,
 so every cache has the same spot and id on the server and every client.
+
+The world's props hold **containers** too: a car trunk on each roadside
+wreck, lockers by abandoned shacks and in demolished buildings and burnt gas
+stations, trunks among a collapsed overpass's cars, and luggage strewn round
+a crashed airliner or a derailed train (with its crates). `caches.props` in
+`data/world_areas.ron` lists them by the prop's species id, with each
+container's spots in the prop's frame and the chance a prop has them;
+`fate_game::world_caches::place_on_props` places them from the seed and the
+props' layout, on a seed stream of their own, so adding one leaves every
+other cache where it was. They are salvage nodes with their own tables
+(`salvage.trunk`, `salvage.locker`, `salvage.luggage`, by tier), rolled by
+the server's store with the same rarities as any cache, and they refill by
+the same rule. With no objective in hand, the nearest one not yet emptied
+within 25 m gets a ring and a marker with its name (`Loot` in
+`data/objective_cues.ron`), and the hint "Stop by it and hold E to open
+it".
 
 --8<-- "reference/generated/world-areas-caches.md"
 
@@ -164,7 +208,8 @@ hinge; the clients swing it open once the cache has been scavenged:
 Seeds 1 to 3 of the current generator (6.4 km across, centred on the
 settlement). Red: nests; orange: patrols, with their loops; magenta: hot
 zones; a marker's size is its most drones per fill. Small squares are the
-loot caches: crates cyan, vans yellow, supply pods white. White: the settlement
+loot caches: crates cyan, vans yellow, supply pods white, containers on
+props pink. White: the settlement
 and its 300 m safe ring; dashed grey: the tier boundaries at 800, 1,600 and
 2,400 m.
 
@@ -204,6 +249,7 @@ patrol pace. A chase or a leash return runs at full speed.
 | `test.world.leash` | a T1 pack chases a pickup at 40 km/h (slower than a Skitter) and turns back at its 200 m leash |
 | `test.world.patrol` | a patrol walks at least three points of its loop past a parked pickup outside its aggro radius |
 | `test.world.caches` | caches placed from seed; the parked pickup empties a T1 crate (its `salvage.crate.t1` roll lands in the inventory), the looted set records it, and a player world built again with that set spawns it emptied |
-| `world_caches` unit tests | every cache table exists for every tier it appears in; placement is a pure function of the seed with unique ids and spacing; the looted record round-trips through the save for player worlds only; with a fake clock a cache stays empty at 24 h − 1 ms and refills at 24 h, never without a store clock and never in an activity map |
+| `world_areas` landmark tests | landmarks get their nest or patrol by the seed, every point on the navmesh, farther out in a higher tier with more drones; nothing for an unknown species, inside the safe ring, beside another area, in water or on a cliff |
+| `world_caches` unit tests | every cache table exists for every tier it appears in; placement is a pure function of the seed with unique ids and spacing; containers on props are placed from the seed (an unknown species or one inside the safe ring gets none, the crashed airliner always gets its luggage) without moving any other cache; the looted record round-trips through the save for player worlds only; with a fake clock a cache stays empty at 24 h − 1 ms and refills at 24 h, never without a store clock and never in an activity map |
 | `a_crate_empties_and_a_player_world_refills_it_24_hours_later` | a fake store clock: the crate is recorded at its emptied time; loaded 23 h later it is still empty, 24 h later full; in the running world it refills once 24 h pass |
 | `an_activity_map_starts_every_run_full_and_never_refills` | an emptied crate stays empty for the run after a week on the store clock, and the next run starts full |

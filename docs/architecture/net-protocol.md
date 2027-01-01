@@ -18,7 +18,7 @@ builds snapshots with it, and the client decodes them for prediction
 | `messages` | The 9-byte header, `Input`, `Ping`, `TimeSync`, `OwnVehicleState`, the `NetMessage` trait. |
 | `snapshot` | `Snapshot` parts and views. |
 | `session` | `ServerConn` (per client: baseline ring, priority accumulator, input queue) and `ClientConn`. |
-| `events` | Reliable events, the build hash and the `Join` check. Protocol version 3 added `WorldState`: the world, in pieces, for a player who joins after the start (FATE-57); version 4 appended `ActivityState` (FATE-63). Version 5 appended `Loadout`, the [vehicle a player brings](matchmaking.md#the-vehicle-a-player-brings), and `Notice`, a line for one player to read (FATE-60). |
+| `events` | Reliable events, the build hash and the `Join` check. Protocol version 3 added `WorldState`: the world, in pieces, for a player who joins after the start (FATE-57); version 4 appended `ActivityState` (FATE-63). Version 5 appended `Loadout`, the [vehicle a player brings](matchmaking.md#the-vehicle-a-player-brings), and `Notice`, a line for one player to read (FATE-60). Version 6 put the vehicle's place in `Spawn`, for a respawn a client follows, and the terrain's collider bodies and soil clumps in the world in `WorldState`, whose physics snapshot also keeps the joints' pending island edits (FATE-62). |
 | `activity` | `ActivityState`, the activity HUD's record, and the client's read-only `ActivityView` (FATE-63). |
 | `sim_link` | A seeded link with latency, jitter, loss and duplicates. |
 | `synth` | The synthetic 30-vehicle match for the benchmark, the size tests and the charts. |
@@ -198,12 +198,12 @@ sequenceDiagram
 
 A 12-player record with roles, a quota, a wave clock and a full feed is
 261 bytes (`a_twelve_player_record_is_small`). Brawl sends one
-per wreck, Quarry Rush one per delivery or wave, so it costs far less than
-a snapshot a second.
+per wreck and at most one a second for damage, Quarry Rush one per delivery
+or wave, so it costs far less than a snapshot a second.
 
 `Event::ActivityState` is appended to the event enum, so every older event
 keeps its bytes (the variant index is the first byte; a test pins them).
-A protocol 1 or 2 client is kicked at `Join` with `VersionMismatch`.
+A client of an older protocol is kicked at `Join` with `VersionMismatch`.
 
 ## Performance
 

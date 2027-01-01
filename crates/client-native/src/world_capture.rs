@@ -8,6 +8,10 @@
 //! - `ambient-<id>.gif` (480 × 270, 15 fps) and `ambient-<id>.png` for each
 //!   ambient effect, the catalogue's captures (`docs/assets/vfx/`).
 //!
+//! `--landmark-capture <dir>` writes `landmark-<id>-day.png`,
+//! `landmark-<id>-night.png` (1280 × 720) and `landmark-<id>.gif` (an orbit
+//! at dusk, 480 × 270) for the first site of each landmark kind.
+//!
 //! The pickup is moved to each view (`self_right::place`) and held there
 //! while the ground and colliders around it load, then the camera orbits a
 //! fixed point. Frames advance by exactly 1/60 s and the ambient draws come
@@ -438,5 +442,103 @@ pub fn run(out: &Path) -> Result<()> {
             ..Default::default()
         }));
     })?;
+    Ok(())
+}
+
+/// Captures the first site of each landmark kind (FATE-128): a still by day
+/// and by night, and an orbit at dusk (smoke and the flickering lights).
+pub fn run_landmarks(out: &Path) -> Result<()> {
+    use fate_world::landmarks::LandmarkParams;
+    std::fs::create_dir_all(out).with_context(|| format!("create {}", out.display()))?;
+    let mut cfg = RenderConfig::new(1280, 720);
+    cfg.vsync = false;
+    let mut r = pollster::block_on(Renderer::headless(cfg))?;
+    let mut d = Demo::with_mode(&mut r, "world.sandbox", 1, true).map_err(anyhow::Error::msg)?;
+    d.show_overlay = false;
+    for _ in 0..60 {
+        d.app
+            .world
+            .insert_resource(LiveInput(InputFrame::default()));
+        let _ = d.frame(&mut r, fate_core::DT_F64, "");
+    }
+    let g = d.app.world.resource::<Foliage>().generator.clone();
+    let l = layout(&g);
+    let lp = LandmarkParams::builtin();
+    let mut perf = Vec::new();
+    for (ki, k) in lp.kinds.iter().enumerate() {
+        let Some(site) = l.landmarks.iter().find(|s| s.kind == ki) else {
+            continue;
+        };
+        // The pickup parked just outside the disc; the camera orbits the
+        // centre from the other side, high enough to see the layout.
+        let side = site.to_world(&[0.0, k.radius_m + 6.0]);
+        let car = Vec3::new(side.x, g.column(side.x, side.y).height, side.y);
+        let heading = (site.centre - side).normalize_or(Vec2::X);
+        let ground = g.column(site.centre.x, site.centre.y).height;
+        let v = View {
+            name: k.id.clone(),
+            car,
+            heading,
+            target: Vec3::new(site.centre.x, ground + 3.0, site.centre.y),
+            from: -heading,
+            distance: k.radius_m * 2.1,
+            pitch: 0.38,
+        };
+        for (when, hour) in [("day", "11.5"), ("night", "22.5"), ("dusk", "19.6")] {
+            d.set_time(TimeOption::parse(hour).context("an hour")?);
+            settle(&mut r, &mut d, v.car, v.heading, 90)?;
+            aim(&mut d, &v);
+            for _ in 0..180 {
+                let _ = d.frame(&mut r, fate_core::DT_F64, "");
+            }
+            if when == "day" {
+                // Frame cost at the view: CPU (simulation, view, encode and
+                // submit) and GPU (timestamps, drained alone), 300 frames.
+                let (mut cpu, mut gpu) = (Vec::new(), Vec::new());
+                let (mut draws, mut tris) = (0, 0);
+                for _ in 0..300 {
+                    let t0 = std::time::Instant::now();
+                    let f = d.frame(&mut r, fate_core::DT_F64, "");
+                    r.render_offscreen(f);
+                    cpu.push(t0.elapsed().as_secs_f64() * 1e3);
+                    r.wait_idle();
+                    let st = r.stats();
+                    gpu.push(f64::from(st.gpu_total_ms().unwrap_or(0.0)));
+                    (draws, tris) = (st.draw_calls, st.triangles);
+                }
+                let pct = |v: &mut Vec<f64>, q: f64| {
+                    v.sort_by(f64::total_cmp);
+                    v[((v.len() - 1) as f64 * q) as usize]
+                };
+                let line = format!(
+                    "{}: cpu p50 {:.2} ms p99 {:.2} ms, gpu p50 {:.2} ms p99 {:.2} ms, {draws} draws, {tris} triangles",
+                    k.id,
+                    pct(&mut cpu, 0.5),
+                    pct(&mut cpu, 0.99),
+                    pct(&mut gpu, 0.5),
+                    pct(&mut gpu, 0.99)
+                );
+                println!("PERF {line}");
+                perf.push(line);
+            }
+            if when == "dusk" {
+                let yaw0 = d.orbit.yaw;
+                record(
+                    &mut r,
+                    &mut d,
+                    &out.join(format!("landmark-{}.gif", k.id)),
+                    360,
+                    |d, i| d.orbit.yaw = yaw0 + i as f32 / 360.0 * core::f32::consts::FRAC_PI_2,
+                )?;
+                continue;
+            }
+            let f = d.frame(&mut r, fate_core::DT_F64, "");
+            let img = r.capture(f);
+            let path = out.join(format!("landmark-{}-{when}.png", k.id));
+            crate::save_png(&path, &img)?;
+            println!("wrote {}", path.display());
+        }
+    }
+    std::fs::write(out.join("landmarks-perf.txt"), perf.join("\n") + "\n")?;
     Ok(())
 }

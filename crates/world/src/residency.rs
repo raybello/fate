@@ -52,10 +52,15 @@ pub struct ResidencyConfig {
     /// [`Residency::update`], nearest first.
     pub loads_per_update: usize,
     /// Optional time budget for the chunks beyond `sync_m`: a clock in ms and
-    /// the budget per update (the web client uses 4 ms so slow devices stay
+    /// the budget per update (the web client uses it so slow devices stay
     /// smooth). Those chunks only feed rendering, so a clock here cannot
     /// change the simulation.
     pub far_budget: Option<(fn() -> f64, f32)>,
+    /// Build far chunks (beyond `sync_m`) asynchronously on
+    /// [`fate_core::JobPool::global`] instead of inline on the main thread.
+    /// Used on the threaded web build (`+atomics`) where the main thread
+    /// cannot block on workers; off natively and in deterministic runs.
+    pub async_far: bool,
 }
 
 /// `data/residency.ron`.
@@ -116,6 +121,7 @@ impl Default for ResidencyConfig {
             sync_m: f.sync_m,
             loads_per_update: f.loads_per_update,
             far_budget: None,
+            async_far: cfg!(all(target_arch = "wasm32", target_feature = "atomics")),
         }
     }
 }
@@ -208,6 +214,23 @@ pub struct ResidencyStats {
     pub pending: usize,
 }
 
+/// Background far-chunk builds in flight (only used when `async_far` is true).
+#[derive(Default)]
+struct PendingFar(std::sync::Mutex<Vec<(ChunkCoord, fate_core::JobHandle<crate::Chunk>)>>);
+
+impl Clone for PendingFar {
+    fn clone(&self) -> Self {
+        Self(std::sync::Mutex::new(Vec::new()))
+    }
+}
+
+impl std::fmt::Debug for PendingFar {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let len = self.0.lock().map(|g| g.len()).unwrap_or(0);
+        f.debug_tuple("PendingFar").field(&len).finish()
+    }
+}
+
 /// Tracks the wanted set and recency.
 #[derive(Clone, Debug, Default)]
 pub struct Residency {
@@ -240,6 +263,8 @@ pub struct Residency {
     /// Where the client's camera looks, flat (FATE-128): far loads in view
     /// go first. Rendering only; `None` loads nearest first.
     pub view_dir: Option<fate_core::Vec2>,
+    /// Far chunks currently generating on the background job pool.
+    pending_far: PendingFar,
 }
 
 /// How far [`Residency::update_sync_sliced`] has got.
@@ -541,6 +566,55 @@ impl Residency {
         true
     }
 
+    /// Polls any completed async far-chunk jobs and inserts them into `world`.
+    fn drain_pending_far(&mut self, world: &mut WorldData) -> usize {
+        let list = self.pending_far.0.get_mut().expect("pending_far");
+        if list.is_empty() {
+            return 0;
+        }
+        let mut inserted = 0;
+        let mut i = 0;
+        while i < list.len() {
+            if let Some(chunk) = list[i].1.try_take() {
+                let (c, _) = list.swap_remove(i);
+                if !world.is_loaded(c) {
+                    world.insert(c, chunk);
+                    inserted += 1;
+                }
+            } else {
+                i += 1;
+            }
+        }
+        inserted
+    }
+
+    /// Spawns background far-chunk builds up to the pool's concurrency cap.
+    /// Returns the number of jobs spawned.
+    fn spawn_far_jobs(
+        &mut self,
+        world: &WorldData,
+        picks: impl IntoIterator<Item = ChunkCoord>,
+    ) -> usize {
+        let cap = (fate_core::JobPool::global().threads().max(2) * 2).min(16);
+        let list = self.pending_far.0.get_mut().expect("pending_far");
+        let mut spawned = 0;
+        for c in picks {
+            if list.len() >= cap {
+                break;
+            }
+            if world.is_loaded(c) || list.iter().any(|(coord, _)| *coord == c) {
+                continue;
+            }
+            if let Some(h) = world.spawn_build(c) {
+                list.push((c, h));
+                spawned += 1;
+            } else {
+                break;
+            }
+        }
+        spawned
+    }
+
     /// Builds `picks` on the job pool and inserts them in order.
     fn build_insert(&self, world: &mut WorldData, picks: &[ChunkCoord]) {
         if picks.is_empty() {
@@ -579,6 +653,11 @@ impl Residency {
             .take(EXTRA_LOADS_PER_UPDATE)
             .copied()
             .collect();
+        if self.config.async_far && fate_core::jobs::THREADED && world.saved.is_none() {
+            self.drain_pending_far(world);
+            self.spawn_far_jobs(world, picks);
+            return;
+        }
         match (self.config.far_budget, t0) {
             (Some((clock, ms)), Some(t0)) => {
                 for c in picks {
@@ -816,6 +895,17 @@ impl Residency {
             })
             .collect();
         far_picks.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        if self.config.async_far && fate_core::jobs::THREADED && world.saved.is_none() {
+            stats.loaded += self.drain_pending_far(world);
+            if far {
+                self.spawn_far_jobs(world, far_picks.iter().map(|p| p.1));
+            }
+            stats.pending += far_picks
+                .iter()
+                .filter(|(_, c)| !world.is_loaded(*c))
+                .count();
+            return self.finish(world, at, stats, far, t0);
+        }
         let batch = fate_core::JobPool::for_sync().threads().max(1);
         let mut far_loads = 0;
         let mut next = 0;
@@ -1263,5 +1353,36 @@ mod tests {
         let s = r.update(&mut w, WorldPos::default());
         assert!(s.loaded <= base + 4, "{s:?} (sync ring {base})");
         assert!(s.pending > 0);
+    }
+
+    /// `async_far` spawns far chunk builds onto the background job pool and
+    /// drains them over subsequent updates until the wanted set is complete.
+    #[test]
+    fn async_far_loads_all_wanted_chunks_without_blocking() {
+        fn clock() -> f64 {
+            0.0
+        }
+        let mut w = flat();
+        let mut r = Residency::new(ResidencyConfig {
+            rings: [32.0, 64.0, 128.0],
+            lod3_from_m: None,
+            sync_m: 16.0,
+            loads_per_update: 64,
+            far_budget: Some((clock, 2.0)),
+            async_far: true,
+            ..Default::default()
+        });
+        let focus = WorldPos::default();
+        for _ in 0..2000 {
+            let s = r.update(&mut w, focus);
+            if s.pending == 0 {
+                break;
+            }
+            std::thread::yield_now();
+        }
+        assert!(
+            r.wanted().iter().all(|c| w.is_loaded(*c)),
+            "all wanted chunks loaded via async_far"
+        );
     }
 }
