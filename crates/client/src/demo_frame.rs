@@ -150,6 +150,8 @@ impl Demo {
             drop(_p);
             let _p = fate_core::prof::span("roadside and ambient gather");
             self.roadside.frame(r, &self.app, eye);
+            self.look.frame(r, &self.app, eye, dt);
+            self.ambient.dust_scale = self.look.dust;
             self.ambient.frame(r, &self.app, eye, dt);
             self.trails.frame(r, &self.app, eye, dt as f32);
         }

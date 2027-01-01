@@ -20,6 +20,9 @@
 // - kind Prop (FATE-128): roadside and landmark props, placed along the roads
 //   by data/roadside.ron and never scattered (per_ha 0); listed after the
 //   plants so they shift no plant's draws.
+// - kind Litter (FATE-128): stray items of world dressing (tyres, drums,
+//   crates, rubble, camps), placed like props by data/roadside.ron `strays`
+//   and drawn only half again as far as bushes.
 // - group: (group, band, count): species of one group share the land between
 //   them in broad areas (birch woods here, oak woods there), so each area
 //   keeps one look while the biome stays one family. No group: everywhere.
@@ -100,5 +103,24 @@
         (id: "lm_scorch_trench", model: ("assets/props/lm_scorch_trench/lm_scorch_trench.glb", "lm_scorch_trench"), kind: Prop, biomes: [], per_ha: 0.0, forest: 0.0, scale: (1.0, 1.0), max_slope: 1.0, road_clear_m: 0.0, collider: None, sway_m: 0.0),
         (id: "building_demolished", model: ("assets/props/lm_ruin_block/lm_ruin_block.glb", "lm_ruin_block"), kind: Prop, biomes: [], per_ha: 0.0, forest: 0.0, scale: (1.0, 1.0), max_slope: 1.0, road_clear_m: 0.0, collider: Some(Box(half_m: (6.0, 7.0, 5.6), centre_m: 7.0)), sway_m: 0.0),
         (id: "lm_rubble_heap", model: ("assets/props/lm_rubble_heap/lm_rubble_heap.glb", "lm_rubble_heap"), kind: Prop, biomes: [], per_ha: 0.0, forest: 0.0, scale: (1.0, 1.0), max_slope: 1.0, road_clear_m: 0.0, collider: Some(Box(half_m: (4.0, 1.0, 2.8), centre_m: 1.0)), sway_m: 0.0),
+        // Stray items (FATE-128 world dressing, data/roadside.ron `strays`
+        // places them along the roads and in camps; never scattered). Kind
+        // Litter is drawn only as far as bushes; a box collider where a
+        // vehicle would stop on it, none where it would roll over (sizes from
+        // the models' COL_ boxes). The pole and the billboard are tall, so
+        // kind Prop; the leaning pole collides only at its foot.
+        (id: "stray_tyres",        model: ("assets/props/stray_tyres/stray_tyres.glb", "stray_tyres"),           kind: Litter,  biomes: [], per_ha: 0.0, forest: 0.0, scale: (1.0, 1.0), max_slope: 1.0, road_clear_m: 0.0, collider: Some(Box(half_m: (0.35, 0.33, 0.35), centre_m: 0.33)), sway_m: 0.0),
+        (id: "stray_drum",         model: ("assets/props/stray_drum/stray_drum.glb", "stray_drum"),              kind: Litter,  biomes: [], per_ha: 0.0, forest: 0.0, scale: (1.0, 1.0), max_slope: 1.0, road_clear_m: 0.0, collider: Some(Box(half_m: (0.3, 0.45, 0.3), centre_m: 0.45)), sway_m: 0.0),
+        (id: "stray_sign_fallen",  model: ("assets/props/stray_sign_fallen/stray_sign_fallen.glb", "stray_sign_fallen"), kind: Litter,  biomes: [], per_ha: 0.0, forest: 0.0, scale: (1.0, 1.0), max_slope: 1.0, road_clear_m: 0.0, collider: None, sway_m: 0.0),
+        (id: "stray_cart",         model: ("assets/props/stray_cart/stray_cart.glb", "stray_cart"),              kind: Litter,  biomes: [], per_ha: 0.0, forest: 0.0, scale: (1.0, 1.0), max_slope: 1.0, road_clear_m: 0.0, collider: None, sway_m: 0.0),
+        (id: "stray_mattress",     model: ("assets/props/stray_mattress/stray_mattress.glb", "stray_mattress"),  kind: Litter,  biomes: [], per_ha: 0.0, forest: 0.0, scale: (1.0, 1.0), max_slope: 1.0, road_clear_m: 0.0, collider: None, sway_m: 0.0),
+        (id: "stray_fence_broken", model: ("assets/props/stray_fence_broken/stray_fence_broken.glb", "stray_fence_broken"), kind: Litter,  biomes: [], per_ha: 0.0, forest: 0.0, scale: (1.0, 1.0), max_slope: 1.0, road_clear_m: 0.0, collider: None, sway_m: 0.0),
+        (id: "stray_tarp",         model: ("assets/props/stray_tarp/stray_tarp.glb", "stray_tarp"),              kind: Litter,  biomes: [], per_ha: 0.0, forest: 0.0, scale: (1.0, 1.0), max_slope: 1.0, road_clear_m: 0.0, collider: None, sway_m: 0.0),
+        (id: "stray_firepit",      model: ("assets/props/stray_firepit/stray_firepit.glb", "stray_firepit"),     kind: Litter,  biomes: [], per_ha: 0.0, forest: 0.0, scale: (1.0, 1.0), max_slope: 1.0, road_clear_m: 0.0, collider: None, sway_m: 0.0),
+        (id: "stray_crates",       model: ("assets/props/stray_crates/stray_crates.glb", "stray_crates"),        kind: Litter,  biomes: [], per_ha: 0.0, forest: 0.0, scale: (1.0, 1.0), max_slope: 1.0, road_clear_m: 0.0, collider: Some(Box(half_m: (0.9, 1.0, 0.79), centre_m: 1.0)), sway_m: 0.0),
+        (id: "stray_rubble",       model: ("assets/props/stray_rubble/stray_rubble.glb", "stray_rubble"),        kind: Litter,  biomes: [], per_ha: 0.0, forest: 0.0, scale: (1.0, 1.0), max_slope: 1.0, road_clear_m: 0.0, collider: Some(Box(half_m: (1.1, 0.45, 0.8), centre_m: 0.45)), sway_m: 0.0),
+        (id: "stray_engine",       model: ("assets/props/stray_engine/stray_engine.glb", "stray_engine"),        kind: Litter,  biomes: [], per_ha: 0.0, forest: 0.0, scale: (1.0, 1.0), max_slope: 1.0, road_clear_m: 0.0, collider: Some(Box(half_m: (0.45, 0.375, 0.43), centre_m: 0.375)), sway_m: 0.0),
+        (id: "stray_pole",         model: ("assets/props/stray_pole/stray_pole.glb", "stray_pole"),              kind: Prop,    biomes: [], per_ha: 0.0, forest: 0.0, scale: (1.0, 1.0), max_slope: 1.0, road_clear_m: 0.0, collider: Some(Trunk(radius_m: 0.18, height_m: 3.0)), sway_m: 0.0),
+        (id: "stray_billboard",    model: ("assets/props/stray_billboard/stray_billboard.glb", "stray_billboard"), kind: Prop,    biomes: [], per_ha: 0.0, forest: 0.0, scale: (1.0, 1.0), max_slope: 1.0, road_clear_m: 0.0, collider: Some(Box(half_m: (4.0, 4.0, 1.1), centre_m: 4.0)), sway_m: 0.0),
     ],
 )

@@ -41,13 +41,13 @@ const GIF_H: u32 = 270;
 /// the camera orbits, from which flat direction and how far and high.
 #[derive(Clone)]
 pub(crate) struct View {
-    pub name: String,
-    pub car: Vec3,
-    pub heading: Vec2,
-    pub target: Vec3,
-    pub from: Vec2,
-    pub distance: f32,
-    pub pitch: f32,
+    pub(crate) name: String,
+    pub(crate) car: Vec3,
+    pub(crate) heading: Vec2,
+    pub(crate) target: Vec3,
+    pub(crate) from: Vec2,
+    pub(crate) distance: f32,
+    pub(crate) pitch: f32,
 }
 
 fn world(v: Vec3) -> WorldPos {
