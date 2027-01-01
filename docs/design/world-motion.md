@@ -223,7 +223,7 @@ fades; sizes scale from a third at a standstill to full at
 a faint grey on rock. Asphalt raises none.
 
 **Wet ground.** On mud, and on all soft ground once the weather state's
-soak passes a half (`TrailView::wet`, fed by the weather when it lands; the
+soak passes a half (`TrailView::wet`, set from the weather state in a later slice; the
 capture sets it to 1), the wheels throw dark clods up and back instead,
 which fall under gravity.
 
@@ -235,9 +235,9 @@ to 16,384 by preset, 4,096 on WebGL2). Trails run in the open world.
 The ambient dust (`data/ambient.ron`) now drifts along the same wind as the
 trees.
 
-**Tyre tracks** on soft ground (a fading ring buffer of decals) wait for
-the weather work's instanced ground-decal pass (PR 343), which they will
-draw through.
+**Tyre tracks** on soft ground (a fading ring buffer of decals) come in a
+later slice, drawn through the weather work's instanced ground-decal pass
+(PR 343).
 
 ### Parameters (`TrailParams::BUILTIN`, `crates/render/src/trails.rs`)
 
