@@ -35,6 +35,7 @@ pub mod lod;
 pub mod optics;
 pub mod particles;
 pub mod post;
+pub mod press;
 pub mod text;
 pub mod textures;
 pub mod vfx;
@@ -299,6 +300,14 @@ pub const DENT_SLOTS: usize = 8;
 /// Most dented parts drawn per frame (the dent uniform holds this many).
 pub const MAX_DENTED_PARTS: usize = 64;
 
+/// An instance's `params.z` (checker cell; foliage has none) marking a draw
+/// that casts no shadow, such as an impostor card (FATE-128 noon perf).
+pub(crate) const NO_SHADOW_CELL: f32 = -1.0;
+
+/// An instance's `params.z` marking foliage that bends under vehicles
+/// (FATE-128 motion; `lit.wgsl` tests below −1.5). It casts its shadow.
+pub(crate) const PRESSABLE_CELL: f32 = -2.0;
+
 /// Per-instance data for lit meshes: model matrix columns, albedo, material
 /// parameters and emission (7 × vec4).
 #[repr(C)]
@@ -552,6 +561,27 @@ impl Frame {
         self.draws.push((mesh, tex, i));
     }
 
+    /// Draws `mesh` as [`Self::draw_foliage_dithered`], and also bends it
+    /// under and around the vehicles pressing the foliage (FATE-128 motion,
+    /// [`crate::Renderer::press_foliage`]): for grass and bushes, never for
+    /// trees, whose trunks would kink.
+    pub fn draw_pressable_foliage(
+        &mut self,
+        mesh: MeshId,
+        material: MaterialId,
+        transform: Mat4,
+        sway_m: f32,
+        tint: [f32; 3],
+        dither: lod::Dither,
+    ) {
+        self.draw_foliage_dithered(mesh, material, transform, sway_m, tint, dither);
+        if let Some(d) = self.draws.last_mut() {
+            // Foliage has no checker, so a negative cell is a marker:
+            // pressable here, casting no shadow on an impostor card.
+            d.2.params[2] = PRESSABLE_CELL;
+        }
+    }
+
     /// [`Frame::draw_foliage`] on the screen-door pixels `dither` keeps
     /// (FATE-128 noon perf: a tree crossing to its impostor card).
     pub fn draw_foliage_dithered(
@@ -570,8 +600,9 @@ impl Frame {
     }
 
     /// Draws an impostor card (FATE-128 noon perf): tinted, on the pixels
-    /// `dither` keeps, and casting no shadow (`params.z` below 0, which the
-    /// shadow passes skip and the lit shader reads as no checker).
+    /// `dither` keeps, and casting no shadow (`params.z` of
+    /// [`NO_SHADOW_CELL`], which the shadow passes skip and the lit shader
+    /// reads as no checker).
     pub fn draw_card(
         &mut self,
         mesh: MeshId,
@@ -581,7 +612,7 @@ impl Frame {
         dither: lod::Dither,
     ) {
         let (tex, mut i) = self.instance(material, transform);
-        i.params[2] = -1.0;
+        i.params[2] = NO_SHADOW_CELL;
         for (a, t) in i.albedo.iter_mut().zip(tint) {
             *a *= t;
         }

@@ -32,7 +32,8 @@ struct Instance {
     @location(7) m3: vec4<f32>,
     // Linear RGB albedo and alpha.
     @location(8) albedo: vec4<f32>,
-    // x: roughness, y: metallic, z: checker cell size in metres (0 = off),
+    // x: roughness, y: metallic, z: checker cell size in metres (0 = off;
+    // −1 on foliage: pressed by vehicles, FATE-128 motion),
     // w: dent tag (dent slot + 1; 0 = no dents), or minus the wind sway of
     // foliage in metres at 10 m up (FATE-128).
     @location(9) params: vec4<f32>,
@@ -98,18 +99,26 @@ fn lit_vs(v: Vertex, i: Instance) -> VsOut {
         // The floor of a dent sees less sky: darken with the push.
         occl = dents.info.z * min(push / cap, 1.0);
     }
-    // Foliage (FATE-128): bend and flutter in the wind (`wind.wgsl`).
+    // Foliage (FATE-128): bend and flutter in the wind (`wind.wgsl`), and
+    // bend under and around vehicles; a pressed plant barely moves in the
+    // wind.
     if i.params.w < -0.0005 {
+        let scale = length(i.m1.xyz);
         let off = wind_offset(
             i.m3.xz,
             v.pos,
-            length(i.m1.xyz),
+            scale,
             -i.params.w,
             g.wind[0],
             g.wind[1],
             g.wind[2],
         );
-        world = vec4<f32>(world.xyz + off, 1.0);
+        var pressed = vec4<f32>(0.0);
+        // params.z of -2 marks pressable foliage (`PRESSABLE_CELL`).
+        if i.params.z < -1.5 {
+            pressed = press_offset(world.xyz, max(v.pos.y, 0.0) * scale);
+        }
+        world = vec4<f32>(world.xyz + off * (1.0 - 0.8 * pressed.w) + pressed.xyz, 1.0);
     }
     var out: VsOut;
     out.clip = g.view_proj * world;
@@ -121,6 +130,43 @@ fn lit_vs(v: Vertex, i: Instance) -> VsOut {
     out.emissive = i.emissive.rgb;
     out.fade = i.emissive.w;
     return out;
+}
+
+// How far a plant's vertex at world `p`, `h` m above the plant's base, is
+// pushed by the vehicles pressing the foliage (FATE-128 motion): down and
+// out from the nearest circles, full inside 70 % of a circle's radius and
+// fading to nothing half the vertex's height outside it (so a tall bush
+// leans away before the wheel reaches it). w: how pressed (0..1).
+fn press_offset(p: vec3<f32>, h: f32) -> vec4<f32> {
+    let n = u32(g.press_params.w);
+    let b = g.press_box;
+    if n == 0u || h <= 0.0 || h > g.press_params.z || p.x < b.x || p.z < b.y || p.x > b.z
+        || p.z > b.w {
+        return vec4<f32>(0.0);
+    }
+    var k = 0.0;
+    var out = vec2<f32>(0.0);
+    for (var j = 0u; j < n; j = j + 1u) {
+        let c = g.press[j];
+        let v = p.xz - c.xy;
+        let d = length(v);
+        let a = c.w * (1.0 - smoothstep(c.z * 0.7, c.z + h * 0.5, d));
+        if a > 0.0 {
+            k = max(k, a);
+            if d > 1e-3 {
+                out = out + v / d * a;
+            }
+        }
+    }
+    // Tree crowns are out of reach.
+    k = k * (1.0 - smoothstep(g.press_params.z * 0.6, g.press_params.z, h));
+    let len = length(out);
+    var dir = vec2<f32>(0.0);
+    if len > 1e-4 {
+        dir = out / len;
+    }
+    let side = k * h * g.press_params.y;
+    return vec4<f32>(dir.x * side, -k * h * g.press_params.x, dir.y * side, k);
 }
 
 @fragment

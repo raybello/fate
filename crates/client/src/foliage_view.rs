@@ -404,9 +404,15 @@ impl FoliageView {
             let Some(draws) = model.draws.get(&s.model.1) else {
                 continue;
             };
+            // Bushes bend under vehicles; trees and props do not.
+            let pressable = s.kind == FoliageKind::Bush;
             for (t, tint, dither) in transforms {
                 for (mesh, mat) in draws {
-                    f.draw_foliage_dithered(*mesh, *mat, *t, s.sway_m, *tint, *dither);
+                    if pressable {
+                        f.draw_pressable_foliage(*mesh, *mat, *t, s.sway_m, *tint, *dither);
+                    } else {
+                        f.draw_foliage_dithered(*mesh, *mat, *t, s.sway_m, *tint, *dither);
+                    }
                 }
             }
         }
@@ -581,8 +587,56 @@ impl GrassView {
                 continue;
             };
             for t in transforms {
-                f.draw_foliage(mesh, mat, *t, sway, [1.0; 3]);
+                f.draw_pressable_foliage(mesh, mat, *t, sway, [1.0; 3], Dither::Solid);
             }
         }
     }
+}
+
+/// The circles every vehicle presses into the grass and bushes this frame
+/// (FATE-128 motion): one per wheel, of its rolling radius times
+/// `wheel_scale`, and one for the body between the wheels, of half the
+/// track times `body_scale` (`MotionParams::BUILTIN`). Local coordinates.
+pub fn vehicle_pressers(app: &fate_core::App) -> Vec<fate_render::press::Presser> {
+    use fate_render::press::{MotionParams, Presser};
+    let p = &MotionParams::builtin().press;
+    let mut out = Vec::new();
+    let Some(vs) = app.world.get_resource::<fate_game::vehicle::Vehicles>() else {
+        return out;
+    };
+    for v in &vs.0 {
+        let mut wheels: Vec<(Vec3, bool)> = Vec::new();
+        for w in &v.assembly.wheels {
+            let Some(t) = v
+                .parts
+                .get(w.part)
+                .and_then(|e| app.world.get::<fate_core::Transform>(*e))
+            else {
+                continue;
+            };
+            out.push(Presser {
+                pos: t.pos - Vec3::Y * w.radius,
+                radius: w.radius * p.wheel_scale,
+                trail: true,
+            });
+            wheels.push((t.pos, w.left));
+        }
+        if wheels.len() < 2 {
+            continue;
+        }
+        let n = wheels.len() as f32;
+        let centre = wheels.iter().map(|w| w.0).sum::<Vec3>() / n;
+        let side = |left: bool| {
+            let s: Vec<Vec3> = wheels.iter().filter(|w| w.1 == left).map(|w| w.0).collect();
+            (!s.is_empty()).then(|| s.iter().sum::<Vec3>() / s.len() as f32)
+        };
+        if let (Some(l), Some(r)) = (side(true), side(false)) {
+            out.push(Presser {
+                pos: centre,
+                radius: 0.5 * (l - r).length() * p.body_scale,
+                trail: false,
+            });
+        }
+    }
+    out
 }

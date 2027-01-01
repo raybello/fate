@@ -643,7 +643,8 @@ impl Renderer {
             &mut self.winst_scratch,
         );
         // Shadow casters per cascade (FATE-128 noon perf): a draw marked
-        // as casting none (`params.z` below 0, such as an impostor card)
+        // as casting none (`params.z` of `NO_SHADOW_CELL`, such as an
+        // impostor card; pressable foliage still casts)
         // casts nowhere, and one smaller than `shadow_small_m` only into
         // the first cascade. The far cascade draws only when `far_draw`
         // says, into its layer, with its own light, maybe a part of its
@@ -669,7 +670,7 @@ impl Renderer {
             let casters: Vec<_> = shadow_draws
                 .iter()
                 .filter(|d| {
-                    if d.4.params[2] < 0.0 {
+                    if d.4.params[2] == crate::NO_SHADOW_CELL {
                         return false;
                     }
                     if ci == 0 {
@@ -820,6 +821,7 @@ impl Renderer {
             );
         }
         let wind = self.wind.raw(self.time);
+        let press = self.press.raw(cam.eye, self.time);
         let mut cascade_vp = [[[0f32; 4]; 4]; 4];
         let mut splits = [0f32; 4];
         for (i, c) in casc.iter().take(4).enumerate() {
@@ -894,6 +896,9 @@ impl Renderer {
             ],
             cut: f.cuts,
             wind,
+            press: press.circles,
+            press_box: press.bounds,
+            press_params: press.params,
             weather: self.weather.shader_params(),
             shadow_scale,
             shadow_layers,

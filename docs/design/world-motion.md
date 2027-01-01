@@ -1,7 +1,8 @@
 # The world in motion (FATE-128)
 
-The open world moves: trees and grass in the wind, and (in the next slices)
-grass bending under vehicles and dust, mud and tyre tracks behind them. All
+The open world moves: trees and grass in the wind, grass and bushes bending
+under vehicles, and (in the next slice) dust, mud and tyre tracks behind
+them. All
 of it is cosmetic. Nothing here reaches the simulation, so no golden replay
 moves, and two clients may see a gust at different moments.
 
@@ -121,4 +122,80 @@ fate-client-native --wind-capture docs/assets/img/world
 
 writes the GIFs and stills above, headless in `world.sandbox` at the High
 preset: the plains roadside with the most trees, in no wind, the breeze and
-the gale, and the grass beside it.
+the gale, and the grass beside it. It then drives the pickup through the
+grass for the press GIF and stills below and writes `press-gpu.json`.
+
+## Vehicles in the grass
+
+![The pickup drives through a bush and the grass: the bush flattens under it and stands back up behind](../assets/img/world/press-drive.gif)
+
+| The same frame, pressing off | Pressing on |
+| --- | --- |
+| ![](../assets/img/world/press-off.jpg) | ![](../assets/img/world/press-on.jpg) |
+
+**Circles.** Every frame the client hands the renderer the circles its
+vehicles press (`Renderer::press_foliage`): one per wheel, of its rolling
+radius times `wheel_scale`, and one for the body between the wheels, of half
+the track times `body_scale`. The renderer remembers each wheel's circle
+every `sample_s` (a parked wheel refreshes its circle instead of stacking
+copies), and a remembered circle fades over `recover_s` with a smoothstep,
+so the plants behind a vehicle stand back up, quickly at first, then
+settling. The body presses only while it is there. The nearest 48 circles
+within `reach_m` of the camera go to the lit shader in the scene globals,
+with the box around them.
+
+**Bend.** Only grass and bushes are pressed (`Frame::draw_pressable_foliage`);
+trees and props are not, so a trunk beside a pickup does not kink. A vertex
+outside the box, or above `max_height_m`, costs one test. Inside it, each
+circle presses fully within 70 % of its radius and fades to nothing half
+the vertex's height beyond it, so a tall bush leans away before the wheel
+reaches it. The vertex goes down by `flatten` times its height and out from
+the circles by `push` times its height, and a pressed plant keeps only a
+fifth of its wind motion. Shadows are not pressed (a flattened tuft's
+shadow stays where it was, under the vehicle's own).
+
+### Parameters (`MotionParams::BUILTIN.press`, `crates/render/src/press.rs`)
+
+| Field | Value | Meaning |
+| --- | --- | --- |
+| `wheel_scale` | 2.0 | A wheel presses a circle of its rolling radius times this |
+| `body_scale` | 1.25 | The body presses a circle of half its track times this |
+| `sample_s` | 0.2 | How often each wheel's circle is remembered, s |
+| `recover_s` | 4.0 | How long a remembered circle takes to fade, s |
+| `reach_m` | 60 | Only circles this close to the camera count, m |
+| `flatten` | 0.85 | How far a fully pressed vertex goes down, times its height |
+| `push` | 0.8 | How far it goes out from the circles, times its height |
+| `max_height_m` | 2.5 | Vertices above this are not pressed |
+
+### Cost
+
+The press is a CPU walk over the vehicles' wheels and a sort of at most
+512 remembered circles, and in the vertex shader a box test per pressable
+vertex and a loop over the circles inside it. Measured against the wind
+branch, as for the wind:
+
+**Worst case** (`--wind-capture`, the pickup driving through grass with
+its trail in view, High preset, 1280 × 720, Metal): pressing on and off in
+alternating blocks of ten frames, 420 frames: GPU p50 **7.53 ms on, 7.50 ms
+off** (+0.03 ms), p99 12.5 and 14.1 ms.
+
+**Desktop** (`--perf-capture`, 1920 × 1080, Metal, five interleaved pairs;
+night ten, the machine's load average was 14 to 27):
+
+| Scene | GPU p50 before → after | Paired Δ GPU p50 | Paired Δ CPU p50 |
+| --- | --- | --- | --- |
+| World sandbox, day | 6.62 → 6.63 ms | +0.04 ms | −0.01 ms |
+| World sandbox, night | 5.37 → 5.50 ms | +0.18 ms | +0.19 ms (noise; −0.03 ms over the second five) |
+| Brawl (12 bots) | 3.51 → 3.59 ms | +0.00 ms | +0.02 ms |
+
+**Web** (`perf-web.mjs`, WebGPU, headless Chromium, 1920 × 1080, five
+interleaved pairs):
+
+| Scene | Main-thread p50 | p99 | Interval p99 | Missed vsyncs (of 1,680) |
+| --- | --- | --- | --- | --- |
+| World sandbox, day | 10.3 → 10.2 ms | 13.5 → 13.9 ms | 16.7 → 16.7 ms | 0 → 0 |
+| World sandbox, night | 9.3 → 9.3 ms | 12.5 → 13.1 ms | 16.7 → 16.7 ms | 0 → 0 |
+| Brawl (12 bots) | 4.4 → 4.3 ms | 5.9 → 6.0 ms | 16.7 → 16.7 ms | 0 → 0 |
+
+The tuning is a Rust constant, like the wind's, so the web build gains no
+RON parse; the shader loop and the CPU walk are all it adds to the wasm.

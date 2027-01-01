@@ -107,6 +107,10 @@ struct Globals {
     cut: [[f32; 4]; 2],
     /// The wind field (FATE-128 motion): [`crate::wind::WindState::raw`].
     wind: [[f32; 4]; 3],
+    /// Foliage pressed by vehicles (FATE-128 motion): [`crate::press::PressState::raw`].
+    press: [[f32; 4]; crate::press::MAX_PRESS],
+    press_box: [f32; 4],
+    press_params: [f32; 4],
     /// Weather (FATE-160): wetness, puddle share, rain, unused.
     weather: [f32; 4],
     /// Per cascade, the share of the shadow map's side it draws into
@@ -473,6 +477,8 @@ pub struct Renderer {
     time: f32,
     /// The wind (FATE-128 motion).
     wind: crate::wind::WindState,
+    /// Foliage pressed by vehicles (FATE-128 motion).
+    press: crate::press::PressState,
     last_dt: f32,
     exposure_idx: usize,
     exposure_ready: bool,
@@ -900,6 +906,7 @@ impl Renderer {
             ui: None,
             time: 0.0,
             wind: crate::wind::WindState::default(),
+            press: crate::press::PressState::default(),
             last_dt: 0.0,
             exposure_idx: 0,
             exposure_ready: false,
@@ -1143,6 +1150,21 @@ impl Renderer {
     /// The wind the foliage moves in.
     pub fn wind(&self) -> crate::wind::Wind {
         self.wind.wind
+    }
+
+    /// This frame's circles pressing the grass and bushes (FATE-128
+    /// motion): vehicles' wheels and bodies, in local coordinates. Where
+    /// they were stays pressed for a moment and recovers
+    /// (`MotionParams::BUILTIN`). Call once a frame, after [`Self::update`].
+    pub fn press_foliage(&mut self, circles: &[crate::press::Presser]) {
+        self.press.set(circles, self.time);
+    }
+
+    /// Turns the vehicles' pressing of the foliage on or off (on by
+    /// default), for captures and frame-time comparisons. Read when a frame
+    /// renders.
+    pub fn set_foliage_press(&mut self, on: bool) {
+        self.press.off = !on;
     }
 
     /// Emits a burst of particles now.

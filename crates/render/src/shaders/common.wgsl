@@ -45,6 +45,12 @@ struct Globals {
     cut1: vec4<f32>,
     // The wind field (FATE-128 motion), as `wind.wgsl` reads it.
     wind: array<vec4<f32>, 3>,
+    // Foliage pressed by vehicles (FATE-128 motion, `press.rs`): 48 circles of
+    // (x, z, radius, strength), the box around them (min x, z, max x, z) and
+    // (flatten, push, max height m, count).
+    press: array<vec4<f32>, 48>,
+    press_box: vec4<f32>,
+    press_params: vec4<f32>,
     // Weather (FATE-160): x wetness, y puddle share, z rain, w unused.
     weather: vec4<f32>,
     // Per cascade, the share of the shadow map's side it draws into
