@@ -91,6 +91,9 @@ pub struct LandmarkKind {
     pub max_relief_m: f32,
     /// No trees or rocks within this of its centre, m.
     pub clear_m: f32,
+    /// If above 0, its centre is within this of a road's centre line (a
+    /// gas station or an overpass belongs beside a road), m.
+    pub near_road_m: f32,
     /// Its parts.
     pub parts: Vec<LandmarkPart>,
     /// Debris strewn around it.
@@ -239,12 +242,22 @@ pub(crate) fn place(b: &mut Builder, net: &RoadNetwork, p: &LandmarkParams) -> V
             for _ in 0..p.tries {
                 // Every try draws the same three numbers, kept or not.
                 let (a, d, y) = (unit01(&mut r), unit01(&mut r), unit01(&mut r));
-                let (r0, r1) = (p.min_from_spawn_m, p.max_from_spawn_m);
-                // Uniform over the ring's area.
-                let rad = libm::sqrtf(r0 * r0 + d * (r1 * r1 - r0 * r0));
-                let ang = a * core::f32::consts::TAU;
-                let c = Vec2::new(rad * libm::cosf(ang), rad * libm::sinf(ang));
-                let yaw = y * core::f32::consts::TAU;
+                let (c, yaw) = if k.near_road_m > 0.0 {
+                    // Beside a road: a point along a random road, set back
+                    // just past the road gap, the frame's +z pointing away
+                    // from the road (its front towards it).
+                    let Some((c, yaw)) = beside_road(net, p, k, a, d, y) else {
+                        continue;
+                    };
+                    (c, yaw)
+                } else {
+                    let (r0, r1) = (p.min_from_spawn_m, p.max_from_spawn_m);
+                    // Uniform over the ring's area.
+                    let rad = libm::sqrtf(r0 * r0 + d * (r1 * r1 - r0 * r0));
+                    let ang = a * core::f32::consts::TAU;
+                    let c = Vec2::new(rad * libm::cosf(ang), rad * libm::sinf(ang));
+                    (c, y * core::f32::consts::TAU)
+                };
                 if let Some(ground) = site_ok(b, net, p, k, c, &settle, &sites) {
                     sites.push(LandmarkSite {
                         kind: ki,
@@ -261,6 +274,54 @@ pub(crate) fn place(b: &mut Builder, net: &RoadNetwork, p: &LandmarkParams) -> V
     sites
 }
 
+/// A site beside a road for landmark `k` from three draws: which road
+/// point (`a`, over every road's points, about uniform in length), which
+/// side (`d`) and the set-back (`y`, from just clear of the road to
+/// `near_road_m`). `None` if `k` cannot fit within `near_road_m`.
+fn beside_road(
+    net: &RoadNetwork,
+    p: &LandmarkParams,
+    k: &LandmarkKind,
+    a: f32,
+    d: f32,
+    y: f32,
+) -> Option<(Vec2, f32)> {
+    let band = net.params.width_m * 0.5 + net.params.shoulder_m;
+    let near = band + p.road_gap_m + k.radius_m + 1.0;
+    if near > k.near_road_m {
+        return None;
+    }
+    let total: usize = net
+        .roads
+        .iter()
+        .map(|r| r.points.len().saturating_sub(1))
+        .sum();
+    if total == 0 {
+        return None;
+    }
+    let mut i = ((a * total as f32) as usize).min(total - 1);
+    let road = net.roads.iter().find(|r| {
+        let n = r.points.len().saturating_sub(1);
+        if i < n {
+            true
+        } else {
+            i -= n;
+            false
+        }
+    })?;
+    let (p0, p1) = (road.points[i], road.points[i + 1]);
+    if p0.tunnel || p1.tunnel {
+        return None;
+    }
+    let dir = (p1.pos - p0.pos).normalize_or(Vec2::X);
+    let side = if d < 0.5 { 1.0 } else { -1.0 };
+    let n = Vec2::new(-dir.y, dir.x) * side;
+    let off = near + y * (k.near_road_m - near);
+    let c = (p0.pos + p1.pos) * 0.5 + n * off;
+    // The frame's +z is (sin ψ, cos ψ): away from the road.
+    Some((c, libm::atan2f(n.x, n.y)))
+}
+
 /// Whether landmark `k` fits at `c`; the ground at `c` if it does.
 fn site_ok(
     b: &Builder,
@@ -272,6 +333,9 @@ fn site_ok(
     sites: &[LandmarkSite],
 ) -> Option<f32> {
     let g = b.g;
+    if !(p.min_from_spawn_m..=p.max_from_spawn_m).contains(&c.length()) {
+        return None;
+    }
     if (c - *settle).length() < p.min_from_settlement_m + k.radius_m {
         return None;
     }
@@ -290,6 +354,13 @@ fn site_ok(
     }
     // Cheap tests at the centre first.
     if g.route_clearance(c) < p.route_gap_m + k.radius_m || !b.dry(c.x, c.y) {
+        return None;
+    }
+    if k.near_road_m > 0.0
+        && net
+            .nearest(c)
+            .is_none_or(|h| h.dist > k.near_road_m || h.tunnel)
+    {
         return None;
     }
     let (mut lo, mut hi) = (f32::MAX, f32::MIN);

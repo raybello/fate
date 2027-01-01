@@ -1,0 +1,16 @@
+// A loot cache at a burnt-out gas station (FATE-128 landmark,
+// data/landmarks.ron): one charge of 2 picks. Shop and workshop salvage:
+// polymer, rubber, wire and steel, now and then a tyre. Weighted picks only
+// (no fixed lines, no empty picks), so every pick is one drop and the
+// 100k-roll odds check reads it. Solo claims are capped at Uncommon (07a §6).
+// Every number is tunable.
+(
+    version: 1,
+    source: "salvage.landmark.gas_station",
+    drops: (base: 2, per_drop: 0, max: 2),
+    entries: [
+        (weight: 45, pool: ["mat.polymer", "mat.rubber", "mat.copper_wire"], amount: Some((12, 18))),
+        (weight: 35, pool: ["mat.scrap_steel", "mat.glass"], amount: Some((12, 18))),
+        (weight: 20, pool: ["tire.street", "tire.all_terrain"], rarity: Some(Generic)),
+    ],
+)
