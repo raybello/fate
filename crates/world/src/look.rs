@@ -1,6 +1,6 @@
 //! The open world's look (FATE-128): a colour grade, sky, fog and haze per
 //! time of day and per biome (`data/world_look.ron`), over the shared
-//! lighting cycle (`data/day_night.ron`, `data/lighting.ron`). Only open
+//! lighting cycle (`CONFIG` in `render/src/day_night.rs`, `data/lighting.ron`). Only open
 //! worlds take it, so mission scenes keep their look.
 //!
 //! The client blends it each frame: the time weights come from the sun's

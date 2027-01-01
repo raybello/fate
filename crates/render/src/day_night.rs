@@ -1,24 +1,21 @@
 //! Presentation-only lighting clock. Hours wrap at midnight.
 
-use std::sync::OnceLock;
-
 use glam::{Quat, Vec3};
-use serde::Deserialize;
 
 use crate::{Frame, Lighting};
 
 const HOURS: f64 = 24.0;
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Key {
     hour: f64,
-    preset: String,
+    preset: &'static str,
     grade: (f32, f32, f32),
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+/// The cycle's tuning (docs/architecture/world-rendering.md). A Rust
+/// constant, not a `data/*.ron` file: a parsed table costs the web build its
+/// deserialiser, and the web client sits at its size budget. Multipliers use
+/// linear HDR RGB.
 struct Config {
     day_seconds: f64,
     start_hour: f64,
@@ -34,29 +31,57 @@ struct Config {
     lamp_cos_inner: f32,
     lamp_cos_outer: f32,
     lamp_color: (f32, f32, f32),
-    sodium_material: String,
+    sodium_material: &'static str,
     sodium_day: f32,
     sodium_night: f32,
-    keys: Vec<Key>,
+    /// Hours on the local lighting clock, ascending from 0.
+    keys: &'static [Key],
 }
 
+const CONFIG: Config = Config {
+    day_seconds: 1200.0,
+    start_hour: 12.0,
+    max_speed: 120.0,
+    orbit_tilt: 28.0,
+    moon_phase_hours: 12.0,
+    moon_color: (0.115, 0.175, 0.30),
+    sun_fade_degrees: 7.0,
+    moon_fade_degrees: 14.0,
+    lamp_offset: (0.0, 0.45, -1.65),
+    lamp_pitch: 3.0,
+    lamp_range: 70.0,
+    lamp_cos_inner: 0.985,
+    lamp_cos_outer: 0.92,
+    lamp_color: (8.0, 7.1, 5.6),
+    sodium_material: "lamp_sodium",
+    sodium_day: 0.20,
+    sodium_night: 2.30,
+    keys: &[
+        Key {
+            hour: 0.0,
+            preset: "midnight",
+            grade: (0.90, 0.97, 1.08),
+        },
+        Key {
+            hour: 6.5,
+            preset: "dawn",
+            grade: (1.04, 1.0, 0.95),
+        },
+        Key {
+            hour: 12.0,
+            preset: "noon",
+            grade: (1.0, 1.0, 1.0),
+        },
+        Key {
+            hour: 17.5,
+            preset: "dusk",
+            grade: (1.06, 0.99, 0.94),
+        },
+    ],
+};
+
 fn config() -> &'static Config {
-    static CONFIG: OnceLock<Config> = OnceLock::new();
-    CONFIG.get_or_init(|| {
-        let c: Config = ron::from_str(include_str!("../../../data/day_night.ron"))
-            .expect("data/day_night.ron is valid RON");
-        assert!(c.day_seconds > 0.0 && c.max_speed >= 1.0);
-        assert!(c.keys.len() >= 2 && c.keys[0].hour == 0.0);
-        assert!(c.keys.windows(2).all(|p| p[0].hour < p[1].hour));
-        assert!(
-            c.keys
-                .iter()
-                .all(|k| k.hour < HOURS && Lighting::preset(&k.preset).is_some())
-        );
-        assert!(c.sun_fade_degrees > 0.0 && c.moon_fade_degrees > 0.0);
-        assert!(c.lamp_range > 0.0 && c.lamp_cos_inner > c.lamp_cos_outer);
-        c
-    })
+    &CONFIG
 }
 
 /// Local clock control for a sandbox or capture.
@@ -209,8 +234,8 @@ pub fn sample(hour: f64) -> Lighting {
     let t = ((hour - a.hour) / (end - a.hour)) as f32;
     let t = t * t * (3.0 - 2.0 * t);
     let (la, lb) = (
-        Lighting::preset(&a.preset).unwrap(),
-        Lighting::preset(&b.preset).unwrap(),
+        Lighting::preset(a.preset).unwrap(),
+        Lighting::preset(b.preset).unwrap(),
     );
     let mix = |x, y| x + (y - x) * t;
     let tilt = c.orbit_tilt.to_radians();
@@ -263,6 +288,21 @@ pub fn headlight(frame: &mut Frame, pos: Vec3, rot: Quat, intensity: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn config_is_valid() {
+        let c = config();
+        assert!(c.day_seconds > 0.0 && c.max_speed >= 1.0);
+        assert!(c.keys.len() >= 2 && c.keys[0].hour == 0.0);
+        assert!(c.keys.windows(2).all(|p| p[0].hour < p[1].hour));
+        assert!(
+            c.keys
+                .iter()
+                .all(|k| k.hour < HOURS && Lighting::preset(k.preset).is_some())
+        );
+        assert!(c.sun_fade_degrees > 0.0 && c.moon_fade_degrees > 0.0);
+        assert!(c.lamp_range > 0.0 && c.lamp_cos_inner > c.lamp_cos_outer);
+    }
 
     #[test]
     fn clock_wraps_and_static_capture_stays_at_selected_hour() {

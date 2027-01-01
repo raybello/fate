@@ -321,8 +321,8 @@ range $R$, so the road stays lit at grazing angles 25 to 30 m ahead.
 | Headlight cone cosines, inner and outer | 0.985 and 0.92 |
 | Tunnel sodium emission, day and night | 0.20× and 2.30× |
 
-The controls live in `data/day_night.ron` and the sky and fog profiles live in
-`data/lighting.ron`.
+The controls are the `CONFIG` constant in `crates/render/src/day_night.rs` and
+the sky and fog profiles live in `data/lighting.ron`.
 
 ![Sun and moon cycle with the pickup headlight in the world sandbox](../assets/img/fate-128-light/world-day.gif)
 

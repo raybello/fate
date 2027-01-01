@@ -111,6 +111,11 @@ struct Globals {
     press: [[f32; 4]; crate::press::MAX_PRESS],
     press_box: [f32; 4],
     press_params: [f32; 4],
+    /// The sky (FATE-128): [`crate::sky::SkyState::raw`].
+    sky: [[f32; 4]; 3],
+    /// Cloud shadows (FATE-128): [`crate::sky::SkyState::shadow_grid`].
+    cloud_grid: [[f32; 4]; crate::sky::GRID * crate::sky::GRID / 4],
+    cloud_grid_at: [f32; 4],
     /// Weather (FATE-160): wetness, puddle share, rain, unused.
     weather: [f32; 4],
     /// Per cascade, the share of the shadow map's side it draws into
@@ -479,6 +484,8 @@ pub struct Renderer {
     wind: crate::wind::WindState,
     /// Foliage pressed by vehicles (FATE-128 motion).
     press: crate::press::PressState,
+    /// The sky's clouds (FATE-128).
+    sky: crate::sky::SkyState,
     last_dt: f32,
     exposure_idx: usize,
     exposure_ready: bool,
@@ -907,6 +914,7 @@ impl Renderer {
             time: 0.0,
             wind: crate::wind::WindState::default(),
             press: crate::press::PressState::default(),
+            sky: crate::sky::SkyState::default(),
             last_dt: 0.0,
             exposure_idx: 0,
             exposure_ready: false,
@@ -1139,6 +1147,16 @@ impl Renderer {
         self.post.update(dt);
         self.optics.update(dt);
         self.wind.advance(dt);
+        let w = self.wind.wind;
+        self.sky.advance(w.dir(), w.speed_mps, dt);
+    }
+
+    /// Sets the cloud cover (FATE-128 sky), 0 clear to 1 overcast: the open
+    /// world sets `SkyParams::BUILTIN`'s cover (the weather state's once it
+    /// lands); without a call the sky stays clear. Read when a frame
+    /// renders.
+    pub fn set_cloud_cover(&mut self, cover: f32) {
+        self.sky.cover = cover;
     }
 
     /// Sets the wind the foliage moves in (FATE-128 motion), from the

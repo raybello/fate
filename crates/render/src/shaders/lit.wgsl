@@ -50,7 +50,10 @@ struct VsOut {
     @location(3) params: vec4<f32>,
     @location(4) uv: vec2<f32>,
     @location(5) emissive: vec3<f32>,
-    @location(6) fade: f32,
+    // x: loading-primer fade (see lit_fs); y: sunlight past the clouds
+    // (FATE-128 sky), found per vertex since the clouds are kilometres
+    // across.
+    @location(6) fade: vec2<f32>,
 };
 
 @vertex
@@ -128,7 +131,7 @@ fn lit_vs(v: Vertex, i: Instance) -> VsOut {
     out.params = vec4<f32>(i.params.xyz, occl);
     out.uv = v.uv;
     out.emissive = i.emissive.rgb;
-    out.fade = i.emissive.w;
+    out.fade = vec2<f32>(i.emissive.w, cloud_shadow(world.xyz));
     return out;
 }
 
@@ -177,7 +180,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     if in.albedo.a < 0.0 && tex.a < -in.albedo.a {
         discard;
     }
-    if in.fade <= -1.0 && !dither_keep(in.clip.xy, in.fade) {
+    if in.fade.x <= -1.0 && !dither_keep(in.clip.xy, in.fade.x) {
         discard;
     }
     return lit_fs(in, front, tex.rgb);
@@ -248,12 +251,12 @@ fn lit_fs(in: VsOut, front: bool, tex: vec3<f32>) -> vec4<f32> {
         n = -n;
     }
     albedo = albedo * (1.0 - in.params.w);
-    albedo = mix(albedo, dents.primer.rgb, max(in.fade, 0.0));
+    albedo = mix(albedo, dents.primer.rgb, max(in.fade.x, 0.0));
     var s = Surface(albedo, in.params.x, in.params.y);
     s = apply_decals(in.world, n, s);
     // Meshes get wet but hold no puddles (vehicle roofs, crates).
     s = apply_weather(in.world, n, s, 0.0, 0.25);
-    let color = shade(s, n, in.world, in.emissive);
+    let color = shade(s, n, in.world, in.emissive, in.fade.y);
     let depth_m = max(dot(in.world - g.eye.xyz, g.cam_fwd.xyz), 0.05);
     return vec4<f32>(color, depth_m);
 }
@@ -292,7 +295,7 @@ struct TreadOut {
     @location(3) params: vec4<f32>,
     @location(4) uv: vec2<f32>,
     @location(5) emissive: vec3<f32>,
-    @location(6) fade: f32,
+    @location(6) fade: vec2<f32>,
     // (along the axis, up) from the loop's centre, mesh space.
     @location(7) loop_pos: vec2<f32>,
     @location(8) tread: vec4<f32>,

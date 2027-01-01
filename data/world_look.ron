@@ -1,6 +1,6 @@
 // The open world's look (FATE-128): colour grade, sky, fog and haze by time
 // of day and by biome, as multipliers over the shared lighting cycle
-// (data/day_night.ron, data/lighting.ron). Only open worlds take it; mission
+// (render/src/day_night.rs CONFIG, data/lighting.ron). Only open worlds take it; mission
 // scenes keep their look. The client's alone (crates/world/src/look.rs,
 // crates/client-web/src/look_view.rs); it changes no replay. Catalogue and
 // captures: docs/design/world-dressing.md, by

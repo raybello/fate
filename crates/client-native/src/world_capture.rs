@@ -39,6 +39,7 @@ pub(crate) const GIF_H: u32 = 270;
 
 /// A view: where the pickup waits (on the road, facing `heading`), the point
 /// the camera orbits, from which flat direction and how far and high.
+#[derive(Clone)]
 pub(crate) struct View {
     pub(crate) name: String,
     pub(crate) car: Vec3,

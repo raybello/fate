@@ -33,7 +33,8 @@ struct VsOut {
     @location(0) world: vec3<f32>,
     @location(1) normal: vec3<f32>,
     @location(2) @interpolate(flat) ids: vec2<u32>,
-    @location(3) weight: f32,
+    // x: weight of b; y: sunlight past the clouds (FATE-128 sky), per vertex.
+    @location(3) weight: vec2<f32>,
     @location(4) tint: vec4<f32>,
 };
 
@@ -46,7 +47,7 @@ fn vs_main(v: Vertex, i: Instance) -> VsOut {
     out.world = world.xyz;
     out.normal = (model * vec4<f32>(v.normal, 0.0)).xyz;
     out.ids = vec2<u32>(u32(round(v.blend.x * 255.0)), u32(round(v.blend.y * 255.0)));
-    out.weight = v.blend.z;
+    out.weight = vec2<f32>(v.blend.z, cloud_shadow(world.xyz));
     out.tint = i.tint;
     return out;
 }
@@ -85,7 +86,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     // material with no share is not sampled. Far away (FATE-128) the band
     // narrows to a step, so past 128 m each fragment samples one material.
     let k = smoothstep(64.0, 128.0, distance(in.world, g.eye.xyz)) * 0.29;
-    let t = smoothstep(0.2 + k, 0.8 - k, in.weight);
+    let t = smoothstep(0.2 + k, 0.8 - k, in.weight.x);
     var ca = vec3<f32>(0.0);
     var cb = vec3<f32>(0.0);
     if t < 1.0 {
@@ -102,7 +103,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let pool = mix(tp.layers[a].z, tp.layers[b].z, t);
     let soak = mix(tp.layers[a].w, tp.layers[b].w, t);
     s = apply_weather(in.world, n, s, pool, soak);
-    let color = shade(s, n, in.world, vec3<f32>(0.0));
+    let color = shade(s, n, in.world, vec3<f32>(0.0), in.weight.y);
     let depth_m = max(dot(in.world - g.eye.xyz, g.cam_fwd.xyz), 0.05);
     return vec4<f32>(color, depth_m);
 }

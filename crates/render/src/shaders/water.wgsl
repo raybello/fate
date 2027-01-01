@@ -225,7 +225,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let v = normalize(g.eye.xyz - in.world);
     let l = g.sun_dir.xyz;
     let fresnel = schlick(dot(n, v));
-    let sh = shadow_factor(in.world, n);
+    let sh = shadow_factor(in.world, n) * cloud_shadow(in.world);
     // The sky in the mirror direction: the environment light.
     let reflected = sky_color(reflect(-v, n)) * (0.35 + 0.65 * sh);
     let sun = ggx_specular(n, v, l, k.look.w, vec3<f32>(0.02)) * g.sun_color.rgb

@@ -141,6 +141,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         discard;
     }
     let s = Surface(albedo, rough, 0.0);
-    let color = shade(s, in.normal, in.world, vec3<f32>(0.0));
+    // Under the same cloud shadow as the ground (FATE-128 sky).
+    let color = shade(s, in.normal, in.world, vec3<f32>(0.0), cloud_shadow(in.world));
     return vec4<f32>(color, a);
 }

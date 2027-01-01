@@ -51,6 +51,14 @@ struct Globals {
     press: array<vec4<f32>, 48>,
     press_box: vec4<f32>,
     press_params: vec4<f32>,
+    // The sky (FATE-128, `sky.rs`): (cover, cloud layer y, 1 / scale m,
+    // opacity), (drift x, drift z, stars, shadow), (star density, 0, 0, 0).
+    sky: array<vec4<f32>, 3>,
+    // The sunlight left past the clouds on a 24 × 24 grid around the camera,
+    // four cells to a vec4 (`SkyState::shadow_grid`), and (origin x, z,
+    // 1 / cell m, cells on a side).
+    cloud_grid: array<vec4<f32>, 144>,
+    cloud_grid_at: vec4<f32>,
     // Weather (FATE-160): x wetness, y puddle share, z rain, w unused.
     weather: vec4<f32>,
     // Per cascade, the share of the shadow map's side it draws into
@@ -100,6 +108,53 @@ fn noise2(p: vec2<f32>) -> f32 {
 
 fn fbm2(p: vec2<f32>) -> f32 {
     return 0.5 * noise2(p) + 0.3 * noise2(p * 2.07 + 17.0) + 0.2 * noise2(p * 4.13 + 31.0);
+}
+
+// Cloud density at ground point `p` (x, z) of the cloud layer, 0..1:
+// `octaves` of value noise drifting with the wind, cut by the cover.
+fn cloud_density(p: vec2<f32>, octaves: i32) -> f32 {
+    let q = (p + g.sky[1].xy) * g.sky[0].z;
+    var n = 0.0;
+    var amp = 0.5;
+    var f = 1.0;
+    var norm = 0.0;
+    for (var i = 0; i < octaves; i = i + 1) {
+        n = n + amp * noise2(q * f + vec2<f32>(f32(i) * 17.3, f32(i) * 7.1));
+        norm = norm + amp;
+        amp = amp * 0.5;
+        f = f * 2.03;
+    }
+    n = n / norm;
+    let cover = g.sky[0].x;
+    // Cover 0: nothing passes; 1: everything does.
+    let cut = 1.0 - cover;
+    return smoothstep(cut - 0.08, cut + 0.22, n) * step(0.001, cover);
+}
+
+// How much sunlight reaches `world` past the clouds (FATE-128 sky): 1 in
+// the clear, down to 1 − shadow under a thick cloud, found where the ray to
+// the sun meets the cloud layer. The volumetric pass can multiply its sun
+// term by this for shafts through the gaps.
+// The CPU fills a grid around the camera with the same noise each frame,
+// so this is one bilinear lookup (all 1 at night or with no cloud).
+fn cloud_grid_cell(i: i32, j: i32) -> f32 {
+    let n = i32(g.cloud_grid_at.w);
+    let k = u32(clamp(j, 0, n - 1) * n + clamp(i, 0, n - 1));
+    return g.cloud_grid[k >> 2u][k & 3u];
+}
+
+fn cloud_shadow(world: vec3<f32>) -> f32 {
+    if g.sky[0].x < 0.001 || g.sun_dir.y < 0.02 {
+        return 1.0;
+    }
+    let uv = (world.xz - g.cloud_grid_at.xy) * g.cloud_grid_at.z - 0.5;
+    let i = floor(uv);
+    let f = uv - i;
+    let x = i32(i.x);
+    let z = i32(i.y);
+    let a = mix(cloud_grid_cell(x, z), cloud_grid_cell(x + 1, z), f.x);
+    let b = mix(cloud_grid_cell(x, z + 1), cloud_grid_cell(x + 1, z + 1), f.x);
+    return mix(a, b, f.y);
 }
 
 // The sky gradient seen along unit direction `dir`, without the sun disc.
@@ -293,14 +348,16 @@ fn ggx_specular(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, rough: f32, f0: vec3<f
 
 // PBR-lite: Lambert plus GGX for the sun (shadowed), hemisphere ambient, a
 // sky-coloured specular ambient, emission and fog. Linear HDR out.
-fn shade(s: Surface, n_in: vec3<f32>, world: vec3<f32>, emissive: vec3<f32>) -> vec3<f32> {
+// `cloud`: the sunlight left past the clouds (`cloud_shadow`, found per
+// vertex by the callers).
+fn shade(s: Surface, n_in: vec3<f32>, world: vec3<f32>, emissive: vec3<f32>, cloud: f32) -> vec3<f32> {
     let n = normalize(n_in);
     let v = normalize(g.eye.xyz - world);
     let l = g.sun_dir.xyz;
     let rough = clamp(s.rough, 0.05, 1.0);
     let metal = clamp(s.metal, 0.0, 1.0);
     let ndl = max(dot(n, l), 0.0);
-    let sh = shadow_factor(world, n);
+    let sh = shadow_factor(world, n) * cloud;
     let f0 = mix(vec3<f32>(0.04), s.albedo, metal);
     let spec = ggx_specular(n, v, l, rough, f0);
     let diffuse = (1.0 - metal) * s.albedo / PI;

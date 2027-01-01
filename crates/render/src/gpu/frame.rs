@@ -822,6 +822,7 @@ impl Renderer {
         }
         let wind = self.wind.raw(self.time);
         let press = self.press.raw(cam.eye, self.time);
+        let clouds = self.sky.shadow_grid(cam.eye, sun);
         let mut cascade_vp = [[[0f32; 4]; 4]; 4];
         let mut splits = [0f32; 4];
         for (i, c) in casc.iter().take(4).enumerate() {
@@ -899,6 +900,9 @@ impl Renderer {
             press: press.circles,
             press_box: press.bounds,
             press_params: press.params,
+            sky: self.sky.raw(cam.eye.y),
+            cloud_grid: clouds.cells,
+            cloud_grid_at: clouds.at,
             weather: self.weather.shader_params(),
             shadow_scale,
             shadow_layers,
