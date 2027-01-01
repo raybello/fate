@@ -1,0 +1,85 @@
+// The open world's look (FATE-128): colour grade, sky, fog and haze by time
+// of day and by biome, as multipliers over the shared lighting cycle
+// (data/day_night.ron, data/lighting.ron). Only open worlds take it; mission
+// scenes keep their look. The client's alone (crates/world/src/look.rs,
+// crates/client-web/src/look_view.rs); it changes no replay. Catalogue and
+// captures: docs/design/world-dressing.md, by
+// `fate-client-native --dressing-capture`.
+//
+// - times: dawn, noon, dusk and night blend by the sun's height and side
+//   (dawn east, dusk west). Each multiplies the cycle's `grade` (linear RGB
+//   before tone mapping), sky `zenith` and `horizon` (the horizon is also the
+//   fog colour), `sun` colour, distance `fog` (the haze), `height_fog` and
+//   `exposure`.
+// - biomes: by the ground under the camera and `blend_radius_m` around it,
+//   followed at `blend_per_s`. Each multiplies the time's `grade`, the
+//   horizon and fog (`fog_tint`), `fog` and `height_fog`, and sets the
+//   ambient `dust` rate (data/ambient.ron). Only `night_keep` of it stays at
+//   night.
+(
+    version: 1,
+    blend_radius_m: 90.0,
+    blend_per_s: 0.5,
+    night_keep: 0.35,
+    times: (
+        dawn: (
+            grade: [1.06, 0.98, 0.92],
+            zenith: [1.0, 0.95, 1.05],
+            horizon: [1.0, 0.95, 0.92],
+            sun: [1.0, 0.95, 0.9],
+            fog: 0.85,
+            height_fog: 1.1,
+            exposure: 1.0,
+        ),
+        noon: (
+            grade: [1.03, 1.0, 0.95],
+            zenith: [0.95, 0.98, 1.0],
+            horizon: [1.06, 1.02, 0.95],
+            sun: [1.0, 1.0, 1.0],
+            fog: 0.85,
+            height_fog: 0.9,
+            exposure: 1.0,
+        ),
+        dusk: (
+            grade: [1.05, 0.98, 0.92],
+            zenith: [1.05, 0.92, 1.0],
+            horizon: [1.02, 0.94, 0.9],
+            sun: [1.05, 0.95, 0.85],
+            fog: 0.85,
+            height_fog: 1.0,
+            exposure: 1.0,
+        ),
+        night: (
+            grade: [0.92, 0.98, 1.08],
+            zenith: [1.0, 1.0, 1.1],
+            horizon: [0.95, 1.0, 1.1],
+            sun: [1.0, 1.0, 1.0],
+            fog: 1.0,
+            height_fog: 1.0,
+            exposure: 1.05,
+        ),
+    ),
+    biomes: (
+        plains: (
+            grade: [0.98, 1.02, 0.96],
+            fog_tint: [0.98, 1.02, 1.0],
+            fog: 0.8,
+            height_fog: 0.8,
+            dust: 0.7,
+        ),
+        hills: (
+            grade: [0.97, 0.99, 1.03],
+            fog_tint: [0.97, 0.99, 1.04],
+            fog: 0.9,
+            height_fog: 1.0,
+            dust: 1.0,
+        ),
+        mesa: (
+            grade: [1.08, 0.98, 0.86],
+            fog_tint: [1.12, 0.98, 0.82],
+            fog: 1.35,
+            height_fog: 0.8,
+            dust: 2.2,
+        ),
+    ),
+)

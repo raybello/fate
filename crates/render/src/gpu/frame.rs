@@ -44,6 +44,10 @@ fn mul_point3(m: &[[f32; 4]; 4], p: Vec3) -> Vec3 {
 
 /// Instances visible through `frustum`, appended to `out` and grouped.
 /// `draws` must be sorted by (double-sided, texture, mesh, LOD).
+/// The light buffer a far cascade pass draws with: past the four the
+/// cascades sample, since the map being drawn is not the one sampled.
+const FAR_LIGHT: usize = 4;
+
 fn batch<T: Copy>(
     draws: &[Draw<T>],
     model: impl Fn(&T) -> &[[f32; 4]; 4],
@@ -213,16 +217,17 @@ impl Renderer {
         );
         // FATE-128 noon perf: with two or more cascades the farthest draws
         // into `shadow_far_scale` of the map's side (snapped to its own,
-        // larger texels), and its map is reused for up to
-        // `shadow_far_every` frames while it still covers the view and the
-        // sun has not moved.
+        // larger texels), and its map is kept while it still covers the
+        // view and the sun has not moved; the next one is drawn into a
+        // spare layer over two frames (`cascades::far_step`).
         let mut shadow_scale = [1.0f32; 4];
-        let mut far_reused = false;
+        let mut shadow_layers = [0.0, 1.0, 2.0, 3.0f32];
+        let mut far_draw = None;
         if n_casc >= 2 {
             let fi = n_casc as usize - 1;
             let s = table.shadow_far_scale;
             let far_size = ((self.shadow.size as f32 * s) as u32).max(1);
-            casc[fi] = cascades::fit(
+            let fit = cascades::fit(
                 &cam,
                 aspect,
                 sun,
@@ -232,28 +237,17 @@ impl Renderer {
                 far_size,
             )[fi];
             shadow_scale[fi] = far_size as f32 / self.shadow.size as f32;
-            match &mut self.far_shadow {
-                Some(k)
-                    if k.age + 1 < table.shadow_far_every
-                        && k.cascades == n_casc
-                        && k.size == self.shadow.size
-                        && k.sun.dot(sun) > 0.999_99
-                        && k.cascade.covers(&casc[fi], 0.04) =>
-                {
-                    k.age += 1;
-                    casc[fi] = k.cascade;
-                    far_reused = true;
-                }
-                _ => {
-                    self.far_shadow = Some(super::FarShadow {
-                        cascade: casc[fi],
-                        sun,
-                        cascades: n_casc,
-                        size: self.shadow.size,
-                        age: 0,
-                    });
-                }
-            }
+            let (shown, layer, draw) = cascades::far_step(
+                &mut self.far_shadow,
+                fit,
+                sun,
+                n_casc,
+                self.shadow.size,
+                table.shadow_far_every,
+            );
+            casc[fi] = shown;
+            shadow_layers[fi] = layer as f32;
+            far_draw = draw;
         } else {
             self.far_shadow = None;
         }
@@ -507,22 +501,31 @@ impl Renderer {
         // pipeline in the main pass; they cast shadows like the rest.
         let (cut_draws, draws): (Vec<_>, Vec<_>) =
             draws.into_iter().partition(|d| d.4.albedo[3] > 0.5);
-        let mut terrain: Vec<Draw<TerrainInstanceRaw>> = f
+        let terrain: Vec<Draw<TerrainInstanceRaw>> = f
             .terrain
             .iter()
             .map(|(m, r)| (*m, 0, false, 0, *r))
             .collect();
-        // Each chunk is its own mesh, so they go front to back too.
-        terrain.sort_by_cached_key(|d| {
-            let c = self
-                .meshes
-                .get(d.0.0 as usize)
-                .and_then(|m| m.as_ref())
-                .map_or(Vec3::ZERO, |gm| {
+        // Each chunk is its own mesh, so they go front to back too. Past
+        // `terrain_coarse_m` a chunk with a coarser level draws it (FATE-128
+        // noon perf), in the shadow passes as well.
+        let coarse_m = table.terrain_coarse_m;
+        let mut keyed: Vec<_> = terrain
+            .into_iter()
+            .map(|mut d| {
+                let gm = self.meshes.get(d.0.0 as usize).and_then(|m| m.as_ref());
+                let c = gm.map_or(Vec3::ZERO, |gm| {
                     Mat4::from_cols_array_2d(terrain_cols(&d.4)).transform_point3(gm.centre)
                 });
-            (c.distance_squared(eye).to_bits(), d.0)
-        });
+                let dist = c.distance(eye) - gm.map_or(0.0, |gm| gm.radius);
+                if coarse_m > 0.0 && dist > coarse_m && gm.is_some_and(|gm| !gm.lods.is_empty()) {
+                    d.3 = 1;
+                }
+                ((c.distance_squared(eye).to_bits(), d.0), d)
+            })
+            .collect();
+        keyed.sort_by_key(|(k, _)| *k);
+        let terrain: Vec<_> = keyed.into_iter().map(|(_, d)| d).collect();
 
         // Main pass and per-cascade instance lists, in one buffer each.
         let main_frustum = Frustum::from_view_proj(view_proj);
@@ -573,14 +576,21 @@ impl Renderer {
         // as casting none (`params.z` of `NO_SHADOW_CELL`, such as an
         // impostor card; pressable foliage still casts)
         // casts nowhere, and one smaller than `shadow_small_m` only into
-        // the first cascade. A reused far cascade draws nothing.
+        // the first cascade. The far cascade draws only when `far_draw`
+        // says, into its layer, with its own light, maybe half its casters.
         let small = table.shadow_small_m;
         let mut shadow_b = Vec::with_capacity(n_casc as usize);
         for (ci, c) in casc.iter().take(n_casc as usize).enumerate() {
-            if far_reused && ci + 1 == n_casc as usize {
-                shadow_b.push((Vec::new(), Vec::new()));
-                continue;
-            }
+            let far = ci + 1 == n_casc as usize && n_casc >= 2;
+            let (c, part) = match (far, far_draw) {
+                (false, _) => (*c, cascades::FarPart::All),
+                (true, Some(d)) => (d.cascade, d.part),
+                (true, None) => continue,
+            };
+            let (layer, light, clear) = match far_draw.filter(|_| far) {
+                Some(d) => (d.layer as usize, FAR_LIGHT, d.part.clears()),
+                None => (ci, ci, true),
+            };
             let fr = Frustum::from_view_proj(c.view_proj);
             let casters: Vec<_> = shadow_draws
                 .iter()
@@ -596,7 +606,15 @@ impl Renderer {
                     };
                     gm.radius * inst_model(&d.4).x_axis.truncate().length() >= small
                 })
-                .copied()
+                .enumerate()
+                .filter(|(i, _)| part.has(*i))
+                .map(|(_, d)| *d)
+                .collect();
+            let ground: Vec<_> = terrain
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| part.has(*i))
+                .map(|(_, d)| *d)
                 .collect();
             let (b, _) = batch(
                 &casters,
@@ -606,13 +624,13 @@ impl Renderer {
                 &mut self.inst_scratch,
             );
             let (t, _) = batch(
-                &terrain,
+                &ground,
                 terrain_cols,
                 &self.meshes,
                 &fr,
                 &mut self.tinst_scratch,
             );
-            shadow_b.push((b, t));
+            shadow_b.push((b, t, layer, light, clear, shadow_scale[ci]));
         }
         let inst_bytes: &[u8] = bytemuck::cast_slice(&self.inst_scratch);
         self.instances
@@ -724,6 +742,14 @@ impl Renderer {
                 &light,
             );
         }
+        if let Some(d) = far_draw {
+            let vp = d.cascade.view_proj.to_cols_array_2d();
+            let mut light = [0u8; 112];
+            light[..64].copy_from_slice(bytemuck::bytes_of(&vp));
+            light[64..].copy_from_slice(bytemuck::bytes_of(&wind));
+            self.queue
+                .write_buffer(&self.light_bufs[FAR_LIGHT], 0, &light);
+        }
         let (irradiance_min, irradiance_params) =
             f.irradiance
                 .as_ref()
@@ -777,6 +803,7 @@ impl Renderer {
             press_box: press.bounds,
             press_params: press.params,
             shadow_scale,
+            shadow_layers,
         };
         push_stage(
             &mut self.staging_cpu,
@@ -815,19 +842,19 @@ impl Renderer {
         let mut shadow_triangles = 0u64;
 
         // Shadow cascades.
-        for (ci, (b, t)) in shadow_b.iter().enumerate() {
-            // A reused far cascade keeps last drawn map.
-            if far_reused && ci + 1 == shadow_b.len() {
-                continue;
-            }
+        for (b, t, layer, light, clear, scale) in &shadow_b {
             let ts = self.timer.as_mut().and_then(|x| x.pass("shadows"));
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("shadow cascade"),
                 color_attachments: &[],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &self.shadow.layer_views[ci],
+                    view: &self.shadow.layer_views[*layer],
                     depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(1.0),
+                        load: if *clear {
+                            wgpu::LoadOp::Clear(1.0)
+                        } else {
+                            wgpu::LoadOp::Load
+                        },
                         store: wgpu::StoreOp::Store,
                     }),
                     stencil_ops: None,
@@ -836,9 +863,9 @@ impl Renderer {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            pass.set_bind_group(0, &self.light_binds[ci], &[]);
-            if shadow_scale[ci] < 1.0 {
-                let side = self.shadow.size as f32 * shadow_scale[ci];
+            pass.set_bind_group(0, &self.light_binds[*light], &[]);
+            if *scale < 1.0 {
+                let side = self.shadow.size as f32 * scale;
                 pass.set_viewport(0.0, 0.0, side, side, 0.0, 1.0);
             }
             if !t.is_empty() {

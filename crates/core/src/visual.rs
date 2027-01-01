@@ -173,6 +173,10 @@ pub struct GraphicsTable {
     /// Casters smaller than this, m (bounding radius), cast into the first
     /// cascade only: grass, small bushes and rocks.
     pub shadow_small_m: f32,
+    /// Terrain chunks farther than this, m (to their bounding sphere), draw
+    /// their coarser level (FATE-128 noon perf); 0 never does.
+    #[serde(default)]
+    pub terrain_coarse_m: f32,
     /// Cascade cap on WebGL2.
     pub webgl2_max_cascades: u32,
     /// Particle pool cap on WebGL2.
@@ -267,6 +271,7 @@ impl GraphicsTable {
         if t.shadow_far_every == 0
             || !(0.25..=1.0).contains(&t.shadow_far_scale)
             || t.shadow_small_m < 0.0
+            || t.terrain_coarse_m < 0.0
         {
             return Err(
                 "shadow_far_every must be 1 or more, shadow_far_scale in 0.25..=1, shadow_small_m 0 or more"
