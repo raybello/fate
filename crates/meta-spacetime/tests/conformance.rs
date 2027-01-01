@@ -74,6 +74,9 @@ fn harness(url: &str, db: &str) -> Stdb {
     let serving = issuer.clone();
     std::thread::spawn(move || fate_auth::serve(listener, serving));
     pollster::block_on(store.allow_issuer(&url, true)).expect("allow the dev issuer");
+    // And its audience: a token counts only for an allowed one.
+    let aud = format!("{url}\n{}", fate_auth::AUDIENCE);
+    pollster::block_on(store.allow_issuer(&aud, true)).expect("allow its audience");
     Stdb {
         store,
         rules,
@@ -158,6 +161,53 @@ fn spacetime_store_passes_the_conformance_suite() {
     }
     pollster::block_on(h.store.dev_check_invariants())
         .expect("audit invariants hold in the module");
+}
+
+/// FATE-99: SpacetimeDB checks a token's signature against the issuer's
+/// keys; the module also wants its audience allowed. A token of the same
+/// provider for another application is only an anonymous identity: it
+/// cannot reach the account its subject linked.
+#[test]
+fn a_token_for_another_audience_does_not_reach_the_linked_account() {
+    let Some((url, db)) = server() else {
+        eprintln!("skipped: set FATE_SPACETIME_URL");
+        return;
+    };
+    let h = harness(&url, &db);
+    let s = &h.store;
+    pollster::block_on(async {
+        let a = s
+            .sign_in(Credential::Dev {
+                subject: format!("audience-{}", h.nonce),
+                display_name: "Audience".into(),
+            })
+            .await
+            .expect("a");
+        let mut secret = (u128::from(h.nonce) << 8 | 0x99).to_le_bytes();
+        secret[15] = 0xfa;
+        s.begin_link(&a, secret).await.expect("begin link");
+        let subject = format!("aud-linker-{}", h.nonce);
+        let ours = h.issuer.mint(&subject, None, 600).expect("mint");
+        let linked = s
+            .link(Credential::Token(ours.clone()), secret)
+            .await
+            .expect("link");
+        assert_eq!(linked.account, a.account);
+        let theirs = h
+            .issuer
+            .mint_for(&subject, "someone-elses-app", None, 600)
+            .expect("mint");
+        let other = s
+            .sign_in(Credential::Token(theirs))
+            .await
+            .expect("an anonymous sign-in");
+        assert_ne!(
+            other.account, a.account,
+            "a token for another audience reached the linked account"
+        );
+        let again = s.sign_in(Credential::Token(ours)).await.expect("ours");
+        assert_eq!(again.account, a.account);
+    });
 }
 
 /// FATE-43: a second identity cannot read another player's rows through

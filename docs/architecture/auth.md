@@ -38,7 +38,7 @@ id_token, for tests and tools.
 | `account_identity` | identity | further identities: a linked provider's |
 | `account_link` | `issuer` and `subject` joined, unique | which game account a provider account is |
 | `link_secret` | the secret (hex) | pending links: account and expiry. Private |
-| `oidc_issuer` | issuer | issuers the publisher allows (`allow_issuer`) |
+| `oidc_issuer` | issuer, or issuer and audience joined by a newline | issuers the publisher allows (`allow_issuer`), and the audiences it allows for each |
 
 The `my_*` views find the caller's account through `account` or
 `account_identity`, so a linked device sees the same items.
@@ -148,6 +148,68 @@ plays solo as before.
 The tests in `account.rs`:
 - `the_keychain_keeps_and_forgets_a_token` (`FATE_TEST_KEYCHAIN=1`) runs on the real keychain, under an entry of its own. It passed on macOS.
 - `signs_in_links_and_recovers_against_a_local_stack` (`FATE_SPACETIME_URL`, `FATE_AUTH_URL`) signs in anonymously, links through the loopback flow, and recovers on a second "machine". It passed against a local SpacetimeDB and `fate-auth --dev`.
+
+## Email code only (Auth0)
+
+Both clients ask the provider for one connection: `connection=email`, Auth0's passwordless email,
+where the player types an email address and then the one-time code sent to it. The rest of the
+request is the same for both: `response_type=code`, `scope=openid email`, PKCE S256 and a random
+`state`. The web page comes back to its own address (`origin + pathname`), and the desktop to
+`http://127.0.0.1:47120/callback`.
+
+- **A refusal is shown, not lost.** When the provider sends `error=` instead of a code (for example
+  `the connection is not enabled` while the email connection is off for the application), the
+  desktop prints *the provider refused the sign-in: invalid_request: the connection is not
+  enabled*. The page keeps playing on the device's own account and puts the same text in
+  `fateAccount.state.linkError`.
+- **The loopback waits for `/callback`.** Other requests on the port (a favicon, or a connection the
+  browser opens ahead and sends nothing on) get a 404 or time out after 5 s, and the client keeps
+  waiting for the redirect.
+- **The dev provider behaves the same way.** `fate-auth --dev` only shows its form for
+  `connection=email`, and refuses anything else with Auth0's error. So CI's web sign-in job and
+  `signs_in_links_and_recovers_against_a_local_stack` fail if a client stops asking for the email
+  connection.
+
+### What the server checks
+
+SpacetimeDB checks a token when the connection opens: its signature against the keys the issuer
+publishes (`jwks_uri` in its discovery document), and its expiry. The module then takes a token as
+a provider account only when **both** of these are in `oidc_issuer`:
+
+- its issuer (`iss`), compared character for character (Auth0's ends with `/`);
+- that issuer joined by a newline to one of its audiences (`aud`). An Auth0 id_token's audience is
+  the application's client id.
+
+So a token that another application in the same Auth0 tenant got is only an anonymous identity. It
+can't reach an account its subject linked (`a_token_for_another_audience_does_not_reach_the_linked_account`).
+Allow them with:
+
+```sh
+fate-tools admin allow-issuer --issuer https://fate-playtest.us.auth0.com/ \
+  --audience 9fhUHCcEweW210WQpWNQ1Rf5Kwoy74sx --audience aguoCcwME5ST5NIBcuIRKBC1wR0Xww6w \
+  --url <store URL> --db <database> --token $OWNER_TOKEN
+```
+
+`scripts/playtest-host.sh up` does the same from `FATE_OIDC_ISSUER`, `FATE_OIDC_WEB_CLIENT` and
+`FATE_OIDC_DESKTOP_CLIENT`. `tools/dev/spacetime.sh allow-issuer <url>` allows the dev provider's
+audience, `fate`.
+
+### Checked against the owner's tenant (2027-01-01)
+
+| Check | Before the owner's changes | After |
+| --- | --- | --- |
+| Discovery, `https://fate-playtest.us.auth0.com/.well-known/openid-configuration` | issuer `https://fate-playtest.us.auth0.com/`, RS256 keys at `/.well-known/jwks.json`, PKCE S256 | the same |
+| Authorize, no `connection` | Auth0's default page: email and password, sign-up, **Continue with Google** (below) | refused: `no connections enabled for the client` |
+| Authorize, `connection=email`, web and desktop clients | refused at the callback: `the connection is not enabled` | `/u/login`, still with a password field and sign-up: the tenant's *Authentication Profile* is *Identifier + Password* |
+| Both callbacks, `https://raybello.github.io/fate/play/` and `http://127.0.0.1:47120/callback` | registered: Auth0 redirects to them | the same |
+| The desktop's loopback on 47120, Auth0's real redirect | caught by `wait_for_callback`; the game reports *the provider refused the sign-in: invalid_request: the connection is not enabled* | – |
+
+The owner's steps are in [Sign-in provider](../guides/sign-in-provider.md#2-passwordless-email).
+`cargo test -p fate-client-native -- --ignored the_real_tenant` checks the tenant again. It follows
+the authorize request with the desktop client, and passes once the page has an email field and no
+password or Google.
+
+![Auth0's default login page for Fate Desktop, with password, sign-up and Google](../assets/playtest/auth0-sign-in-default.png){ width="420" }
 
 ## Still to come (FATE-99)
 

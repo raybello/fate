@@ -118,9 +118,16 @@ start_store() {
     die "the store refused this build's module"
   # The sign-in provider (FATE-99, docs/guides/sign-in-provider.md): its
   # issuer exactly as its id_tokens' `iss` says, Auth0's with the slash.
+  # Its tokens count only for the game's two applications, whose client ids
+  # are their audience.
   if [ -n "${FATE_OIDC_ISSUER:-}" ]; then
-    store_cli call -s "playtest-$PORT" -y "$DB" allow_issuer "\"$FATE_OIDC_ISSUER\"" true >/dev/null ||
-      die "the store refused allow_issuer $FATE_OIDC_ISSUER"
+    [ -n "${FATE_OIDC_WEB_CLIENT:-}" ] && [ -n "${FATE_OIDC_DESKTOP_CLIENT:-}" ] ||
+      die "FATE_OIDC_ISSUER needs FATE_OIDC_WEB_CLIENT and FATE_OIDC_DESKTOP_CLIENT too"
+    for key in "$FATE_OIDC_ISSUER" "$FATE_OIDC_ISSUER\\n$FATE_OIDC_WEB_CLIENT" \
+      "$FATE_OIDC_ISSUER\\n$FATE_OIDC_DESKTOP_CLIENT"; do
+      store_cli call -s "playtest-$PORT" -y "$DB" allow_issuer "\"$key\"" true >/dev/null ||
+        die "the store refused allow_issuer $key"
+    done
   fi
 }
 

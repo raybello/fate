@@ -212,10 +212,24 @@ pub struct LinkSecret {
 /// Identity providers whose tokens may link or sign in to accounts. Only
 /// the publisher sets them (`allow_issuer`); SpacetimeDB's own anonymous
 /// tokens are never on the list.
+///
+/// A row is an issuer, or an issuer and an audience (the provider's client
+/// id for one of the game's applications) joined by a newline, as
+/// `account_link` joins its key. A token counts only when both its issuer
+/// and one of its audiences are on the list ([`oidc_allowed`]), so another
+/// application in the same tenant cannot sign in to the game (FATE-99).
 #[table(accessor = oidc_issuer)]
 pub struct OidcIssuer {
     #[primary_key]
     pub issuer: String,
+}
+
+/// Whether a token from `issuer` for `audience` may link or sign in:
+/// `allowed` says which `oidc_issuer` rows exist. SpacetimeDB has already
+/// checked its signature against the issuer's published keys (JWKS) and
+/// its expiry when the connection opened.
+fn oidc_allowed(allowed: impl Fn(&str) -> bool, issuer: &str, audience: &[String]) -> bool {
+    allowed(issuer) && audience.iter().any(|a| allowed(&format!("{issuer}\n{a}")))
 }
 
 #[table(accessor = activity_pity)]
@@ -1749,6 +1763,41 @@ pub fn expire_queue_ticket(ctx: &ReducerContext, expiry: QueueExpiry) {
 }
 
 #[cfg(test)]
+mod oidc_tests {
+    use super::*;
+
+    #[test]
+    fn a_token_needs_its_issuer_and_one_of_its_audiences_on_the_list() {
+        let iss = "https://fate-playtest.us.auth0.com/";
+        let rows = [
+            iss.to_string(),
+            format!("{iss}\n9fhUHCcEweW210WQpWNQ1Rf5Kwoy74sx"),
+            format!("{iss}\naguoCcwME5ST5NIBcuIRKBC1wR0Xww6w"),
+            "http://127.0.0.1:8090\nfate".to_string(),
+        ];
+        let allowed = |k: &str| rows.iter().any(|r| r == k);
+        let aud = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(oidc_allowed(allowed, iss, &aud(&["9fhUHCcEweW210WQpWNQ1Rf5Kwoy74sx"])));
+        assert!(oidc_allowed(
+            allowed,
+            iss,
+            &aud(&["https://api.example", "aguoCcwME5ST5NIBcuIRKBC1wR0Xww6w"])
+        ));
+        // Another application in the same tenant, or none at all.
+        assert!(!oidc_allowed(allowed, iss, &aud(&["someone-elses-app"])));
+        assert!(!oidc_allowed(allowed, iss, &[]));
+        // An audience row alone does not allow its issuer.
+        assert!(!oidc_allowed(allowed, "http://127.0.0.1:8090", &aud(&["fate"])));
+        // The issuer is compared exactly: Auth0's ends with a slash.
+        assert!(!oidc_allowed(
+            allowed,
+            iss.trim_end_matches('/'),
+            &aud(&["9fhUHCcEweW210WQpWNQ1Rf5Kwoy74sx"])
+        ));
+    }
+}
+
+#[cfg(test)]
 mod queue_expiry_tests {
     use super::*;
 
@@ -1769,7 +1818,9 @@ mod queue_expiry_tests {
 }
 
 /// Allows or refuses an identity provider's tokens for linking and signing
-/// in (FATE-99, ADR 0016). Only the publisher may call it.
+/// in (FATE-99, ADR 0016): `issuer` is the issuer, or the issuer and an
+/// audience joined by a newline (see [`OidcIssuer`]). Only the publisher
+/// may call it.
 #[reducer]
 pub fn allow_issuer(ctx: &ReducerContext, issuer: String, allowed: bool) -> Result<(), String> {
     let owner = ctx.db.config().id().find(0).ok_or("not initialised")?.owner;
@@ -1819,10 +1870,13 @@ pub fn register_server(
 /// allowed issuer (FATE-99): (issuer, subject).
 type Oidc = Option<(String, String)>;
 
+/// The caller's token's issuer, subject and audience, when it has one.
+type Claims = Option<(String, String, Vec<String>)>;
+
 fn run(
     tx: &TxContext,
     sender: Identity,
-    oidc: Oidc,
+    claims: Claims,
     connection: Option<ConnectionId>,
     now_us: i64,
     call: Call,
@@ -1877,7 +1931,11 @@ fn run(
                 .find(sender)
                 .map(|i| i.account)
         });
-    let oidc = oidc.filter(|(iss, _)| tx.db.oidc_issuer().issuer().find(iss.clone()).is_some());
+    let allowed = |k: &str| tx.db.oidc_issuer().issuer().find(k.to_string()).is_some();
+    let oidc: Oidc = claims
+        .filter(|(iss, _, aud)| oidc_allowed(allowed, iss, aud))
+        .map(|(iss, sub, _)| (iss, sub));
+
     match call {
         Call::SignIn { display_name } => {
             if let Some(id) = me {
@@ -2046,14 +2104,17 @@ pub fn meta_call(ctx: &mut ProcedureContext, call: Vec<u8>) -> Vec<u8> {
         Ok(call) => ctx.try_with_tx(|tx| {
             // SpacetimeDB checked the token when the connection opened
             // (FATE-99).
-            let oidc = tx
-                .sender_auth()
-                .jwt()
-                .map(|j| (j.issuer().to_string(), j.subject().to_string()));
+            let claims = tx.sender_auth().jwt().map(|j| {
+                (
+                    j.issuer().to_string(),
+                    j.subject().to_string(),
+                    j.audience().to_vec(),
+                )
+            });
             run(
                 tx,
                 sender,
-                oidc,
+                claims,
                 connection,
                 tx.timestamp.to_micros_since_unix_epoch(),
                 call.clone(),

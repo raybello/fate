@@ -39,7 +39,7 @@ function config() {
     // Back from the provider at the bare redirect URI: the config went
     // with the pending sign-in.
     const p = JSON.parse(sessionStorage.getItem(PENDING) || "null");
-    return q.get("code") && p?.cfg ? p.cfg : null;
+    return (q.get("code") || q.get("error")) && p?.cfg ? p.cfg : null;
   }
   return {
     meta: meta.replace(/\/$/, ""),
@@ -125,6 +125,9 @@ async function redirect(cfg, mode, secret) {
     client_id: cfg.client,
     redirect_uri: here(),
     scope: "openid email",
+    // Only the passwordless email connection: the provider sends a one-time
+    // code, with no password or social sign-in on its page (FATE-99).
+    connection: "email",
     state,
     code_challenge: challenge,
     code_challenge_method: "S256",
@@ -137,7 +140,17 @@ async function redirect(cfg, mode, secret) {
 async function returning(cfg, state) {
   const q = new URLSearchParams(location.search);
   const pending = JSON.parse(sessionStorage.getItem(PENDING) || "null");
-  if (!q.get("code") || !pending || q.get("state") !== pending.state) return false;
+  if (!pending || q.get("state") !== pending.state) return false;
+  if (q.get("error")) {
+    // The provider refused, e.g. a connection not on for this application:
+    // say why, and carry on with the device's own account.
+    sessionStorage.removeItem(PENDING);
+    history.replaceState(null, "", here() + (pending.back || ""));
+    state.linkError = `${q.get("error")}: ${q.get("error_description") || ""}`;
+    console.warn("the provider refused the sign-in:", state.linkError);
+    return false;
+  }
+  if (!q.get("code")) return false;
   sessionStorage.removeItem(PENDING);
   history.replaceState(null, "", here() + (pending.back || ""));
   const disc = await provider(cfg);
