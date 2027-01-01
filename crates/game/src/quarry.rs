@@ -193,9 +193,11 @@ pub struct QuarryDef {
     pub tip_m: f32,
     /// Terrain edits per tick across all players.
     pub edits_per_tick: u32,
-    /// A wrecked player's next pickup comes at their spawn point this long
-    /// after the wreck, s.
+    /// A wrecked player's next pickup comes this long after the wreck, s.
     pub respawn_s: f32,
+    /// A respawn needs this much room round its spawn point, m: no vehicle
+    /// and no husk nearer. Less than the spawn rows' spacing.
+    pub respawn_clear_m: f32,
     /// A replaced wreck's husk is cleared this long after the wreck, s.
     pub wreck_clear_s: f32,
     /// Scoring.
@@ -238,6 +240,12 @@ impl QuarryDef {
         }
         if self.tool.every_ticks == 0 || self.edits_per_tick == 0 {
             return Err("quarry: tool.every_ticks and edits_per_tick must be 1 or more".into());
+        }
+        // With more, a vehicle parked on the next spawn point blocks this one.
+        if !(0.0..SPAWN_LANE_M).contains(&self.respawn_clear_m) {
+            return Err(format!(
+                "quarry: respawn_clear_m must be 0 or more and under the {SPAWN_LANE_M} m between spawn points"
+            ));
         }
         let m = &self.map;
         if m.floor_y >= m.rim_y || m.floor_r >= m.rim_r || m.vein_r.0 > m.vein_r.1 {
@@ -1013,12 +1021,27 @@ pub fn quarry_post(
 #[derive(Resource, Clone, Debug)]
 pub struct QuarryRespawn(pub Option<fate_sim::vehicle::VehicleDef>);
 
-/// Gives every wrecked player a fresh vehicle at their spawn point
-/// `respawn_s` after the wreck; the ore in the wreck's bed is left as a pile
+/// The spawn points for a respawn of the player in `slot`: their own first,
+/// then the others by distance from it, then by number.
+pub fn respawn_spots(layout: &QuarryLayout, slot: usize) -> Vec<fate_sim::Isometry> {
+    let own = *layout.spawns.get(slot).unwrap_or(&layout.refinery);
+    let mut spots: Vec<fate_sim::Isometry> = layout
+        .spawns
+        .iter()
+        .map(|s| fate_sim::Isometry::from_pos(*s + Vec3::new(0.0, 0.05, 0.0)))
+        .collect();
+    crate::activity::nearest_first(own, &mut spots);
+    spots
+}
+
+/// Gives every wrecked player a fresh vehicle at the first of their
+/// [`respawn_spots`] that is clear ([`crate::activity::respawn_spot`]),
+/// `respawn_s` after the wreck, then clears the old husks; the ore in the wreck's bed is left as a pile
 /// where it stood.
 pub fn quarry_respawn(world: &mut World) {
     let now = world.resource::<Tick>().0;
-    if running(world.resource::<MatchClock>(), now).is_none() {
+    let playing = running(world.resource::<MatchClock>(), now).is_some();
+    if !crate::activity::respawns_run(world, playing) {
         return;
     }
     let Some(def) = world
@@ -1027,21 +1050,19 @@ pub fn quarry_respawn(world: &mut World) {
     else {
         return;
     };
-    let (after, merge) = {
-        let r = world.resource::<QuarryRun>();
-        (crate::ai::ticks(r.def.respawn_s), r.def.pile_merge_m)
+    let (after, clear_m, husk_life, merge) = {
+        let d = &world.resource::<QuarryRun>().def;
+        (
+            crate::ai::ticks(d.respawn_s),
+            d.respawn_clear_m,
+            crate::ai::ticks(d.wreck_clear_s),
+            d.pile_merge_m,
+        )
     };
-    let clear = crate::ai::ticks(world.resource::<QuarryRun>().def.wreck_clear_s);
-    crate::activity::clear_wrecks(world, clear);
     for (wreck, driver) in crate::activity::respawn_due(world, after) {
-        let at = {
-            let run = world.resource::<QuarryRun>();
-            run.layout
-                .spawns
-                .get(driver.0)
-                .copied()
-                .unwrap_or(run.layout.refinery)
-        };
+        let spots = respawn_spots(&world.resource::<QuarryRun>().layout, driver.0);
+        let at = crate::activity::respawn_spot(world, wreck, spots, clear_m, husk_life);
+        let Some(at) = at else { continue };
         let load = world.get::<OreLoad>(wreck).map_or(0.0, |l| l.0);
         let wreck_pos = {
             let p = world.resource::<Physics>();
@@ -1053,8 +1074,7 @@ pub fn quarry_respawn(world: &mut World) {
                 .filter(|e| p.world.body_exists(e.assembly.root))
                 .map(|e| p.world.body_state(e.assembly.root).pos)
         };
-        let pose = fate_sim::Isometry::from_pos(at + Vec3::new(0.0, 0.05, 0.0));
-        let Some(fresh) = crate::activity::respawn_at(world, wreck, driver, &def, pose) else {
+        let Some(fresh) = crate::activity::respawn_at(world, wreck, driver, &def, at) else {
             continue;
         };
         world.entity_mut(wreck).remove::<OreLoad>();
@@ -1067,6 +1087,7 @@ pub fn quarry_respawn(world: &mut World) {
             drop_pile(&mut run.piles, pos, load, merge);
         }
     }
+    crate::activity::clear_wrecks(world, husk_life);
 }
 
 /// The objective cues for the local player ([`crate::activity::LocalSlot`])
