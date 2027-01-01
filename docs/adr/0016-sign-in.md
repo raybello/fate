@@ -84,7 +84,8 @@ chosen by the owner on 31 December 2026.
   the same identity, so `account_identity` finds the same account and
   inventory.
 - **Trusted issuers:** only issuers the publisher allows (`allow_issuer`)
-  can link or sign in as provider accounts. SpacetimeDB's own anonymous
+  can link or sign in as provider accounts, and only for the audiences it
+  allows with them: the client ids of the game's own applications. SpacetimeDB's own anonymous
   tokens are never on the list.
 
 ```mermaid
