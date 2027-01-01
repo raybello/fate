@@ -331,5 +331,20 @@ xychart-beta
 
 ## Playtest
 
-The 12-human internal playtest the acceptance asks for needs the networked client (FATE-57 to
-FATE-59) and a hosted server; its notes go in `docs/playtests/` when it runs.
+Everything the 12-human internal playtest needs is on `main`: the networked client (FATE-57 to
+FATE-59), **Play online**, the hosted servers and remote joins through the tunnel (FATE-67). The
+[Phase 3 playtest guide](../../playtests/phase3-guide.md) says how to host and join a session. Its
+notes go in `docs/playtests/` from the [template](../../playtests/TEMPLATE.md); none has been
+recorded yet, so this acceptance point is still open.
+
+Until then, the bots stand in for the players. `twelve_bots_play_a_match_and_the_store_takes_the_report`
+(`crates/server-activity/tests/brawl.rs`) drafts 12 bots by rating, plays a match to its end on the
+real rules, with one player leaving halfway, and sends the report through the store. It checks:
+
+- the standings, teams and placements;
+- each player's contribution against the formula, up to the store's cap;
+- the wrecked pickups in the garages, as `persist_wrecks` says;
+- every player's drops from the real `data/loot/scrapyard_brawl.ron`: as many as their contribution
+  earns, and every part Scrap-Born.
+
+`crates/meta-memory/tests/match_wrecks.rs` runs the wreck rule with the flag on and off.
