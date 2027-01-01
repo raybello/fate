@@ -52,6 +52,7 @@ mod brawl_capture;
 mod camp_capture;
 mod cue_capture;
 mod cull_capture;
+mod decals_capture;
 mod dent_capture;
 mod dressing_capture;
 mod excavator_capture;
@@ -76,6 +77,7 @@ mod tread_capture;
 mod vfx_capture;
 mod visual_smoke;
 mod water_capture;
+mod weather_capture;
 mod workbench_capture;
 mod world_capture;
 
@@ -210,6 +212,17 @@ struct Args {
     /// into this folder, then exit (FATE-128).
     #[arg(long, value_name = "DIR")]
     world_capture: Option<PathBuf>,
+    /// Capture the open world's weather (dust storm, rain and wet roads) by
+    /// day and night, with its frame-time cost, headless into this folder,
+    /// then exit (FATE-160). `--frames`: the timed frames each way (60).
+    #[arg(long, value_name = "DIR")]
+    weather_capture: Option<PathBuf>,
+    /// Capture the open world's ground decals (road paint, cracks,
+    /// potholes, oil, skid marks, scorch) without and with them, by day and
+    /// night, with their frame-time cost, headless into this folder, then
+    /// exit (FATE-161). `--frames`: the timed frames each way (60).
+    #[arg(long, value_name = "DIR")]
+    decals_capture: Option<PathBuf>,
     /// Capture the open world's dressing and look (stray items, camps,
     /// grade, sky and fog) at dawn, noon, dusk and night, before and after,
     /// with frame times, into this folder, then exit (FATE-128).
@@ -264,6 +277,14 @@ struct Args {
     /// Local cycle playback multiplier for captures.
     #[arg(long)]
     time_speed: Option<f64>,
+    /// Weather in the open world (FATE-160): clear, dust, rain or off; the
+    /// world's schedule when not given.
+    #[arg(long, default_value = "")]
+    weather: String,
+    /// Draw no ground decals (FATE-161), for before-and-after captures and
+    /// frame-time comparisons.
+    #[arg(long)]
+    no_decals: bool,
     /// Local irradiance quality override (off, low or high).
     #[arg(long)]
     gi: Option<String>,
@@ -706,6 +727,8 @@ impl Client {
         if let Some(time) = time {
             demo.set_time(time);
         }
+        demo.weather.set_option(&self.args.weather);
+        demo.decals.hidden = self.args.no_decals;
         if let Some(tier) = self.args.irradiance()? {
             demo.set_irradiance(tier);
         }
@@ -1473,6 +1496,8 @@ impl Client {
         if let Some(time) = time {
             demo.set_time(time);
         }
+        demo.weather.set_option(&self.args.weather);
+        demo.decals.hidden = self.args.no_decals;
         if let Some(tier) = irradiance {
             demo.set_irradiance(tier);
         }
@@ -1731,6 +1756,12 @@ fn main() -> Result<()> {
     }
     if let Some(dir) = &args.world_capture {
         return world_capture::run(dir);
+    }
+    if let Some(dir) = &args.weather_capture {
+        return weather_capture::run(dir, args.frames.unwrap_or(60));
+    }
+    if let Some(dir) = &args.decals_capture {
+        return decals_capture::run(dir, args.frames.unwrap_or(60));
     }
     if let Some(dir) = &args.dressing_capture {
         if let Some(label) = &args.dressing_materials {

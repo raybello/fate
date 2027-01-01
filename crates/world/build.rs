@@ -1,5 +1,6 @@
-//! FATE-128: `data/foliage.ron`, `data/worldgen.ron`, `data/roadside.ron`, `data/landmarks.ron` and
-//! `data/ambient.ron` as Rust
+//! FATE-128: `data/foliage.ron`, `data/worldgen.ron`, `data/roadside.ron`, `data/landmarks.ron`,
+//! `data/ambient.ron`, `data/weather.ron` (FATE-160) and `data/ground_decals.ron`
+//! (FATE-161) as Rust
 //! constructors for wasm32, so the browser build carries no RON
 //! deserializer for them (their visitors were about 15 KB of gzip). Native
 //! builds parse the files at run time, and tests check the two agree, so
@@ -195,6 +196,28 @@ fn ambient_type(path: &str) -> &'static str {
     }
 }
 
+/// The struct type at each path of `data/weather.ron`.
+fn weather_type(path: &str) -> &'static str {
+    match path {
+        "" => "WeatherParams",
+        "dust" => "DustStormParams",
+        "rain" => "RainParams",
+        other => panic!("data/weather.ron: no type for `{other}`"),
+    }
+}
+
+/// The struct type at each path of `data/ground_decals.ron`.
+fn ground_decals_type(path: &str) -> &'static str {
+    match path {
+        "" => "GroundDecalParams",
+        "paint" => "PaintParams",
+        "cracks" | "potholes" | "oil" => "ScatterParams",
+        "skids" => "SkidParams",
+        "scorch" => "ScorchParams",
+        other => panic!("data/ground_decals.ron: no type for `{other}`"),
+    }
+}
+
 /// `v` at `path` of a data file as a Rust expression, with `ty` naming the
 /// struct at each path.
 fn emit(v: &ron::Value, path: &str, field: &str, o: &mut String, ty: fn(&str) -> &'static str) {
@@ -292,6 +315,8 @@ fn main() {
     worldgen();
     generic("roadside", roadside_type);
     generic("ambient", ambient_type);
+    generic("weather", weather_type);
+    generic("ground_decals", ground_decals_type);
     generic("world_look", look_type);
     generic("landmarks", landmarks_type);
     let path = "../../data/foliage.ron";

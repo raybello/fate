@@ -264,7 +264,7 @@ fn write_registry(root: &Path) {
         let n = d["draws"].as_array().unwrap().len();
         writeln!(out, "    PortedSource {{\n        id: \"{id}\",\n        draws: include_str!(\"{id}/draws.json\"),\n        shaders: &[").unwrap();
         for k in 0..n {
-            writeln!(out, "            (include_str!(\"{id}/{k}.vert.wgsl\"), include_str!(\"{id}/{k}.frag.wgsl\")),").unwrap();
+            writeln!(out, "            (vfx_wgsl!(\"ported/{id}/{k}.vert.wgsl\"), vfx_wgsl!(\"ported/{id}/{k}.frag.wgsl\")),").unwrap();
         }
         out.push_str("        ],\n    },\n");
     }
