@@ -81,6 +81,8 @@ pub mod solo_meta;
 pub mod stats;
 #[path = "terrain_view.rs"]
 pub mod terrain_view;
+#[path = "trail_view.rs"]
+pub mod trail_view;
 #[path = "vfx_view.rs"]
 pub mod vfx_view;
 #[path = "workbench_view.rs"]
@@ -179,6 +181,8 @@ pub struct Demo {
     /// The open world's ambient life (FATE-128): dust, leaves, birds and
     /// night glow, the client's alone.
     pub ambient: ambient_view::AmbientView,
+    /// Dust and mud behind the wheels (FATE-128 motion), the client's alone.
+    pub trails: trail_view::TrailView,
     /// Last frame's camera eye, local (foliage gathers around it).
     last_eye: fate_core::Vec3,
     /// The open world's grass (FATE-128).

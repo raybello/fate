@@ -300,5 +300,97 @@ pub fn run(out: &Path) -> Result<()> {
     );
     std::fs::write(out.join("press-gpu.json"), &json)?;
     println!("press gpu: {json}");
+    trails(&mut r, &mut d, out, start, dir, root)?;
+    Ok(())
+}
+
+/// The wheel trails: dust behind the pickup accelerating through the grass
+/// (`trail-dust.gif`), the same drive on ground the weather has wetted
+/// (`trail-mud.gif`, `trails.wet` = 1), stills of both, and what the dust
+/// costs at its worst (`trail-gpu.json`: trails on and off in alternating
+/// blocks of frames, and the particles emitted).
+fn trails(
+    r: &mut Renderer,
+    d: &mut Demo,
+    out: &Path,
+    start: Vec3,
+    dir: Vec2,
+    root: fate_sim::BodyHandle,
+) -> Result<()> {
+    let fwd = Vec3::new(dir.x, 0.0, dir.y);
+    let side = Vec2::new(-dir.y, dir.x);
+    let follow = |d: &mut Demo, k: u32| {
+        let s = d.app.world.resource::<Physics>().world.body_state(root);
+        d.orbit.target = s.pos - fwd * 3.0 + Vec3::Y * 0.5;
+        let weave = 0.18 * ((k as f32) / 70.0).sin();
+        d.app.world.insert_resource(LiveInput(InputFrame {
+            throttle: InputFrame::axis(1.0),
+            steer: InputFrame::axis(weave),
+            ..Default::default()
+        }));
+    };
+    for (name, wet) in [("dust", 0.0f32), ("mud", 1.0)] {
+        d.trails.wet = wet;
+        settle(r, d, start, dir, 90)?;
+        aim(
+            d,
+            &View {
+                name: name.into(),
+                car: start,
+                heading: dir,
+                target: start,
+                from: (Vec2::new(side.x, side.y) * 0.7 - dir * 0.7).normalize(),
+                distance: 15.0,
+                pitch: 0.3,
+            },
+        );
+        record(r, d, &out.join(format!("trail-{name}.gif")), 300, follow)?;
+        let f = d.frame(r, fate_core::DT_F64, "");
+        let img = r.capture(f);
+        let png = out.join(format!("trail-{name}.png"));
+        crate::save_png(&png, &img)?;
+        println!("wrote {}", png.display());
+    }
+    d.trails.wet = 0.0;
+    // The cost: the same drive, trails on and off in blocks of twenty
+    // frames (particles live up to three seconds, so each block is
+    // measured from its tenth frame).
+    settle(r, d, start, dir, 60)?;
+    let (mut on, mut off) = (Vec::new(), Vec::new());
+    let mut emitted = 0u64;
+    for k in 0..900u32 {
+        follow(d, k);
+        let shown = (k / 60) % 2 == 0;
+        d.trails.hidden = !shown;
+        let f = d.frame(r, fate_core::DT_F64, "");
+        r.render_offscreen(f);
+        r.wait_idle();
+        emitted += u64::from(d.trails.emitted);
+        if k >= 120
+            && k % 60 >= 40
+            && let Some(ms) = r.stats().gpu_total_ms()
+        {
+            if shown {
+                on.push(ms);
+            } else {
+                off.push(ms);
+            }
+        }
+    }
+    d.trails.hidden = false;
+    let med = |v: &mut Vec<f32>| {
+        v.sort_by(f32::total_cmp);
+        v.get(v.len() / 2).copied().unwrap_or(0.0)
+    };
+    let (m_on, m_off) = (med(&mut on), med(&mut off));
+    let json = format!(
+        "{{\"frames\":{},\"gpu_p50_on_ms\":{m_on:.3},\"gpu_p50_off_ms\":{m_off:.3},\"particles_per_s\":{:.1},\"live_particles\":{},\"adapter\":\"{}\"}}",
+        on.len() + off.len(),
+        emitted as f64 / (450.0 / 60.0),
+        r.stats().particles,
+        r.adapter_name().replace('"', "'"),
+    );
+    std::fs::write(out.join("trail-gpu.json"), &json)?;
+    println!("trail gpu: {json}");
     Ok(())
 }

@@ -60,6 +60,8 @@ pub struct MotionParams {
     pub version: u32,
     /// Foliage pressed by vehicles.
     pub press: PressParams,
+    /// Dust and mud behind wheels.
+    pub trails: crate::trails::TrailParams,
 }
 
 /// `data/motion.ron`, compiled in.
@@ -84,6 +86,7 @@ impl MotionParams {
         if s.flatten > 1.0 {
             return Err("press: flatten above 1 would push plants into the ground".into());
         }
+        p.trails.validate()?;
         Ok(p)
     }
 

@@ -148,6 +148,7 @@ impl Demo {
             let _p = fate_core::prof::span("roadside and ambient gather");
             self.roadside.frame(r, &self.app, eye);
             self.ambient.frame(r, &self.app, eye, dt);
+            self.trails.frame(r, &self.app, eye, dt as f32);
         }
         drop(p);
     }

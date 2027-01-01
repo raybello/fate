@@ -14,6 +14,17 @@
 // - flatten, push: how far a pressed plant's vertex at height h goes down
 //   (flatten · h) and out from the circle's centre (push · h) at full press.
 // - max_height_m: vertices above this are not pressed (tree crowns).
+//
+// trails: dust behind wheels on dry ground, mud sprayed on wet ground (wet
+// ground is the tyre's Mud surface, and all soft ground once the weather
+// state wets it). A wheel on the ground sheds (speed − min_speed_mps) ×
+// per_mps particles a second, times 1 + slip_boost × slip (|κ| + |tan α|,
+// at most 2), in bursts every burst_s, from wheels within reach_m of the
+// camera; the total is capped at max_per_s times the preset's VFX density.
+// Dust puffs grow with speed up to size_m at full_speed_mps, rise, drift
+// with the wind (data/wind.ron) and fade; their colour is the surface's
+// (dirt also covers grass; asphalt raises none). Mud clods are thrown up and
+// back and fall under gravity.
 (
     version: 1,
     press: (
@@ -25,5 +36,36 @@
         flatten: 0.85,
         push: 0.8,
         max_height_m: 2.5,
+    ),
+    trails: (
+        reach_m: 120.0,
+        burst_s: 0.05,
+        max_per_s: 360.0,
+        full_speed_mps: 18.0,
+        dust: (
+            min_speed_mps: 2.5,
+            per_mps: 1.6,
+            slip_boost: 2.5,
+            size_m: (0.7, 3.2),
+            life_s: (1.4, 3.0),
+            rise: -0.08,
+            drag: 0.9,
+            lift_mps: 0.8,
+            behind: 0.18,
+            wind: 0.5,
+            dirt: (0.40, 0.33, 0.25, 0.42),
+            sand: (0.70, 0.60, 0.45, 0.45),
+            rock: (0.52, 0.50, 0.47, 0.22),
+        ),
+        mud: (
+            min_speed_mps: 1.5,
+            per_mps: 3.0,
+            slip_boost: 4.0,
+            size_m: (0.10, 0.06),
+            life_s: (0.5, 0.9),
+            lift_mps: 2.8,
+            behind: 0.35,
+            color: (0.10, 0.07, 0.045, 1.0),
+        ),
     ),
 )
