@@ -172,7 +172,9 @@ On 31 December 2026 the step changed 72 models: every TRELLIS.2 prop, two
 enemies and the crane. 34 materials had a texture mean metal over 0.15 and
 were capped. The lift raised 73 of the 79 TRELLIS.2 base colours, 34 of them by
 the full 2.5. The models grew from 173.1 to 176.7 MB (+2.1 %) from the
-re-encoded images.
+re-encoded images. On 1 January 2027 it ran over the 16 landmark models from
+slice 2 (gas station, overpass, water tower, radio mast, plane crash and the
+ruins), which had gone in before the step.
 
 Each sheet shows noon and dusk. The top row is before the step, the middle row with the metal and roughness bake, the bottom row with the albedo lift as well. The
 pickup (vehicle pack, no metal-roughness texture) is the control and does
