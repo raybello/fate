@@ -639,6 +639,8 @@ impl MetaStore for MemoryStore {
                 }
             }
         };
+        // An account made before the starter pickup came armed.
+        e.arm_starter(&mut st.t, acc)?;
         Ok(self.mint(st, acc))
     }
 
