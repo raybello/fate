@@ -673,9 +673,15 @@ mod tests {
         let page = page.expect("a page within 10 redirects");
         let lower = page.to_lowercase();
         assert!(lower.contains("email"), "no email field");
-        for offered in ["type=\"password\"", "google-oauth2"] {
-            assert!(!lower.contains(offered), "the page offers {offered}");
-        }
+        assert!(!lower.contains("google-oauth2"), "the page offers Google");
+        // Auth0 keeps a hidden password input on the identifier page as a
+        // password-manager decoy; only a visible one means a password prompt.
+        let visible_password = lower
+            .split("<input")
+            .skip(1)
+            .map(|i| &i[..i.find('>').unwrap_or(i.len())])
+            .any(|i| i.contains("type=\"password\"") && !i.contains("hidden"));
+        assert!(!visible_password, "the page asks for a password");
     }
 
     /// End to end against a local SpacetimeDB and the dev provider, when

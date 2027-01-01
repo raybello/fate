@@ -200,16 +200,26 @@ audience, `fate`.
 | --- | --- | --- |
 | Discovery, `https://fate-playtest.us.auth0.com/.well-known/openid-configuration` | issuer `https://fate-playtest.us.auth0.com/`, RS256 keys at `/.well-known/jwks.json`, PKCE S256 | the same |
 | Authorize, no `connection` | Auth0's default page: email and password, sign-up, **Continue with Google** (below) | refused: `no connections enabled for the client` |
-| Authorize, `connection=email`, web and desktop clients | refused at the callback: `the connection is not enabled` | `/u/login`, still with a password field and sign-up: the tenant's *Authentication Profile* is *Identifier + Password* |
+| Authorize, `connection=email`, web and desktop clients | refused at the callback: `the connection is not enabled` | *Welcome*: one email field and **Continue** (below), for *Fate web* and *Fate Desktop*; after an email, *Verify Your Identity* asks for the code. No password field, no Google. *Sign up* also asks only for an email |
 | Both callbacks, `https://raybello.github.io/fate/play/` and `http://127.0.0.1:47120/callback` | registered: Auth0 redirects to them | the same |
-| The desktop's loopback on 47120, Auth0's real redirect | caught by `wait_for_callback`; the game reports *the provider refused the sign-in: invalid_request: the connection is not enabled* | – |
+| The desktop's loopback on 47120, Auth0's real redirect | caught by `wait_for_callback`; the game reports *the provider refused the sign-in: invalid_request: the connection is not enabled* | not repeated: a code redirect needs a real inbox; the flow after the code is the one CI runs against the dev provider |
 
 The owner's steps are in [Sign-in provider](../guides/sign-in-provider.md#2-passwordless-email).
 `cargo test -p fate-client-native -- --ignored the_real_tenant` checks the tenant again. It follows
 the authorize request with the desktop client, and passes once the page has an email field and no
-password or Google.
+password or Google. It passes since the owner chose *Identifier First*. The page still carries a
+hidden password input (a decoy for password managers), so the test looks for a visible one.
 
-![Auth0's default login page for Fate Desktop, with password, sign-up and Google](../assets/playtest/auth0-sign-in-default.png){ width="420" }
+The two screens a player sees, captured from the desktop client's authorize request. The code
+screen was reached with `fate-docs@example.com`, a reserved address no mail reaches; Auth0 makes
+the user only when a code is verified, so no account was created.
+
+![Auth0's email screen for Fate Desktop: one email field and Continue](../assets/playtest/auth0-sign-in-email.png){ width="420" }
+![Auth0's code screen: the email sent, and a field for the code](../assets/playtest/auth0-sign-in-code.png){ width="420" }
+
+Before the owner's changes, Auth0's default page offered a password, sign-up and Google:
+
+![Auth0's default login page for Fate Desktop, with password, sign-up and Google](../assets/playtest/auth0-sign-in-default.png){ width="300" }
 
 ## Still to come (FATE-99)
 
