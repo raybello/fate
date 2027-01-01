@@ -65,6 +65,8 @@ pub mod game_ui;
 pub mod garage_roster;
 #[path = "garage_view.rs"]
 pub mod garage_view;
+#[path = "impostor_view.rs"]
+pub mod impostor_view;
 #[path = "look_view.rs"]
 pub mod look_view;
 #[path = "map_view.rs"]
