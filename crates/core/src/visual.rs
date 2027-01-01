@@ -110,6 +110,14 @@ pub struct GraphicsPreset {
     /// further than the far ground reaches (`data/residency.ron`).
     #[serde(default = "default_structure_draw")]
     pub structure_draw_m: f32,
+    /// From how far a tree with a baked impostor draws as its card, m
+    /// (FATE-128 noon perf); 0 keeps every tree a model.
+    #[serde(default = "default_impostor")]
+    pub impostor_m: f32,
+}
+
+fn default_impostor() -> f32 {
+    150.0
 }
 
 fn default_prop_distance() -> f32 {
@@ -156,6 +164,19 @@ pub struct GraphicsTable {
     pub presets: Vec<GraphicsPreset>,
     /// Cascade split blend: 0 uniform, 1 logarithmic.
     pub cascade_lambda: f32,
+    /// The farthest cascade is drawn again only every this many frames, or
+    /// sooner when the view or the sun has moved (FATE-128 noon perf).
+    pub shadow_far_every: u32,
+    /// Share of the shadow map's side the farthest cascade draws into, for
+    /// two or more cascades (its texels grow by its inverse).
+    pub shadow_far_scale: f32,
+    /// Casters smaller than this, m (bounding radius), cast into the first
+    /// cascade only: grass, small bushes and rocks.
+    pub shadow_small_m: f32,
+    /// Terrain chunks farther than this, m (to their bounding sphere), draw
+    /// their coarser level (FATE-128 noon perf); 0 never does.
+    #[serde(default)]
+    pub terrain_coarse_m: f32,
     /// Cascade cap on WebGL2.
     pub webgl2_max_cascades: u32,
     /// Particle pool cap on WebGL2.
@@ -234,6 +255,9 @@ impl GraphicsTable {
             {
                 return Err(format!("{:?}: distances must be positive", p.id));
             }
+            if p.impostor_m < 0.0 {
+                return Err(format!("{:?}: impostor_m must be 0 or more", p.id));
+            }
             if p.structure_far_m <= 0.0 || p.structure_draw_m <= p.structure_far_m {
                 return Err(format!(
                     "{:?}: structure_draw_m must be past structure_far_m",
@@ -243,6 +267,16 @@ impl GraphicsTable {
             if !(0.1..=1.0).contains(&p.vfx_density) {
                 return Err(format!("{:?}: vfx_density must be in 0.1..=1.0", p.id));
             }
+        }
+        if t.shadow_far_every == 0
+            || !(0.25..=1.0).contains(&t.shadow_far_scale)
+            || t.shadow_small_m < 0.0
+            || t.terrain_coarse_m < 0.0
+        {
+            return Err(
+                "shadow_far_every must be 1 or more, shadow_far_scale in 0.25..=1, shadow_small_m 0 or more"
+                    .into(),
+            );
         }
         if !(0.0..0.5).contains(&t.structure_fade) {
             return Err("structure_fade must be in 0..0.5".into());

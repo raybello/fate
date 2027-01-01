@@ -277,6 +277,7 @@ pub fn run_net(
             triangles: st.triangles,
             shadow_triangles: st.shadow_triangles,
             spans,
+            gpu_passes: gpu_passes(st),
         };
         rows.push_str(&row.json());
         rows.push('\n');
@@ -347,6 +348,7 @@ fn capture(
             triangles: st.triangles,
             shadow_triangles: st.shadow_triangles,
             spans,
+            gpu_passes: gpu_passes(st),
         };
         rows.push_str(&row.json());
         rows.push('\n');
@@ -408,6 +410,19 @@ struct Row {
     triangles: u64,
     shadow_triangles: u64,
     spans: BTreeMap<String, f64>,
+    /// GPU time per pass group, ms, summed over passes of the same name
+    /// (the shadow cascades are one pass each). Apple GPUs overlap passes,
+    /// so these can add up to more than `gpu_ms`.
+    gpu_passes: BTreeMap<&'static str, f32>,
+}
+
+/// [`fate_render::RenderStats::gpu_ms`] summed by pass name.
+fn gpu_passes(st: &fate_render::RenderStats) -> BTreeMap<&'static str, f32> {
+    let mut out = BTreeMap::new();
+    for (k, v) in &st.gpu_ms {
+        *out.entry(*k).or_insert(0.0) += *v;
+    }
+    out
 }
 
 impl Row {
@@ -418,8 +433,13 @@ impl Row {
             .filter(|(_, v)| **v >= 0.001)
             .map(|(k, v)| format!("{}:{v:.3}", json_str(k)))
             .collect();
+        let passes: Vec<String> = self
+            .gpu_passes
+            .iter()
+            .map(|(k, v)| format!("{}:{v:.3}", json_str(k)))
+            .collect();
         format!(
-            "{{\"frame\":{},\"tick\":{},\"cpu_ms\":{:.3},\"demo_ms\":{:.3},\"gpu_wait_ms\":{:.3},\"gpu_ms\":{:.3},\"draws\":{},\"triangles\":{},\"shadow_triangles\":{},\"spans\":{{{}}}}}",
+            "{{\"frame\":{},\"tick\":{},\"cpu_ms\":{:.3},\"demo_ms\":{:.3},\"gpu_wait_ms\":{:.3},\"gpu_ms\":{:.3},\"draws\":{},\"triangles\":{},\"shadow_triangles\":{},\"gpu_passes\":{{{}}},\"spans\":{{{}}}}}",
             self.frame,
             self.tick,
             self.cpu_ms,
@@ -429,6 +449,7 @@ impl Row {
             self.draws,
             self.triangles,
             self.shadow_triangles,
+            passes.join(","),
             spans.join(",")
         )
     }

@@ -34,6 +34,14 @@ pub struct DropCount {
     pub max: u32,
 }
 
+impl DropCount {
+    /// The drops a completed run with `contribution` gives.
+    pub fn count(&self, contribution: u32) -> u32 {
+        let extra = contribution.checked_div(self.per_drop).unwrap_or(0);
+        self.base.saturating_add(extra).min(self.max)
+    }
+}
+
 /// How an entry picks its rarity.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum RarityPick {
@@ -769,9 +777,7 @@ impl LootRoller for LootLibrary {
             return vec![];
         };
         let mut rng = Pcg64Mcg::seed_from_u64(req.seed);
-        let d = &table.file.drops;
-        let extra = req.contribution.checked_div(d.per_drop).unwrap_or(0);
-        let n = (d.base + extra).min(d.max);
+        let n = table.file.drops.count(req.contribution);
         let pity = req.pity_runs >= self.tiers.pity_runs;
         let origin = req
             .origin

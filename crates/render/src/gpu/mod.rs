@@ -92,6 +92,12 @@ struct Globals {
     viewport: [f32; 4],
     /// See-through circles (FATE-158): centre px, radius px, strength.
     cut: [[f32; 4]; 2],
+    /// Per cascade, the share of the shadow map's side it draws into
+    /// (FATE-128 noon perf: the farthest one may use less).
+    shadow_scale: [f32; 4],
+    /// Per cascade, its layer in the shadow array (the farthest one swaps
+    /// between its own and a spare, FATE-128 noon perf).
+    shadow_layers: [f32; 4],
 }
 
 #[repr(C)]
@@ -391,6 +397,8 @@ pub struct Renderer {
     dense_of: std::collections::HashMap<MeshId, (MeshId, u32)>,
     /// The LOD each draw had last frame, for the hysteresis.
     lod_memory: lod::LodMemory,
+    /// The farthest shadow cascade as last drawn (FATE-128 noon perf).
+    far_shadow: Option<crate::cascades::FarCache>,
     /// Renderer time at the last frame, s: how far LOD fades move.
     lod_time: f32,
     /// Whether models switch LODs (off for before-and-after captures).
@@ -406,6 +414,15 @@ pub struct Renderer {
     tread_instances: Stream,
     terrain_instances: Stream,
     water_instances: Stream,
+    /// Reusable staging buffer for batched per-frame uniform and instance uploads.
+    frame_staging: Stream,
+    staging_cpu: Vec<u8>,
+    /// Reusable per-frame instance scratch buffers (avoids heap churn).
+    dent_scratch: Vec<[f32; 4]>,
+    inst_scratch: Vec<crate::InstanceRaw>,
+    tinst_scratch: Vec<crate::TerrainInstanceRaw>,
+    trinst_scratch: Vec<crate::TreadInstanceRaw>,
+    winst_scratch: Vec<crate::TerrainInstanceRaw>,
     rects: Stream,
     particle_bufs: [Stream; 2],
     pools: [ParticlePool; 2],
@@ -653,7 +670,8 @@ impl Renderer {
             "decals",
             std::mem::size_of::<DecalRaw>() * MAX_DECALS as usize,
         );
-        let light_bufs: Vec<wgpu::Buffer> = (0..4).map(|_| uniform("light", 64)).collect();
+        // One per cascade, and one for a far cascade map being drawn.
+        let light_bufs: Vec<wgpu::Buffer> = (0..5).map(|_| uniform("light", 64)).collect();
         let water_buf = uniform("water", std::mem::size_of::<WaterParamsRaw>());
         queue.write_buffer(
             &water_buf,
@@ -744,6 +762,13 @@ impl Renderer {
             tread_instances: Stream::new(&device, "tread instances", vertex),
             terrain_instances: Stream::new(&device, "terrain instances", vertex),
             water_instances: Stream::new(&device, "water instances", vertex),
+            frame_staging: Stream::new(&device, "frame staging", wgpu::BufferUsages::COPY_SRC),
+            staging_cpu: Vec::new(),
+            dent_scratch: Vec::new(),
+            inst_scratch: Vec::new(),
+            tinst_scratch: Vec::new(),
+            trinst_scratch: Vec::new(),
+            winst_scratch: Vec::new(),
             rects: Stream::new(&device, "overlay", vertex),
             particle_bufs: [
                 Stream::new(&device, "particles additive", vertex),
@@ -795,6 +820,7 @@ impl Renderer {
             groups: Vec::new(),
             dense_of: Default::default(),
             lod_memory: Default::default(),
+            far_shadow: None,
             lod_time: 0.0,
             model_lods: true,
             far_structures: true,
@@ -1482,13 +1508,31 @@ impl Renderer {
                     .unwrap_or([dirt, dirt, 0, 0]),
             })
             .collect();
-        let (vertices, indices) = self.buffers(bytemuck::cast_slice(&verts), &m.indices);
+        // A coarser level for far away (FATE-128 noon perf), after the full
+        // indices in the same buffer.
+        let mut all = m.indices.clone();
+        let lods = m
+            .lods
+            .iter()
+            .map(|l| {
+                let first = all.len() as u32;
+                all.extend_from_slice(&l.indices);
+                lod::LodRange {
+                    first,
+                    count: l.indices.len() as u32,
+                    distance_m: l.distance_m,
+                    deviation_m: l.deviation_m,
+                    far: false,
+                }
+            })
+            .collect();
+        let (vertices, indices) = self.buffers(bytemuck::cast_slice(&verts), &all);
         let (centre, radius) = crate::culling::bounding_sphere(&m.positions);
         self.insert_mesh(GpuMesh {
             vertices,
             indices,
             index_count: m.indices.len() as u32,
-            lods: Vec::new(),
+            lods,
             kind: MeshKind::Terrain,
             centre,
             radius,
@@ -1995,8 +2039,9 @@ impl Renderer {
 }
 
 fn shadow_maps(device: &wgpu::Device, size: u32, cascades: u32) -> ShadowMaps {
-    // At least 2 layers so every backend treats it as an array.
-    let layers = cascades.max(2);
+    // A spare for the far cascade's next map (FATE-128 noon perf), and at
+    // least 2 layers so every backend treats it as an array.
+    let layers = (cascades + 1).max(2);
     let tex = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("shadow maps"),
         size: wgpu::Extent3d {

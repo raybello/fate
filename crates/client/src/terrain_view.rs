@@ -92,8 +92,11 @@ const COLLIDER_TINT: [f32; 4] = [0.15, 0.75, 1.0, 0.3];
 impl ChunkMeshes {
     /// An empty set; `tint_lod` colours chunks by LOD.
     pub fn new(tint_lod: bool) -> Self {
+        let mut queue = MeshQueue::new(fate_core::JobPool::global());
+        // A coarser level per LOD 0 chunk, drawn far away (FATE-128).
+        queue.coarse = true;
         Self {
-            queue: MeshQueue::new(fate_core::JobPool::global()),
+            queue,
             shown: BTreeMap::new(),
             tint_lod,
             #[cfg(any(not(target_arch = "wasm32"), target_feature = "atomics"))]
@@ -207,7 +210,7 @@ impl ChunkMeshes {
         #[cfg(all(target_arch = "wasm32", target_feature = "atomics"))]
         {
             self.ready.extend(self.queue.poll());
-            let budget = crate::demo::stream_budget(3.5);
+            let budget = crate::demo::stream_budget(crate::demo::WEB_MESH_BUDGET_MS);
             let t0 = crate::demo::clock_ms();
             while crate::demo::clock_ms() - t0 < budget {
                 let Some(res) = self.ready.pop_front() else {
@@ -223,7 +226,7 @@ impl ChunkMeshes {
         // the frame's shared streaming deadline (FATE-124, FATE-131).
         #[cfg(all(target_arch = "wasm32", not(target_feature = "atomics")))]
         {
-            let budget = crate::demo::stream_budget(3.5);
+            let budget = crate::demo::stream_budget(crate::demo::WEB_MESH_BUDGET_MS);
             if budget <= 0.0 {
                 return;
             }
