@@ -52,6 +52,13 @@ another (the boom on the cab, the magnet on the boom) turns with it. The crane's
 | --- | --- |
 | ![The container's doors opening](../../assets/img/fate-62/yard_container.gif) | ![The crane's boom and magnet moving](../../assets/img/fate-62/yard_crane.gif) |
 
+TRELLIS.2 baked the container's paint far darker than its concept (mean linear luminance 0.039, where
+faded paint is about 0.15), so it was nearly black in the yard. The maps were in the right slots and the
+loader read them correctly. `tools/blender/lift_base_colour.py --gain 4.5` brightened the base colour in
+the model to 0.151.
+
+![The container in the game, before and after, from its shaded and its sunlit side](../../assets/img/fate-62/container-before-after.jpg)
+
 ## The set
 
 ![Every Scrapyard prop](../../assets/img/fate-62/yard-props.jpg)

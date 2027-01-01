@@ -48,6 +48,7 @@ use fate_client::demo;
 mod account;
 mod aim_capture;
 mod audio_out;
+mod brawl_capture;
 mod camp_capture;
 mod cue_capture;
 mod dent_capture;
@@ -347,6 +348,10 @@ struct Args {
     /// stills and GIFs, headless into this folder, then exit.
     #[arg(long, value_name = "DIR")]
     quarry_capture: Option<PathBuf>,
+    /// Capture Scrapyard Brawl's yard from above and from a truck, headless
+    /// into this folder, then exit (FATE-62).
+    #[arg(long, value_name = "DIR")]
+    brawl_capture: Option<PathBuf>,
     /// Capture the Hollow drones' orbit GIF and stills headless into this
     /// folder, then exit (FATE-50 part 2).
     #[arg(long, value_name = "DIR")]
@@ -429,7 +434,7 @@ struct Args {
     #[arg(long, value_name = "SCREEN")]
     menu_screen: Option<String>,
     /// HUD: `game` (from the scenario), `demo` (representative values),
-    /// `activity_quarry`, `activity_brawl` or `activity_board` (a
+    /// `activity_quarry`, `activity_brawl`, `activity_board` or `activity_end` (a
     /// representative activity HUD over the game's, FATE-63),
     /// `activity_held` (the match's, scoreboard held, for recordings) or
     /// `off`.
@@ -1723,6 +1728,9 @@ fn main() -> Result<()> {
     if let Some(dir) = &args.cue_capture {
         return cue_capture::run(dir);
     }
+    if let Some(dir) = &args.brawl_capture {
+        return brawl_capture::run(dir);
+    }
     if let Some(dir) = &args.quarry_capture {
         return quarry_capture::run(dir);
     }
@@ -1894,7 +1902,7 @@ fn join_server(renderer: &mut Renderer, args: &Args, addr: &str, token: &[u8]) -
         for i in early {
             match i {
                 fate_transport::Incoming::Event(e) => net.play.on_event(&mut demo.app, &e),
-                fate_transport::Incoming::Datagram(d) => net.play.on_datagram(&mut demo.app, &d, 0),
+                fate_transport::Incoming::Datagram(d) => net.play.on_datagram(&d, 0),
                 fate_transport::Incoming::Closed(c) => net.closed = Some(c),
             }
         }

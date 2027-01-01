@@ -6,7 +6,11 @@
     version: 1,
     source: "activity.scrapyard_brawl",
     origin: Some("origin.scrap_born"),
-    drops: (base: 1, per_drop: 400, max: 3),
+    // One more drop per 190 contribution: 2.89 a match for the bots of seeds
+    // 1 to 6 in the real yard, about the owner-approved 2.9 (2026-12-30). It
+    // was 200 before respawns needed a clear spot and the gearbox followed
+    // the pedal (FATE-57), and 240 on the test layout.
+    drops: (base: 1, per_drop: 190, max: 3),
     entries: [
         (weight: 50, pool: ["tire.all_terrain", "tire.mud", "tire.street", "tire.sand_paddle"],
          rarity: Some(Weights({Uncommon: 60, Rare: 32, Legendary: 8}))),

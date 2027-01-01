@@ -52,15 +52,15 @@ pub struct ImpulseJointSet {
     /// A set of rigid-body pairs to join in the island manager during the next timestep.
     pub(crate) to_join: HashSet<(RigidBodyHandle, RigidBodyHandle)>,
     /// Persistent-island connectivity events (joint created/removed/rewired),
-    /// drained at the start of the next timestep, in order.
-    #[cfg_attr(feature = "serde-serialize", serde(skip))]
+    /// drained at the start of the next timestep, in order. Part of a snapshot:
+    /// the persistent islands are, so a world saved between a joint edit and
+    /// the next step must keep the edit's event (Fate, FATE-62).
     pub(crate) island_events: Vec<crate::dynamics::ImpulseJointIslandEvent>,
     /// Joints accessed mutably since the last timestep: their enabled status may have changed,
     /// so their island links are refreshed by [`Self::flush_modified_joints`].
-    #[cfg_attr(feature = "serde-serialize", serde(skip))]
+    /// Part of a snapshot, as `island_events` is.
     modified_joints: Vec<ImpulseJointHandle>,
     /// Set by [`Self::iter_mut`]: every joint counts as modified.
-    #[cfg_attr(feature = "serde-serialize", serde(skip))]
     all_joints_modified: bool,
     /// Bumped by every mutation that can affect the solver's joint constraint assembly (joint
     /// insertion/removal, mutable joint access, user-changes to a rigid-body with attached joints).

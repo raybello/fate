@@ -23,7 +23,7 @@ use std::process::ExitCode;
 use anyhow::{Context, Result, bail};
 use fate_tools::{asset_check, docs_gen, perf};
 
-const USAGE: &str = "usage: fate-tools docs-gen [--check] [--root <repo>]\n       fate-tools credits-check [--root <repo>]\n       fate-tools credits-gen [--root <repo>]\n       fate-tools vfx-capture <id>... | --all\n       fate-tools cutscene-preview <id> [--at <s>] [--screenshot <png>]\n       fate-tools mission-capture [--out <dir>]\n       fate-tools icon-import [--src <dir>]\n       fate-tools visual-check <frames-dir> [--refs <dir>] [--diffs <dir>]\n       fate-tools budget-check <json> <perf-budgets.toml> <section.key>[=field]...\n       fate-tools asset-check <file.glb> <manifest.ron> [--budgets <asset_budgets.ron>]\n       fate-tools asset-check --all [--root <repo>] [--budgets <asset_budgets.ron>] [--pak-sizes]\n       fate-tools mesh-opt (--all | <file.glb>...) [--root <repo>] [--budgets <asset_budgets.ron>]\n       fate-tools perf-check <report.json>... <perf-budgets.toml> [--wasm <file>] [--docs-build-s <s>] [--mesh-json <json>] [--mesh-wasm-json <json>] [--dig-json <json>] [--gen-json <json>] [--cargo-json <json>] [--hollow-json <json>] [--abilities-json <json>] [--fleet30-json <json>]... [--projectiles-json <json>] [--garage-json <json>] [--water-json <json>] [--calib-json <json>] [--baseline <json>] [--out <json>]\n       fate-tools pak <out-dir> [--volume-kib <N>] [--sim <dir>] [--root <repo>] [--list]\n       fate-tools calibrate [--out <json>]\n       fate-tools balance loot --table <source> [--runs N] [--pity] [--score S]\n       fate-tools balance craft --archetype <id> [--rarity <tier>]\n       fate-tools admin (audit --account <N> [--since <ms>] | revert --request-id <R> | dupe-scan | register-server --server-id <N> --role activity|world|orchestrator --key <file> | allow-issuer --issuer <url> [--refuse]) --url <server> --db <database> --token <token>\n       fate-tools admin replay-report <report.bin>... --url <server> --db <database>\n       fate-tools orchestrator --server-id <N> --key <file> --activity-server-id <N> [--report-key <file> --spool <dir>] --host <address> --url <server> --db <database> [--cert <pem> --cert-key <pem>] [--server-bin <path>] [--min-players <N>]\n       fate-tools dev-match [--lobby <addr>] [--rival <activity>] [--server-bin <path>] [--dir <dir>]\n       fate-tools replay verify <match.fatereplay>";
+const USAGE: &str = "usage: fate-tools docs-gen [--check] [--root <repo>]\n       fate-tools credits-check [--root <repo>]\n       fate-tools credits-gen [--root <repo>]\n       fate-tools vfx-capture <id>... | --all\n       fate-tools cutscene-preview <id> [--at <s>] [--screenshot <png>]\n       fate-tools mission-capture [--out <dir>]\n       fate-tools icon-import [--src <dir>]\n       fate-tools visual-check <frames-dir> [--refs <dir>] [--diffs <dir>]\n       fate-tools budget-check <json> <perf-budgets.toml> <section.key>[=field]...\n       fate-tools asset-check <file.glb> <manifest.ron> [--budgets <asset_budgets.ron>]\n       fate-tools asset-check --all [--root <repo>] [--budgets <asset_budgets.ron>] [--pak-sizes]\n       fate-tools mesh-opt (--all | <file.glb>...) [--root <repo>] [--budgets <asset_budgets.ron>]\n       fate-tools perf-check <report.json>... <perf-budgets.toml> [--wasm <file>] [--docs-build-s <s>] [--mesh-json <json>] [--mesh-wasm-json <json>] [--dig-json <json>] [--gen-json <json>] [--cargo-json <json>] [--hollow-json <json>] [--abilities-json <json>] [--fleet30-json <json>]... [--brawl30-json <json>]... [--projectiles-json <json>] [--garage-json <json>] [--water-json <json>] [--calib-json <json>] [--baseline <json>] [--out <json>]\n       fate-tools pak <out-dir> [--volume-kib <N>] [--sim <dir>] [--root <repo>] [--list]\n       fate-tools calibrate [--out <json>]\n       fate-tools balance loot --table <source> [--runs N] [--pity] [--score S]\n       fate-tools balance craft --archetype <id> [--rarity <tier>]\n       fate-tools admin (audit --account <N> [--since <ms>] | revert --request-id <R> | dupe-scan | register-server --server-id <N> --role activity|world|orchestrator --key <file> | allow-issuer --issuer <url> [--refuse]) --url <server> --db <database> --token <token>\n       fate-tools admin replay-report <report.bin>... --url <server> --db <database>\n       fate-tools orchestrator --server-id <N> --key <file> --activity-server-id <N> [--report-key <file> --spool <dir>] --host <address> --url <server> --db <database> [--cert <pem> --cert-key <pem>] [--server-bin <path>] [--min-players <N>]\n       fate-tools dev-match [--lobby <addr>] [--rival <activity>] [--server-bin <path>] [--dir <dir>]\n       fate-tools replay verify <match.fatereplay>";
 
 fn main() -> ExitCode {
     match run(std::env::args().skip(1).collect()) {
@@ -575,6 +575,7 @@ fn perf_check(args: Vec<String>) -> Result<ExitCode> {
     let mut pos = Vec::new();
     let mut extra = perf::Extra::default();
     let mut fleet30 = Vec::new();
+    let mut brawl30 = Vec::new();
     let (mut cargo_pct, mut hollow_tick, mut hollow_nav) = (Vec::new(), Vec::new(), Vec::new());
     let (mut baseline, mut out) = (None, None);
     let mut it = args.into_iter();
@@ -639,6 +640,11 @@ fn perf_check(args: Vec<String>) -> Result<ExitCode> {
                 let path = val("--fleet30-json")?;
                 fleet30.push(json_f64(&path, "p99_ms")?);
             }
+            "--brawl30-json" => {
+                // Repeatable, like the fleet's.
+                let path = val("--brawl30-json")?;
+                brawl30.push(json_f64(&path, "p99_ms")?);
+            }
             "--gen-json" => {
                 let path = val("--gen-json")?;
                 extra.gen_chunk_ms = Some(json_f64(&path, "gen_chunk_ms")?);
@@ -673,6 +679,8 @@ fn perf_check(args: Vec<String>) -> Result<ExitCode> {
     extra.hollow24_tick_ms = perf::median(&hollow_tick);
     extra.nav_tile_ms = perf::median(&hollow_nav);
     extra.fleet30_runs = fleet30.len();
+    extra.brawl30_p99_ms = perf::median(&brawl30);
+    extra.brawl30_runs = brawl30.len();
     let budgets = perf::Budgets::parse(
         &std::fs::read_to_string(budgets_path)
             .with_context(|| format!("reading {budgets_path}"))?,

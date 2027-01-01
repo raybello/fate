@@ -18,7 +18,9 @@ and the activity server plays it with `QuarryRules` (`crates/server-activity/src
       player) but not the unit. With it, six bots reach about 80% of their quota in the 12
       minutes (below); playtests set it.
     - **A wrecked player comes back after 5 s** (`respawn_s`) in a fresh pickup at their spawn
-      point, and the ore in the wreck's bed stays behind as a pile; the husk is cleared 20 s
+      point, or the nearest one with no husk or vehicle within 6 m (`respawn_clear_m`); with none
+      clear they wait. This is the [Brawl's rule](scrapyard-brawl.md#rules), in the same code
+      (`activity::respawn_spot`). The ore in the wreck's bed stays behind as a pile; the husk is cleared 20 s
       after the wreck (`wreck_clear_s`) so a long match does not pile up bodies. Plane gives
       Quarry Rush no wreck rule; this follows the Brawl proposal without the loaner.
     - **The HUD's role icons are placeholders.** The crew panel draws each role's initial in a

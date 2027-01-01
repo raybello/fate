@@ -65,8 +65,8 @@ pub struct MultibodyJointSet {
     /// Multibodies whose structure changed (created, merged, split, removed):
     /// the persistent islands update each one's internal connectivity chain
     /// at the start of the next timestep, in order. Ids of *removed*
-    /// multibodies are pushed too (the update then only unlinks).
-    #[cfg_attr(feature = "serde-serialize", serde(skip))]
+    /// multibodies are pushed too (the update then only unlinks). Part of a
+    /// snapshot, as the persistent islands are (Fate, FATE-62).
     pub(crate) island_chain_events: Vec<MultibodyIndex>,
     /// Epoch bumped whenever a rigid-body's multibody membership can change
     /// (multibody joint insertion/removal). Lets the narrow-phase's persistent

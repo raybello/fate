@@ -330,7 +330,7 @@ impl Demo {
                 self.orbit_rig_camera(&own.0, dt as f32)
             }
             (_, f) => {
-                if let Some(t) = f {
+                if let Some(t) = f.filter(|_| !self.orbit_free) {
                     self.orbit.target = t.pos;
                 }
                 self.orbit.camera()
