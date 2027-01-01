@@ -117,6 +117,7 @@ optional `web isolation and sign-in (headless Chrome)` job. Measured locally:
 | Profile B: anonymous first, then recovers | B's own account 9 → A's account 1 |
 | B after a reload, with its own stored token | account 1, name `Linker` |
 | `crossOriginIsolated` on each load of the game's origin | 5 of 5 |
+| Profile C's lobby, its store cut for 2 s by a proxy (FATE-60) | "reconnecting", then back by itself; checked in CI's run, not yet measured locally |
 
 ## The desktop client (`crates/client-native/src/account.rs`)
 

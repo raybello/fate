@@ -4,8 +4,8 @@
 // adapters load all three through `MetaRules::load`.
 (
     version: 1,
-    // Granted on first sign-in (07a §2): a Common pickup, Common tyres and
-    // 50 scrap steel.
+    // Granted on first sign-in (07a §2): a Common pickup with a Common light
+    // machine gun, Common tyres and 50 scrap steel.
     starter: (
         vehicle_class: "vehicle.pickup_4x4_art",
         vehicle_name: "Pickup",
@@ -18,6 +18,11 @@
         ],
         // The fitted parts' condition, per mille (Mission 1's tire_health).
         fitted_condition: Some(450),
+        // A basic gun at full condition, so the pickup plays Scrapyard Brawl
+        // as it is (owner-approved 2026-12-31): the lightest weapon for its
+        // light hood mount. An older account's unarmed starter gets it on its
+        // next sign-in.
+        weapons: [("ANCHOR_mount_hood", "weapon.mg_light_rapid")],
         items: [],
         materials: [("mat.scrap_steel", 50)],
         // Mission 1 crafts tyres at the workbench without dismantling any.
