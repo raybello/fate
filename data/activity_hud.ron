@@ -1,0 +1,12 @@
+// The activity HUD (docs/design/activities/activity-hud.md). Presentation only:
+// what a match scores is in data/activities/*.ron.
+(
+    // A kill-feed line stays at full strength this long, s, then fades.
+    feed_hold_s: 5.0,
+    feed_fade_s: 1.0,
+    // The match clock turns to the danger colour for the last seconds.
+    urgent_s: 30.0,
+    // Once a match with teams is decided, the result banner shows alone for
+    // this long, s, then the end screen opens and stays.
+    banner_s: 2.5,
+)

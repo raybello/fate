@@ -290,7 +290,7 @@ impl Client {
         let now = self.start.elapsed().as_micros() as u64;
         for i in self.link.poll() {
             match i {
-                Incoming::Datagram(d) => self.net.on_datagram(&mut self.host.app, &d, now),
+                Incoming::Datagram(d) => self.net.on_datagram(&d, now),
                 Incoming::Event(e) => self.net.on_event(&mut self.host.app, &e),
                 Incoming::Closed(why) => panic!("closed: {why}"),
             }

@@ -92,6 +92,20 @@ struct Globals {
     viewport: [f32; 4],
     /// See-through circles (FATE-158): centre px, radius px, strength.
     cut: [[f32; 4]; 2],
+    /// Per cascade, the share of the shadow map's side it draws into
+    /// (FATE-128 noon perf: the farthest one may use less).
+    shadow_scale: [f32; 4],
+}
+
+/// The farthest cascade's map as last drawn (FATE-128 noon perf), reused
+/// for up to `shadow_far_every` frames while it still covers the view.
+#[derive(Copy, Clone, Debug)]
+struct FarShadow {
+    cascade: crate::cascades::Cascade,
+    sun: Vec3,
+    cascades: u32,
+    size: u32,
+    age: u32,
 }
 
 #[repr(C)]
@@ -391,6 +405,8 @@ pub struct Renderer {
     dense_of: std::collections::HashMap<MeshId, (MeshId, u32)>,
     /// The LOD each draw had last frame, for the hysteresis.
     lod_memory: lod::LodMemory,
+    /// The farthest shadow cascade as last drawn (FATE-128 noon perf).
+    far_shadow: Option<FarShadow>,
     /// Renderer time at the last frame, s: how far LOD fades move.
     lod_time: f32,
     /// Whether models switch LODs (off for before-and-after captures).
@@ -406,6 +422,15 @@ pub struct Renderer {
     tread_instances: Stream,
     terrain_instances: Stream,
     water_instances: Stream,
+    /// Reusable staging buffer for batched per-frame uniform and instance uploads.
+    frame_staging: Stream,
+    staging_cpu: Vec<u8>,
+    /// Reusable per-frame instance scratch buffers (avoids heap churn).
+    dent_scratch: Vec<[f32; 4]>,
+    inst_scratch: Vec<crate::InstanceRaw>,
+    tinst_scratch: Vec<crate::TerrainInstanceRaw>,
+    trinst_scratch: Vec<crate::TreadInstanceRaw>,
+    winst_scratch: Vec<crate::TerrainInstanceRaw>,
     rects: Stream,
     particle_bufs: [Stream; 2],
     pools: [ParticlePool; 2],
@@ -744,6 +769,13 @@ impl Renderer {
             tread_instances: Stream::new(&device, "tread instances", vertex),
             terrain_instances: Stream::new(&device, "terrain instances", vertex),
             water_instances: Stream::new(&device, "water instances", vertex),
+            frame_staging: Stream::new(&device, "frame staging", wgpu::BufferUsages::COPY_SRC),
+            staging_cpu: Vec::new(),
+            dent_scratch: Vec::new(),
+            inst_scratch: Vec::new(),
+            tinst_scratch: Vec::new(),
+            trinst_scratch: Vec::new(),
+            winst_scratch: Vec::new(),
             rects: Stream::new(&device, "overlay", vertex),
             particle_bufs: [
                 Stream::new(&device, "particles additive", vertex),
@@ -795,6 +827,7 @@ impl Renderer {
             groups: Vec::new(),
             dense_of: Default::default(),
             lod_memory: Default::default(),
+            far_shadow: None,
             lod_time: 0.0,
             model_lods: true,
             far_structures: true,

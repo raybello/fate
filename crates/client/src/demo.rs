@@ -65,6 +65,8 @@ pub mod game_ui;
 pub mod garage_roster;
 #[path = "garage_view.rs"]
 pub mod garage_view;
+#[path = "impostor_view.rs"]
+pub mod impostor_view;
 #[path = "look_view.rs"]
 pub mod look_view;
 #[path = "map_view.rs"]
@@ -145,6 +147,9 @@ pub struct Demo {
     /// it keeps the chase view's aim framing (FATE-158). Scenes and
     /// captures that set the orbit themselves leave it off.
     pub orbit_framed: bool,
+    /// The orbit view keeps its own target instead of the focus body's place
+    /// (a map seen from above, for captures).
+    pub orbit_free: bool,
     /// The share of the orbit rig's boom shown (FATE-158): cut in at once
     /// when the world or the ground comes in, let back out smoothly.
     orbit_boom: Option<f32>,

@@ -1,0 +1,12 @@
+// A steel locker (FATE-128 world loot, part 2): against a shack's wall or in a
+// ruined building, where `caches.props` in data/world_areas.ron puts it. Two
+// charges. Drawn as its pieces until a model lands.
+(
+    version: 1,
+    id: "cache.locker",
+    mesh: "assets/props/cache_locker/cache_locker.glb#cache_locker",
+    salvage: Some((table: "salvage.locker", charges: 2)),
+    pieces: [
+        (name: "body", half: (0.45, 0.95, 0.25), offset: (0.0, 0.95, 0.0), mass: 70.0, break_impulse: None, colour: (0.38, 0.43, 0.42)),
+    ],
+)

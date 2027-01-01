@@ -1,7 +1,9 @@
 //! Ambient life in the open world (FATE-128), the client's alone: dust the
 //! wind blows past the camera, coloured by the biome under it; leaves in the
 //! plains; birds circling over the high ground nearby by day; fireflies over
-//! the plains and glowing spores over rocky ground and mesas by night.
+//! the plains and glowing spores over rocky ground and mesas by night; and
+//! the landmarks' lighting moments (smoke wisps, broken lights stuttering at
+//! night, grit sifting off broken floors).
 //!
 //! None of it reaches the simulation, so no replay or golden changes. The
 //! dust, leaves and glow are bursts into the renderer's particle pools
@@ -15,7 +17,8 @@ use fate_core::{Mat4, Quat, Vec2, Vec3, WorldOrigin, WorldPos};
 use fate_game::foliage::Foliage;
 use fate_render::particles::{Blend, ParticleBurst, ParticleShape};
 use fate_render::{Frame, GraphicsTable, MaterialDesc, MaterialId, MeshData, MeshId, Renderer};
-use fate_world::ambient::{AmbientParams, high_ground};
+use fate_world::ambient::{AmbientParams, MomentParams, high_ground};
+use fate_world::landmarks::LandmarkParams;
 use fate_world::voxel::I64Vec3;
 use fate_world::worldgen::Biome;
 
@@ -267,6 +270,8 @@ impl AmbientView {
                     &mut seed,
                 );
             }
+            let m = self.moments(r, g, &p.moments, at, night, &local, &mut seed, &emit);
+            self.emitted += m;
             self.seed = seed;
         }
         // Birds over the high ground, by day.
@@ -338,6 +343,120 @@ impl AmbientView {
                 }
             }
         }
+    }
+
+    /// The landmarks' lighting moments near the camera (FATE-128,
+    /// `data/landmarks.ron`): smoke wisps, broken lights stuttering at
+    /// night, grit sifting down. Returns the particles emitted.
+    #[allow(clippy::too_many_arguments)]
+    fn moments(
+        &self,
+        r: &mut Renderer,
+        g: &fate_world::worldgen::Generator,
+        mp: &MomentParams,
+        at: Vec3,
+        night: f32,
+        local: &dyn Fn(f32, f32, f32) -> Vec3,
+        seed: &mut u32,
+        emit: &dyn Fn(&mut Renderer, f32, ParticleBurst, &mut u32) -> u32,
+    ) -> u32 {
+        let layout = fate_world::roadside::layout(g);
+        if layout.landmarks.is_empty() {
+            return 0;
+        }
+        let lp = LandmarkParams::builtin();
+        let rgba4 = |v: &[f32], a: f32| [v[0], v[1], v[2], v[3] * a];
+        let mut n = 0;
+        let flat = Vec2::new(at.x, at.z);
+        for (si, site) in layout.landmarks.iter().enumerate() {
+            if (site.centre - flat).length() > mp.range_m {
+                continue;
+            }
+            for (mi, m) in lp.kinds[site.kind].moments.iter().enumerate() {
+                let q = site.to_world(&m.at);
+                let base = local(q.x, g.column(q.x, q.y).height + m.height_m, q.y);
+                match m.kind.as_str() {
+                    "smoke" => {
+                        n += emit(
+                            r,
+                            mp.smoke_rate_per_s,
+                            ParticleBurst {
+                                origin: base,
+                                spread: Vec3::new(0.8, 0.3, 0.8),
+                                velocity: Vec3::Y * mp.smoke_rise_mps + Vec3::X * 0.25,
+                                velocity_jitter: 0.25,
+                                lifetime: (mp.smoke_life_s[0], mp.smoke_life_s[1]),
+                                size: (mp.smoke_size_m[0], mp.smoke_size_m[1]),
+                                color_start: rgba4(&mp.smoke, 1.0),
+                                color_end: rgba4(&mp.smoke, 0.0),
+                                gravity: -0.02,
+                                drag: 0.3,
+                                blend: Blend::Alpha,
+                                shape: ParticleShape::Soft,
+                                spin: 0.4,
+                                ..Default::default()
+                            },
+                            seed,
+                        );
+                    }
+                    "flicker" if night > 0.0 => {
+                        // A stutter from the step count, the same each run.
+                        let step = (self.t * mp.flicker_hz as f64) as u32;
+                        if hash01(step, (si * 16 + mi) as u32) < mp.flicker_on {
+                            let c = &mp.flicker;
+                            let k = night;
+                            n += emit(
+                                r,
+                                // About two glows alive at once.
+                                2.0 / BURST_S as f32,
+                                ParticleBurst {
+                                    origin: base,
+                                    spread: Vec3::splat(0.05),
+                                    velocity: Vec3::ZERO,
+                                    velocity_jitter: 0.0,
+                                    lifetime: (0.12, 0.16),
+                                    size: (mp.flicker_size_m, mp.flicker_size_m * 0.8),
+                                    color_start: [c[0] * k, c[1] * k, c[2] * k, 1.0],
+                                    color_end: [c[0] * k, c[1] * k, c[2] * k, 0.0],
+                                    gravity: 0.0,
+                                    drag: 0.0,
+                                    blend: Blend::Additive,
+                                    shape: ParticleShape::Soft,
+                                    spin: 0.0,
+                                    ..Default::default()
+                                },
+                                seed,
+                            );
+                        }
+                    }
+                    "dust" => {
+                        n += emit(
+                            r,
+                            mp.dust_rate_per_s,
+                            ParticleBurst {
+                                origin: base,
+                                spread: Vec3::new(3.0, 0.5, 3.0),
+                                velocity: -Vec3::Y * 0.5,
+                                velocity_jitter: 0.3,
+                                lifetime: (2.0, 3.5),
+                                size: (0.05, 0.12),
+                                color_start: rgba4(&mp.dust, 1.0),
+                                color_end: rgba4(&mp.dust, 0.0),
+                                gravity: 0.1,
+                                drag: 0.6,
+                                blend: Blend::Alpha,
+                                shape: ParticleShape::Soft,
+                                spin: 0.0,
+                                ..Default::default()
+                            },
+                            seed,
+                        );
+                    }
+                    _ => {}
+                }
+            }
+        }
+        n
     }
 
     /// Draws this frame's birds (the particles are already in the pools).
