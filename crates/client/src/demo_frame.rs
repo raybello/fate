@@ -64,9 +64,9 @@ impl Demo {
         // the same sun. Until the first time sync the lighting stays put.
         let hour = if let Some(net) = &self.net {
             let now_us = ((clock_ms() - net.start_ms) * 1000.0).max(0.0) as u64;
-            net.play
-                .server_tick(now_us)
-                .map(fate_render::day_night::Clock::server_hour)
+            let tick = net.play.server_tick(now_us);
+            self.weather_clock = tick.map(|t| t * fate_core::DT_F64);
+            tick.map(fate_render::day_night::Clock::server_hour)
         } else {
             self.lighting_clock.as_mut().map(|clock| clock.advance(dt))
         };
@@ -148,6 +148,12 @@ impl Demo {
             self.look.frame(r, &self.app, eye, dt);
             self.ambient.dust_scale = self.look.dust;
             self.ambient.frame(r, &self.app, eye, dt);
+            let _p = fate_core::prof::span("ground decals and weather");
+            self.decals.frame(r, &self.app, eye);
+            self.weather
+                .frame(r, &self.app, eye, dt, self.weather_clock);
+        } else {
+            r.weather = fate_render::WeatherLook::default();
         }
         drop(p);
     }
@@ -350,12 +356,24 @@ impl Demo {
             Some(p) => Some(p.frame.shot_local(&origin, p.timeline.camera_at(p.t))),
             None => mission::cutscene_shot(&self.app.world, alpha),
         };
-        if let Some(s) = shot {
+        let (rw, rh) = r.size();
+        let aspect = rw as f32 / rh.max(1) as f32;
+        if self.photo.active {
+            self.photo.apply_to_optics(r.optics_mut());
+            cam = self.photo.camera(aspect);
+        } else if let Some(s) = shot {
             cam.eye = s.pos;
             cam.target = s.look_at;
             cam.up = fate_core::Vec3::Y;
             cam.fov_y = s.fov_deg.to_radians();
+            r.set_optics_mode(fate_render::OpticsMode::Cutscene);
+            r.optics_mut()
+                .set_focus_target((s.look_at - s.pos).length().clamp(1.0, 200.0));
+        } else {
+            r.optics_mut()
+                .set_focus_target((cam.target - cam.eye).length().clamp(1.0, 200.0));
         }
+        self.last_camera = cam;
         self.feed_audio(&cam);
         self.aim = (cam.target - cam.eye).normalize_or_zero();
         self.last_eye = cam.eye;

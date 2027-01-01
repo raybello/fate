@@ -34,11 +34,17 @@ Auth0's id_tokens, and the meta store compares issuers character for character. 
 ## 2. Passwordless email
 
 *Authentication → Passwordless → Email:* turn it on. Keep the one-time code (OTP), not the magic
-link. Under *Applications* in that panel, tick both applications from step 3 once they exist. The
+link. Then *Authentication → Authentication Profile:* choose **Identifier First**. With *Identifier +
+Password*, the login page keeps a password field even for the email connection. Under *Applications* in that panel, tick both applications from step 3 once they exist. The
 free tier sends through Auth0's own email provider, which is enough for a playtest.
 
 To keep testers to email codes, turn off *Username-Password-Authentication* and every social
 connection for the two applications (each application's *Connections* tab).
+
+Both clients ask for `connection=email`. Until the email connection is ticked for an application,
+Auth0 refuses that application's sign-in with `the connection is not enabled`, and the game says so.
+Without the *Connections* change, a sign-in that leaves out `connection=email` still gets
+Auth0's default page, with a password and Google.
 
 ## 3. Two applications
 
@@ -122,15 +128,21 @@ A store only accepts issuers its publisher has allowed. For the playtest host:
 
 ```sh
 export FATE_OIDC_ISSUER=https://fate-playtest.us.auth0.com/
+export FATE_OIDC_WEB_CLIENT=<web client id> FATE_OIDC_DESKTOP_CLIENT=<desktop client id>
 scripts/playtest-host.sh up ...
 ```
 
-For any other store:
+For any other store, the issuer and both client ids. A token counts only with its issuer and its
+audience allowed, and an Auth0 id_token's audience is the application's client id:
 
 ```sh
 fate-tools admin allow-issuer --issuer https://fate-playtest.us.auth0.com/ \
+  --audience <web client id> --audience <desktop client id> \
   --url <store URL> --db <database> --token $OWNER_TOKEN
 ```
+
+`scripts/playtest-host.sh up` needs `FATE_OIDC_WEB_CLIENT` and `FATE_OIDC_DESKTOP_CLIENT` set
+beside `FATE_OIDC_ISSUER` for the same reason.
 
 ## 6. Try it
 

@@ -31,6 +31,8 @@ pub mod ambient_view;
 pub mod assets;
 #[path = "cue_view.rs"]
 pub mod cue_view;
+#[path = "decal_view.rs"]
+pub mod decal_view;
 #[path = "demo_aim.rs"]
 mod demo_aim;
 #[path = "demo_audio.rs"]
@@ -87,6 +89,8 @@ pub mod stats;
 pub mod terrain_view;
 #[path = "vfx_view.rs"]
 pub mod vfx_view;
+#[path = "weather_view.rs"]
+pub mod weather_view;
 #[path = "workbench_view.rs"]
 pub mod workbench_view;
 
@@ -186,6 +190,14 @@ pub struct Demo {
     /// The open world's ambient life (FATE-128): dust, leaves, birds and
     /// night glow, the client's alone.
     pub ambient: ambient_view::AmbientView,
+    /// The open world's weather (FATE-160): dust storms, rain and wet
+    /// ground, the client's alone.
+    pub weather: weather_view::WeatherView,
+    /// The match's clock for the weather, s, online (the server's).
+    pub(crate) weather_clock: Option<f64>,
+    /// The open world's ground decals (FATE-161): road paint, cracks,
+    /// potholes, oil, skid marks and scorch.
+    pub decals: decal_view::DecalView,
     /// The open world's look (FATE-128): grade, sky and fog by biome and
     /// time of day.
     pub look: look_view::LookView,
@@ -220,6 +232,10 @@ pub struct Demo {
     model_waiting: std::collections::BTreeSet<Entity>,
     /// The impact-frame pass events trigger (FATE-49).
     impact_fx: fate_render::vfx::impact::ImpactFrame,
+    /// Interactive Photo Mode (free camera, focal length & f-stop sliders, hide HUD).
+    pub photo: fate_render::PhotoMode,
+    /// Last rendered camera pose (used to seed Photo Mode on entry).
+    pub last_camera: Camera,
     /// Real seconds of the frame being built.
     frame_dt: f32,
     /// Tracer effects (FATE-49), one per tracer round in flight, reused,
@@ -568,8 +584,16 @@ impl Demo {
                     let ndc = c.truncate() / c.w;
                     self.impact_fx
                         .trigger([ndc.x * 0.5 + 0.5, ndc.y * 0.5 + 0.5], None);
+                    r.trigger_ca_spike(0.012, 0.35);
                 }
             }
+            let in_spark = self
+                .app
+                .world
+                .get_resource::<fate_game::spark::SparkState>()
+                .and_then(|s| s.flying.as_ref())
+                .is_some();
+            r.post_mut().ca.wreck_boost = if in_spark { 0.008 } else { 0.0 };
             self.impact_fx.update(self.frame_dt);
             f.impact_frame(&self.impact_fx);
         }
@@ -608,6 +632,7 @@ impl Demo {
             self.grass.draw(&mut f);
             self.roadside.draw(&mut f);
             self.ambient.draw(&mut f);
+            self.decals.draw(&mut f);
         }
         self.draw_overlay(r, &mut f, view.tick, status);
         f

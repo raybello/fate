@@ -688,7 +688,7 @@ compare the earlier beam (8° pitch, 45 m) with it at the same Mission 1 tick.
 A local irradiance grid adds bounced sky colour and ambient occlusion near
 static geometry. The [world rendering guide](../architecture/world-rendering.md#probe-lighting)
 lists the tier sizes, trace distances and update budgets from
-`data/irradiance.ron`. This tunnel comparison alternates Off and High every
+`CONFIG` in `crates/render/src/irradiance.rs`. This tunnel comparison alternates Off and High every
 two seconds. The truck and its headlight stay at the same tick.
 
 ![Tunnel at midnight, alternating probe lighting Off and High](../assets/img/fate-128-irradiance/tunnel-compare.gif)
@@ -698,7 +698,7 @@ two seconds. The truck and its headlight stay at the same tick.
 A local irradiance grid adds bounced sky colour and ambient occlusion near
 static geometry. The [world rendering guide](../architecture/world-rendering.md#probe-lighting)
 lists the tier sizes, trace distances and update budgets from
-`data/irradiance.ron`. This tunnel comparison alternates Off and High every
+`CONFIG` in `crates/render/src/irradiance.rs`. This tunnel comparison alternates Off and High every
 two seconds. The truck and its headlight stay at the same tick.
 
 ![Tunnel at midnight, alternating probe lighting Off and High](../assets/img/fate-128-irradiance/tunnel-compare.gif)

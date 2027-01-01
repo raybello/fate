@@ -12,14 +12,17 @@ nav:
   - Combat: combat.md
   - world: world.md
   - World rendering: world-rendering.md
+  - Ground decals: ground-decals.md
   - World persistence: world-persistence.md
   - game: game.md
   - "AI: the Hollow": ai.md
   - Navigation (navmesh): navigation.md
   - net: net.md
   - render: render.md
+  - "Rendering: GPU-driven culling": gpu-culling.md
   - "Rendering: post-processing and camera optics": postfx.md
   - Water: water.md
+  - Weather: weather.md
   - VFX: vfx.md
   - Threading: threading.md
   - ui: ui.md

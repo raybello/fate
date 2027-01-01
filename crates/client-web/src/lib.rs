@@ -61,6 +61,12 @@ pub struct UrlOptions {
     pub preset: String,
     /// Time of day (`time=`).
     pub time: String,
+    /// Weather (`weather=`, FATE-160): `clear`, `dust`, `rain` or `off`;
+    /// empty for the world's schedule.
+    pub weather: String,
+    /// Ground decals off (`decals=off`, FATE-161), for before-and-after
+    /// frame times.
+    pub no_decals: bool,
     /// Local irradiance quality (`gi=off|low|high`).
     pub gi: Option<String>,
     /// Post-slot flash in the showcase (`flash=1`).
@@ -80,6 +86,14 @@ pub struct UrlOptions {
     /// Draw every model in full at any distance (`lods=off`, FATE-127), to
     /// compare with the LODs.
     pub lods_off: bool,
+    /// Presentation-only scatter density multiplier (`scatter=5` for stress scene).
+    pub scatter: u32,
+    /// Override GPU-driven culling (`gpu_cull=on|off`).
+    pub gpu_cull: Option<bool>,
+    /// Override previous-frame Hi-Z occlusion culling (`hiz=on|off`).
+    pub hiz: Option<bool>,
+    /// Disable optional post-processing passes (`post=off`) for A/B timing.
+    pub post_off: bool,
     /// Draw the ground past LOD 0 or not (`far=on` / `far=off`, FATE-128),
     /// whatever `far_terrain` in `data/graphics.ron` says, to compare.
     pub far: Option<bool>,
@@ -165,6 +179,8 @@ impl UrlOptions {
             seed: 1,
             preset: "medium".into(),
             time: String::new(),
+            weather: String::new(),
+            no_decals: false,
             gi: None,
             flash: false,
             play: false,
@@ -173,6 +189,10 @@ impl UrlOptions {
             playtest: false,
             saves_off: false,
             lods_off: false,
+            scatter: 1,
+            gpu_cull: None,
+            hiz: None,
+            post_off: false,
             far: None,
             account: None,
             join: None,
@@ -197,6 +217,8 @@ impl UrlOptions {
                 "seed" => o.seed = v.parse().unwrap_or(1),
                 "preset" if !v.is_empty() => o.preset = v.to_ascii_lowercase(),
                 "time" if !v.is_empty() => o.time = v.to_ascii_lowercase(),
+                "weather" if !v.is_empty() => o.weather = v.to_ascii_lowercase(),
+                "decals" => o.no_decals = v.eq_ignore_ascii_case("off"),
                 "gi" if !v.is_empty() => o.gi = Some(v.to_ascii_lowercase()),
                 "flash" => o.flash = v != "0",
                 "play" => o.play = v != "0",
@@ -207,6 +229,10 @@ impl UrlOptions {
                 "playtest" => o.playtest = v != "0",
                 "saves" => o.saves_off = v.eq_ignore_ascii_case("off"),
                 "lods" => o.lods_off = v.eq_ignore_ascii_case("off"),
+                "scatter" => o.scatter = v.parse().unwrap_or(1).max(1),
+                "gpu_cull" => o.gpu_cull = Some(!v.eq_ignore_ascii_case("off")),
+                "hiz" => o.hiz = Some(!v.eq_ignore_ascii_case("off")),
+                "post" => o.post_off = v.eq_ignore_ascii_case("off"),
                 "far" => o.far = Some(!v.eq_ignore_ascii_case("off")),
                 "account" if !v.is_empty() => o.account = Some(v.to_ascii_lowercase()),
                 "join" if !v.is_empty() => {

@@ -99,9 +99,50 @@ fn stray_view(g: &Generator, name: &str, ids: &[&str], biome: Option<Biome>) -> 
     })
 }
 
-/// Captures every view at every time, before and after: the look, or with
-/// `strays` the stray items.
-pub fn run(out: &Path, strays: bool) -> Result<()> {
+/// The ground cover this slice adds, hidden in the before shots of
+/// `--dressing-cover`.
+const COVER: [&str; 8] = [
+    "rock_cliff_a",
+    "rock_scree",
+    "tree_stump",
+    "tree_fallen",
+    "rock_small_granite_a",
+    "rock_small_granite_b",
+    "rock_small_mossy_a",
+    "rock_small_sandstone_a",
+];
+
+/// A view of the first scattered `id` near the start, from its downhill
+/// side.
+fn cover_view(g: &Generator, name: &str, id: &str) -> Option<View> {
+    let fp = FoliageParams::builtin();
+    let f = (-30i64..30)
+        .flat_map(|x| (-30i64..30).map(move |z| (x, z)))
+        .flat_map(|c| fate_world::foliage::scatter_cell(g, fp, c))
+        .find(|f| fp.species[f.species as usize].id == id)?;
+    let at = f.pos.chunk.as_vec3() * fate_core::CHUNK_SIZE + f.pos.local;
+    // From the model's face (+Z after its turn), a little to one side.
+    let z = fate_core::Quat::from_rotation_y(f.yaw) * Vec3::Z;
+    let face = Vec2::new(z.x, z.z);
+    // The pickup waits off to the face side (the world streams round it),
+    // on the ground there, facing the model.
+    let c = Vec2::new(at.x, at.z) + face * 25.0;
+    let car = Vec3::new(c.x, g.column(c.x, c.y).height, c.y);
+    let dir = -face;
+    Some(View {
+        name: name.into(),
+        car,
+        heading: dir,
+        target: at + Vec3::Y * 1.5 * f.scale,
+        from: (face + Vec2::new(-face.y, face.x) * 0.6).normalize(),
+        distance: 14.0 * f.scale.max(1.0),
+        pitch: 0.18,
+    })
+}
+
+/// Captures every view at every time, before and after: the look, with
+/// `strays` the stray items, or with `cover` the ground cover.
+pub fn run(out: &Path, strays: bool, cover: bool) -> Result<()> {
     std::fs::create_dir_all(out).with_context(|| format!("create {}", out.display()))?;
     let mut cfg = RenderConfig::new(1280, 720);
     cfg.vsync = false;
@@ -117,7 +158,14 @@ pub fn run(out: &Path, strays: bool) -> Result<()> {
     let g = d.app.world.resource::<Foliage>().generator.clone();
     let fire = RoadsideParams::builtin().strays.camps.fire.clone();
     let common = ["stray_drum", "stray_tyres", "stray_rubble", "stray_crates"];
-    let views: Vec<View> = if strays {
+    let views: Vec<View> = if cover {
+        vec![
+            cover_view(&g, "cliff", "rock_cliff_a"),
+            cover_view(&g, "boulders", "rock_small_granite_a"),
+            cover_view(&g, "stump", "tree_stump"),
+            cover_view(&g, "fallen", "tree_fallen"),
+        ]
+    } else if strays {
         vec![
             stray_view(&g, "plains", &common, Some(Biome::Plains)),
             stray_view(&g, "hills", &common, Some(Biome::RockyHills)),
@@ -142,7 +190,13 @@ pub fn run(out: &Path, strays: bool) -> Result<()> {
             aim(&mut d, v);
             let mut ms = [0.0f64; 2];
             for (k, (label, on)) in [("before", false), ("after", true)].into_iter().enumerate() {
-                if strays {
+                if cover {
+                    d.foliage.hidden = if on {
+                        Vec::new()
+                    } else {
+                        COVER.iter().map(|s| s.to_string()).collect()
+                    };
+                } else if strays {
                     d.foliage.hide_litter = !on;
                 } else {
                     d.look.off = !on;
@@ -159,7 +213,13 @@ pub fn run(out: &Path, strays: bool) -> Result<()> {
                 ms[k] = t.elapsed().as_secs_f64() * 1000.0 / f64::from(TIMED);
                 let f = d.frame(&mut r, fate_core::DT_F64, "");
                 let img = r.capture(f);
-                let kind = if strays { "strays" } else { "dressing" };
+                let kind = if cover {
+                    "cover"
+                } else if strays {
+                    "strays"
+                } else {
+                    "dressing"
+                };
                 let path = out.join(format!("{kind}-{}-{when}-{label}.png", v.name));
                 crate::save_png(&path, &img)?;
                 println!("wrote {}", path.display());
@@ -169,7 +229,73 @@ pub fn run(out: &Path, strays: bool) -> Result<()> {
     }
     d.look.off = false;
     d.foliage.hide_litter = false;
+    d.foliage.hidden.clear();
     std::fs::write(out.join("dressing-frames.txt"), &report)?;
+    print!("{report}");
+    Ok(())
+}
+
+/// `--dressing-materials <label>` (FATE-128, the material step of the import
+/// flow): the same views of in-world models from the TRELLIS.2 pipeline (a
+/// boulder, a cliff face, stray items, the roadside wreck) and of the
+/// vehicle pack's pickup (whose materials the step leaves alone), at noon
+/// and dusk, as `materials-<view>-<time>-<label>.png`, with each shot's mean
+/// frame time in `materials-frames-<label>.txt`. Run once on the models
+/// before `fate-tools mesh-opt` bakes them and once after, with the same
+/// binary (models load from disk at run time).
+pub fn run_materials(out: &Path, label: &str) -> Result<()> {
+    std::fs::create_dir_all(out).with_context(|| format!("create {}", out.display()))?;
+    let mut cfg = RenderConfig::new(1280, 720);
+    cfg.vsync = false;
+    let mut r = pollster::block_on(Renderer::headless(cfg))?;
+    let mut d = Demo::with_mode(&mut r, "world.sandbox", 1, true).map_err(anyhow::Error::msg)?;
+    d.show_overlay = false;
+    for _ in 0..60 {
+        d.app
+            .world
+            .insert_resource(LiveInput(InputFrame::default()));
+        let _ = d.frame(&mut r, fate_core::DT_F64, "");
+    }
+    let g = d.app.world.resource::<Foliage>().generator.clone();
+    let mut views: Vec<View> = [
+        cover_view(&g, "boulder", "rock_boulder"),
+        cover_view(&g, "cliff", "rock_cliff_a"),
+        stray_view(&g, "strays", &["stray_drum", "stray_tyres"], None),
+        stray_view(&g, "wreck", &["wreck_roadside"], None),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if let Some(v) = road_view(&g, "pickup", Biome::Plains) {
+        // Close on the pickup itself.
+        views.push(View {
+            target: v.car + Vec3::Y * 1.0,
+            distance: 7.0,
+            pitch: 0.2,
+            ..v
+        });
+    }
+    let mut report = String::from("view time ms\n");
+    for v in &views {
+        for (when, hour) in [("noon", "12.0"), ("dusk", "17.3")] {
+            d.set_time(TimeOption::parse(hour).context("an hour")?);
+            settle(&mut r, &mut d, v.car, v.heading, 240)?;
+            aim(&mut d, v);
+            let t = Instant::now();
+            for _ in 0..TIMED {
+                let f = d.frame(&mut r, fate_core::DT_F64, "");
+                let _ = r.capture(f);
+            }
+            let ms = t.elapsed().as_secs_f64() * 1000.0 / f64::from(TIMED);
+            let f = d.frame(&mut r, fate_core::DT_F64, "");
+            let img = r.capture(f);
+            let path = out.join(format!("materials-{}-{when}-{label}.png", v.name));
+            crate::save_png(&path, &img)?;
+            println!("wrote {}", path.display());
+            let _ = writeln!(report, "{} {when} {ms:.2}", v.name);
+        }
+    }
+    std::fs::write(out.join(format!("materials-frames-{label}.txt")), &report)?;
     print!("{report}");
     Ok(())
 }

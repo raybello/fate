@@ -60,6 +60,14 @@ pub struct MeshOptRules {
     pub uv_weight: f32,
     /// Overdraw cluster threshold (1.05: the cache may lose 5 %).
     pub overdraw_threshold: f32,
+    /// The most metal a material's metal-roughness texture may bake into
+    /// its factor ([`crate::material_bake`]).
+    pub max_texture_metallic: f32,
+    /// Base colour images darker than this mean luminance (linear) are
+    /// lifted to it ([`crate::material_bake`]).
+    pub min_base_albedo: f32,
+    /// The largest such lift.
+    pub max_albedo_lift: f32,
 }
 
 /// Numbers for one primitive, before and after.
@@ -75,7 +83,9 @@ pub struct PrimStats {
     pub acmr: (f32, f32),
     /// Vertex buffer bytes in and out (all attributes).
     pub vertex_bytes: (u64, u64),
-    /// Simplification error reached, relative (0 when not simplified).
+    /// Simplification error reached: relative to the extent, or with a
+    /// model budget the measured deviation in metres (0 when not
+    /// simplified).
     pub error: f32,
 }
 
@@ -415,6 +425,7 @@ fn optimise_prim(
     prim: &mut Value,
     mesh_name: &str,
     target_ratio: Option<f64>,
+    fit_m: Option<f32>,
     rules: &MeshOptRules,
     out: &mut Out,
 ) -> Result<PrimStats, String> {
@@ -482,20 +493,53 @@ fn optimise_prim(
     };
     let (map, unique) = remap::generate_vertex_remap(Some(&idx0), n, |v| remap::float_key(&row(v)));
     let mut idx = remap::remap_index_buffer(&idx0, &map);
-    let pos1 = remap::remap_vertex_buffer(&pos, unique, &map);
-    let nrm1 = nrm
+    let mut pos1 = remap::remap_vertex_buffer(&pos, unique, &map);
+    let mut nrm1 = nrm
         .as_ref()
         .map(|x| remap::remap_vertex_buffer(x, unique, &map));
-    let uv01 = uv0
+    let mut uv01 = uv0
         .as_ref()
         .map(|x| remap::remap_vertex_buffer(x, unique, &map));
-    let uv11 = uv1
+    let mut uv11 = uv1
         .as_ref()
         .map(|x| remap::remap_vertex_buffer(x, unique, &map));
+    let mut unique = unique;
 
-    // 2. Simplify, when the model is over budget.
+    // 2. Simplify, when the model is over budget: with the LOD simplifier
+    // when the model has its own budget (`models` in
+    // data/asset_budgets.ron), which checks the distance and the look and
+    // keeps a chart's texture with extra vertices; else with the
+    // seam-keeping one.
     let mut error = 0.0;
-    if let Some(r) = target_ratio {
+    if let (Some(r), Some(fit)) = (target_ratio, fit_m) {
+        let target = ((idx.len() / 3) as f64 * r) as usize;
+        let chain = lod::simplify_chain(
+            &idx,
+            &pos1,
+            uv01.as_deref().unwrap_or(&[]),
+            nrm1.as_deref().unwrap_or(&[]),
+            &[lod::LodTarget {
+                triangles: target,
+                error: fit,
+            }],
+        );
+        let full = idx.clone();
+        for &[p, t, n] in &chain.extra {
+            pos1.push(pos1[p as usize]);
+            if let Some(x) = &mut nrm1 {
+                x.push(x[n as usize]);
+            }
+            if let Some(x) = &mut uv01 {
+                x.push(x[t as usize]);
+            }
+            if let Some(x) = &mut uv11 {
+                x.push(x[t as usize]);
+            }
+        }
+        unique += chain.extra.len();
+        idx = chain.levels.into_iter().next().unwrap_or_default().indices;
+        error = lod::deviation(&full, &idx, &pos1, DEVIATION_SAMPLES);
+    } else if let Some(r) = target_ratio {
         let mut attr = Vec::new();
         let mut weights = Vec::new();
         if nrm1.is_some() {
@@ -625,6 +669,51 @@ pub fn optimise_glb(
     budget_triangles: Option<u64>,
     rules: &MeshOptRules,
 ) -> Result<(Vec<u8>, GlbStats), String> {
+    optimise_glb_fit(bytes, budget_triangles, None, rules)
+}
+
+/// [`optimise_glb`], with `fit_m` for a model with a budget of its own
+/// (`models` in `data/asset_budgets.ron`): over its budget, every render
+/// mesh, stamped or not, is simplified by the LOD simplifier to its share,
+/// never farther than `fit_m` from the full mesh. It fails when the model
+/// is still over budget at that distance.
+pub fn optimise_glb_fit(
+    bytes: &[u8],
+    budget_triangles: Option<u64>,
+    fit_m: Option<f32>,
+    rules: &MeshOptRules,
+) -> Result<(Vec<u8>, GlbStats), String> {
+    // Parts that cannot reach their share within the distance leave the
+    // model over; the others then aim lower, a few times.
+    let mut scale = 1.0;
+    for _ in 0..6 {
+        let (glb, stats) = optimise_pass(bytes, budget_triangles, fit_m, scale, rules)?;
+        let out: u64 = stats.prims.iter().map(|p| u64::from(p.tris.1)).sum();
+        match (budget_triangles, fit_m) {
+            (Some(b), Some(_)) if !stats.prims.is_empty() && out > b => {
+                scale *= b as f64 / out as f64 * 0.998;
+            }
+            _ => return Ok((glb, stats)),
+        }
+    }
+    let (_, stats) = optimise_pass(bytes, budget_triangles, fit_m, scale, rules)?;
+    let out: u64 = stats.prims.iter().map(|p| u64::from(p.tris.1)).sum();
+    Err(format!(
+        "{out} triangles within {} m, over the model's budget of {}: raise its error_m or its budget",
+        fit_m.unwrap_or(0.0),
+        budget_triangles.unwrap_or(0)
+    ))
+}
+
+/// One run of [`optimise_glb_fit`], each primitive aiming for `scale` times
+/// its share of the budget.
+fn optimise_pass(
+    bytes: &[u8],
+    budget_triangles: Option<u64>,
+    fit_m: Option<f32>,
+    scale: f64,
+    rules: &MeshOptRules,
+) -> Result<(Vec<u8>, GlbStats), String> {
     let (doc, bin) = chunks(bytes)?;
     for k in ["animations", "skins"] {
         if doc[k].as_array().is_some_and(|a| !a.is_empty()) {
@@ -641,16 +730,17 @@ pub fn optimise_glb(
     let hulls = hull_meshes(&doc);
     // Already through the flow at this version: the file as it is.
     let render = render_meshes(&doc);
-    if render.iter().all(|&m| stamped(&doc, m)) {
+    let tris = render_triangles(&doc);
+    let over = budget_triangles.filter(|b| tris > *b);
+    // A stamped model over its own budget goes through again.
+    let refit = fit_m.is_some() && over.is_some();
+    if !refit && render.iter().all(|&m| stamped(&doc, m)) {
         stats.bytes.1 = stats.bytes.0;
         stats.hulls = hulls.len() as u32;
         stats.already = render.len() as u32;
         return Ok((bytes.to_vec(), stats));
     }
-    let tris = render_triangles(&doc);
-    let ratio = budget_triangles
-        .filter(|b| tris > *b)
-        .map(|b| b as f64 / tris as f64);
+    let ratio = over.map(|b| b as f64 / tris as f64 * scale);
     let mut new_doc = doc.clone();
     let mut out = Out {
         bin: Vec::new(),
@@ -666,7 +756,7 @@ pub fn optimise_glb(
     let meshes = doc["meshes"].as_array().map_or(0, Vec::len);
     for m in 0..meshes {
         let name = doc["meshes"][m]["name"].as_str().unwrap_or("").to_string();
-        let keep = hulls.contains(&m) || stamped(&doc, m);
+        let keep = hulls.contains(&m) || (stamped(&doc, m) && !refit);
         if hulls.contains(&m) {
             stats.hulls += 1;
         } else if keep {
@@ -686,13 +776,28 @@ pub fn optimise_glb(
                 copier.prim(&mut out, &mut p);
             } else {
                 mine.push(optimise_prim(
-                    &doc, &bin, &mut p, &name, ratio, rules, &mut out,
+                    &doc, &bin, &mut p, &name, ratio, fit_m, rules, &mut out,
                 )?);
             }
             new_prims.push(p);
         }
         new_doc["meshes"][m]["primitives"] = Value::Array(new_prims);
         if !keep {
+            // A mesh through the flow before keeps its numbers from before
+            // it: what was imported.
+            let old = &doc["meshes"][m]["extras"]["fate_meshopt"];
+            let first = |k: &str| old[k][0].as_f64();
+            for p in &mut mine {
+                if let (Some(t), Some(v), Some(a)) =
+                    (first("triangles"), first("vertices"), first("acmr"))
+                {
+                    let share =
+                        f64::from(p.tris.0) / old["triangles"][1].as_f64().unwrap_or(1.0).max(1.0);
+                    p.tris.0 = (t * share).round() as u32;
+                    p.verts.0 = (v * share).round() as u32;
+                    p.acmr.0 = a as f32;
+                }
+            }
             let (t, v, a) = mine
                 .iter()
                 .fold(((0, 0), (0, 0), (0.0f32, 0.0f32)), |acc, p| {
@@ -954,14 +1059,24 @@ pub fn add_lods(
 pub fn optimise_file(
     path: &Path,
     budget_triangles: Option<u64>,
+    fit_m: Option<f32>,
     rules: &MeshOptRules,
     steps: &[LodStep],
     lods: &ModelLods,
 ) -> Result<GlbStats, String> {
     let at = |e: String| format!("{}: {e}", path.display());
     let bytes = std::fs::read(path).map_err(|e| at(e.to_string()))?;
-    let (glb, mut stats) = optimise_glb(&bytes, budget_triangles, rules).map_err(at)?;
+    let (glb, mut stats) = optimise_glb_fit(&bytes, budget_triangles, fit_m, rules).map_err(at)?;
     let glb = add_lods(&glb, steps, lods, rules.overdraw_threshold).map_err(at)?;
+    let glb = crate::material_bake::bake(
+        &glb,
+        &crate::material_bake::BakeRules {
+            max_texture_metallic: rules.max_texture_metallic,
+            min_base_albedo: rules.min_base_albedo,
+            max_albedo_lift: rules.max_albedo_lift,
+        },
+    )
+    .map_err(at)?;
     stats.bytes.1 = glb.len() as u64;
     stats.lods = lod_stats(&chunks(&glb)?.0, steps.len());
     if glb != bytes {
@@ -980,6 +1095,9 @@ mod tests {
             normal_weight: 0.5,
             uv_weight: 1.0,
             overdraw_threshold: 1.05,
+            max_texture_metallic: 0.15,
+            min_base_albedo: 0.18,
+            max_albedo_lift: 2.5,
         }
     }
 
@@ -1098,6 +1216,36 @@ mod tests {
         assert_eq!(with(&lods.vehicle, &other), glb);
         // So does running the first step again on a changed mesh.
         assert_eq!(other, with(&lods.weapon, &full));
+    }
+
+    #[test]
+    fn a_model_budget_fits_within_its_distance_and_keeps_the_tree() {
+        let bytes = std::fs::read(root().join(RAW_PICKUP)).expect("the model");
+        let (full, _) = optimise_glb(&bytes, None, &rules()).expect("optimised");
+        // The pickup has 3,219 render triangles; 2 cm lets it reach 2,900.
+        let (glb, s) = optimise_glb_fit(&full, Some(2_900), Some(0.02), &rules()).expect("fitted");
+        let (ti, to) = s.tris();
+        assert_eq!(ti, 3_219, "the imported count is kept");
+        assert!(to <= 2_900 && to > 2_000, "{ti} -> {to}");
+        assert!(
+            s.prims.iter().all(|p| p.error <= 0.02 + 1e-4),
+            "{:?}",
+            s.prims
+        );
+        let (a, b) = (chunks(&full).expect("in").0, chunks(&glb).expect("out").0);
+        for k in ["nodes", "scenes", "materials"] {
+            assert_eq!(a[k], b[k], "{k}");
+        }
+        for m in hull_meshes(&a) {
+            assert_eq!(a["meshes"][m], b["meshes"][m], "hull {m}");
+        }
+        // Within budget now: a second run changes nothing.
+        let (again, s2) = optimise_glb_fit(&glb, Some(2_900), Some(0.02), &rules()).expect("again");
+        assert_eq!(again, glb, "idempotent");
+        assert!(s2.prims.is_empty());
+        // A budget the distance cannot reach is refused.
+        let e = optimise_glb_fit(&full, Some(500), Some(0.005), &rules()).expect_err("too far");
+        assert!(e.contains("over the model's budget"), "{e}");
     }
 
     #[test]

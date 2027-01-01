@@ -51,6 +51,8 @@ mod audio_out;
 mod brawl_capture;
 mod camp_capture;
 mod cue_capture;
+mod cull_capture;
+mod decals_capture;
 mod dent_capture;
 mod dressing_capture;
 mod excavator_capture;
@@ -75,6 +77,8 @@ mod tread_capture;
 mod vfx_capture;
 mod visual_smoke;
 mod water_capture;
+mod weather_capture;
+mod wind_capture;
 mod workbench_capture;
 mod world_capture;
 
@@ -180,6 +184,14 @@ struct Args {
     /// numbers to this JSON file, then exit (FATE-137).
     #[arg(long, value_name = "JSON")]
     water_gpu: Option<PathBuf>,
+    /// Time GPU-driven culling on `world.sandbox` (5x scatter density, noon and
+    /// night) and write the numbers to this JSON file, then exit.
+    #[arg(long, value_name = "JSON")]
+    cull_gpu: Option<PathBuf>,
+    /// Capture before/after GPU-culling stills (5x scatter density, noon and
+    /// night) headless into this folder, then exit.
+    #[arg(long, value_name = "DIR")]
+    cull_capture: Option<PathBuf>,
     /// Time the post-processing stack across the busiest scenes and write the
     /// numbers to this JSON file, then exit.
     #[arg(long, value_name = "JSON")]
@@ -201,6 +213,17 @@ struct Args {
     /// into this folder, then exit (FATE-128).
     #[arg(long, value_name = "DIR")]
     world_capture: Option<PathBuf>,
+    /// Capture the open world's weather (dust storm, rain and wet roads) by
+    /// day and night, with its frame-time cost, headless into this folder,
+    /// then exit (FATE-160). `--frames`: the timed frames each way (60).
+    #[arg(long, value_name = "DIR")]
+    weather_capture: Option<PathBuf>,
+    /// Capture the open world's ground decals (road paint, cracks,
+    /// potholes, oil, skid marks, scorch) without and with them, by day and
+    /// night, with their frame-time cost, headless into this folder, then
+    /// exit (FATE-161). `--frames`: the timed frames each way (60).
+    #[arg(long, value_name = "DIR")]
+    decals_capture: Option<PathBuf>,
     /// Capture the open world's dressing and look (stray items, camps,
     /// grade, sky and fog) at dawn, noon, dusk and night, before and after,
     /// with frame times, into this folder, then exit (FATE-128).
@@ -210,6 +233,19 @@ struct Args {
     /// of the look.
     #[arg(long)]
     dressing_strays: bool,
+    /// With `--dressing-capture`: the ground cover (cliffs, scree, stumps,
+    /// fallen trees, rock clusters) before and after instead of the look.
+    #[arg(long)]
+    dressing_cover: bool,
+    /// Capture the open world's trees and grass in no wind, a breeze and a
+    /// gale (GIFs and stills) headless into this folder, then exit
+    /// (FATE-128 motion).
+    #[arg(long, value_name = "DIR")]
+    wind_capture: Option<PathBuf>,
+    /// With `--dressing-capture`: the import flow's material step, the same
+    /// in-world models at noon and dusk, labelled (`before`, `after`).
+    #[arg(long, value_name = "LABEL")]
+    dressing_materials: Option<String>,
     /// Capture each of the open world's landmarks by day and night and an
     /// orbit of each headless into this folder, then exit (FATE-128).
     #[arg(long, value_name = "DIR")]
@@ -247,6 +283,14 @@ struct Args {
     /// Local cycle playback multiplier for captures.
     #[arg(long)]
     time_speed: Option<f64>,
+    /// Weather in the open world (FATE-160): clear, dust, rain or off; the
+    /// world's schedule when not given.
+    #[arg(long, default_value = "")]
+    weather: String,
+    /// Draw no ground decals (FATE-161), for before-and-after captures and
+    /// frame-time comparisons.
+    #[arg(long)]
+    no_decals: bool,
     /// Local irradiance quality override (off, low or high).
     #[arg(long)]
     gi: Option<String>,
@@ -689,6 +733,8 @@ impl Client {
         if let Some(time) = time {
             demo.set_time(time);
         }
+        demo.weather.set_option(&self.args.weather);
+        demo.decals.hidden = self.args.no_decals;
         if let Some(tier) = self.args.irradiance()? {
             demo.set_irradiance(tier);
         }
@@ -1284,6 +1330,24 @@ impl ApplicationHandler for Client {
                 if down && (name.eq_ignore_ascii_case("l") || name.eq_ignore_ascii_case("k")) {
                     r.demo.load_cargo(name.eq_ignore_ascii_case("k"));
                 }
+                if down && name == "F8" {
+                    r.demo.toggle_photo_mode();
+                }
+                if down && r.demo.photo.active && name.eq_ignore_ascii_case("h") {
+                    r.demo.photo.hide_hud = !r.demo.photo.hide_hud;
+                }
+                if r.demo.photo.active && down {
+                    let step = 0.08;
+                    match name.to_ascii_lowercase().as_str() {
+                        "w" => r.demo.photo.move_local(1.0, 0.0, 0.0, step),
+                        "s" => r.demo.photo.move_local(-1.0, 0.0, 0.0, step),
+                        "d" => r.demo.photo.move_local(0.0, 1.0, 0.0, step),
+                        "a" => r.demo.photo.move_local(0.0, -1.0, 0.0, step),
+                        "e" => r.demo.photo.move_local(0.0, 0.0, 1.0, step),
+                        "q" => r.demo.photo.move_local(0.0, 0.0, -1.0, step),
+                        _ => {}
+                    }
+                }
                 if down
                     && name.eq_ignore_ascii_case("p")
                     && let Some(s) = r.demo.showcase.as_mut()
@@ -1331,11 +1395,14 @@ impl ApplicationHandler for Client {
                     r.ui.pointer_moved(position.x as f32, position.y as f32);
                     if r.dragging && !r.ui.menu.is_open() {
                         if let Some(p) = r.drag {
-                            r.demo.mode = CameraMode::Orbit;
-                            r.demo.orbit.rotate(
-                                -(position.x - p.x) as f32 * 0.005,
-                                (position.y - p.y) as f32 * 0.005,
-                            );
+                            let dx = -(position.x - p.x) as f32 * 0.005;
+                            let dy = (position.y - p.y) as f32 * 0.005;
+                            if r.demo.photo.active {
+                                r.demo.photo.rotate(dx, -dy);
+                            } else {
+                                r.demo.mode = CameraMode::Orbit;
+                                r.demo.orbit.rotate(dx, dy);
+                            }
                         }
                         r.drag = Some(position);
                     }
@@ -1435,6 +1502,8 @@ impl Client {
         if let Some(time) = time {
             demo.set_time(time);
         }
+        demo.weather.set_option(&self.args.weather);
+        demo.decals.hidden = self.args.no_decals;
         if let Some(tier) = irradiance {
             demo.set_irradiance(tier);
         }
@@ -1651,6 +1720,29 @@ fn main() -> Result<()> {
             .context("--size must be WIDTHxHEIGHT")?;
         return water_capture::gpu(p, size, args.frames.unwrap_or(60));
     }
+    if let Some(dir) = &args.wind_capture {
+        return wind_capture::run(dir);
+    }
+    if let Some(p) = &args.cull_gpu {
+        let size = args
+            .size
+            .split_once('x')
+            .and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?)))
+            .context("--size must be WIDTHxHEIGHT")?;
+        let preset =
+            PresetId::parse(&args.preset).context("--preset must be low, medium or high")?;
+        return cull_capture::gpu(p, size, preset, args.frames.unwrap_or(20));
+    }
+    if let Some(dir) = &args.cull_capture {
+        let size = args
+            .size
+            .split_once('x')
+            .and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?)))
+            .context("--size must be WIDTHxHEIGHT")?;
+        let preset =
+            PresetId::parse(&args.preset).context("--preset must be low, medium or high")?;
+        return cull_capture::run(dir, size, preset);
+    }
     if let Some(p) = &args.postfx_gpu {
         let size = args
             .size
@@ -1674,8 +1766,17 @@ fn main() -> Result<()> {
     if let Some(dir) = &args.world_capture {
         return world_capture::run(dir);
     }
+    if let Some(dir) = &args.weather_capture {
+        return weather_capture::run(dir, args.frames.unwrap_or(60));
+    }
+    if let Some(dir) = &args.decals_capture {
+        return decals_capture::run(dir, args.frames.unwrap_or(60));
+    }
     if let Some(dir) = &args.dressing_capture {
-        return dressing_capture::run(dir, args.dressing_strays);
+        if let Some(label) = &args.dressing_materials {
+            return dressing_capture::run_materials(dir, label);
+        }
+        return dressing_capture::run(dir, args.dressing_strays, args.dressing_cover);
     }
     if let Some(dir) = &args.landmark_capture {
         return world_capture::run_landmarks(dir);

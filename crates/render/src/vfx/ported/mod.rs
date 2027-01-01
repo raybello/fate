@@ -10,12 +10,12 @@ pub const PORTED: &[PortedSource] = &[
         draws: include_str!("astral-convergence/draws.json"),
         shaders: &[
             (
-                include_str!("astral-convergence/0.vert.wgsl"),
-                include_str!("astral-convergence/0.frag.wgsl"),
+                vfx_wgsl!("ported/astral-convergence/0.vert.wgsl"),
+                vfx_wgsl!("ported/astral-convergence/0.frag.wgsl"),
             ),
             (
-                include_str!("astral-convergence/1.vert.wgsl"),
-                include_str!("astral-convergence/1.frag.wgsl"),
+                vfx_wgsl!("ported/astral-convergence/1.vert.wgsl"),
+                vfx_wgsl!("ported/astral-convergence/1.frag.wgsl"),
             ),
         ],
     },
@@ -24,16 +24,16 @@ pub const PORTED: &[PortedSource] = &[
         draws: include_str!("astral-gate/draws.json"),
         shaders: &[
             (
-                include_str!("astral-gate/0.vert.wgsl"),
-                include_str!("astral-gate/0.frag.wgsl"),
+                vfx_wgsl!("ported/astral-gate/0.vert.wgsl"),
+                vfx_wgsl!("ported/astral-gate/0.frag.wgsl"),
             ),
             (
-                include_str!("astral-gate/1.vert.wgsl"),
-                include_str!("astral-gate/1.frag.wgsl"),
+                vfx_wgsl!("ported/astral-gate/1.vert.wgsl"),
+                vfx_wgsl!("ported/astral-gate/1.frag.wgsl"),
             ),
             (
-                include_str!("astral-gate/2.vert.wgsl"),
-                include_str!("astral-gate/2.frag.wgsl"),
+                vfx_wgsl!("ported/astral-gate/2.vert.wgsl"),
+                vfx_wgsl!("ported/astral-gate/2.frag.wgsl"),
             ),
         ],
     },
@@ -42,32 +42,32 @@ pub const PORTED: &[PortedSource] = &[
         draws: include_str!("crimson-slash-hit/draws.json"),
         shaders: &[
             (
-                include_str!("crimson-slash-hit/0.vert.wgsl"),
-                include_str!("crimson-slash-hit/0.frag.wgsl"),
+                vfx_wgsl!("ported/crimson-slash-hit/0.vert.wgsl"),
+                vfx_wgsl!("ported/crimson-slash-hit/0.frag.wgsl"),
             ),
             (
-                include_str!("crimson-slash-hit/1.vert.wgsl"),
-                include_str!("crimson-slash-hit/1.frag.wgsl"),
+                vfx_wgsl!("ported/crimson-slash-hit/1.vert.wgsl"),
+                vfx_wgsl!("ported/crimson-slash-hit/1.frag.wgsl"),
             ),
             (
-                include_str!("crimson-slash-hit/2.vert.wgsl"),
-                include_str!("crimson-slash-hit/2.frag.wgsl"),
+                vfx_wgsl!("ported/crimson-slash-hit/2.vert.wgsl"),
+                vfx_wgsl!("ported/crimson-slash-hit/2.frag.wgsl"),
             ),
             (
-                include_str!("crimson-slash-hit/3.vert.wgsl"),
-                include_str!("crimson-slash-hit/3.frag.wgsl"),
+                vfx_wgsl!("ported/crimson-slash-hit/3.vert.wgsl"),
+                vfx_wgsl!("ported/crimson-slash-hit/3.frag.wgsl"),
             ),
             (
-                include_str!("crimson-slash-hit/4.vert.wgsl"),
-                include_str!("crimson-slash-hit/4.frag.wgsl"),
+                vfx_wgsl!("ported/crimson-slash-hit/4.vert.wgsl"),
+                vfx_wgsl!("ported/crimson-slash-hit/4.frag.wgsl"),
             ),
             (
-                include_str!("crimson-slash-hit/5.vert.wgsl"),
-                include_str!("crimson-slash-hit/5.frag.wgsl"),
+                vfx_wgsl!("ported/crimson-slash-hit/5.vert.wgsl"),
+                vfx_wgsl!("ported/crimson-slash-hit/5.frag.wgsl"),
             ),
             (
-                include_str!("crimson-slash-hit/6.vert.wgsl"),
-                include_str!("crimson-slash-hit/6.frag.wgsl"),
+                vfx_wgsl!("ported/crimson-slash-hit/6.vert.wgsl"),
+                vfx_wgsl!("ported/crimson-slash-hit/6.frag.wgsl"),
             ),
         ],
     },
@@ -76,24 +76,24 @@ pub const PORTED: &[PortedSource] = &[
         draws: include_str!("dust-devil/draws.json"),
         shaders: &[
             (
-                include_str!("dust-devil/0.vert.wgsl"),
-                include_str!("dust-devil/0.frag.wgsl"),
+                vfx_wgsl!("ported/dust-devil/0.vert.wgsl"),
+                vfx_wgsl!("ported/dust-devil/0.frag.wgsl"),
             ),
             (
-                include_str!("dust-devil/1.vert.wgsl"),
-                include_str!("dust-devil/1.frag.wgsl"),
+                vfx_wgsl!("ported/dust-devil/1.vert.wgsl"),
+                vfx_wgsl!("ported/dust-devil/1.frag.wgsl"),
             ),
             (
-                include_str!("dust-devil/2.vert.wgsl"),
-                include_str!("dust-devil/2.frag.wgsl"),
+                vfx_wgsl!("ported/dust-devil/2.vert.wgsl"),
+                vfx_wgsl!("ported/dust-devil/2.frag.wgsl"),
             ),
             (
-                include_str!("dust-devil/3.vert.wgsl"),
-                include_str!("dust-devil/3.frag.wgsl"),
+                vfx_wgsl!("ported/dust-devil/3.vert.wgsl"),
+                vfx_wgsl!("ported/dust-devil/3.frag.wgsl"),
             ),
             (
-                include_str!("dust-devil/4.vert.wgsl"),
-                include_str!("dust-devil/4.frag.wgsl"),
+                vfx_wgsl!("ported/dust-devil/4.vert.wgsl"),
+                vfx_wgsl!("ported/dust-devil/4.frag.wgsl"),
             ),
         ],
     },
@@ -102,28 +102,28 @@ pub const PORTED: &[PortedSource] = &[
         draws: include_str!("energy-burst/draws.json"),
         shaders: &[
             (
-                include_str!("energy-burst/0.vert.wgsl"),
-                include_str!("energy-burst/0.frag.wgsl"),
+                vfx_wgsl!("ported/energy-burst/0.vert.wgsl"),
+                vfx_wgsl!("ported/energy-burst/0.frag.wgsl"),
             ),
             (
-                include_str!("energy-burst/1.vert.wgsl"),
-                include_str!("energy-burst/1.frag.wgsl"),
+                vfx_wgsl!("ported/energy-burst/1.vert.wgsl"),
+                vfx_wgsl!("ported/energy-burst/1.frag.wgsl"),
             ),
             (
-                include_str!("energy-burst/2.vert.wgsl"),
-                include_str!("energy-burst/2.frag.wgsl"),
+                vfx_wgsl!("ported/energy-burst/2.vert.wgsl"),
+                vfx_wgsl!("ported/energy-burst/2.frag.wgsl"),
             ),
             (
-                include_str!("energy-burst/3.vert.wgsl"),
-                include_str!("energy-burst/3.frag.wgsl"),
+                vfx_wgsl!("ported/energy-burst/3.vert.wgsl"),
+                vfx_wgsl!("ported/energy-burst/3.frag.wgsl"),
             ),
             (
-                include_str!("energy-burst/4.vert.wgsl"),
-                include_str!("energy-burst/4.frag.wgsl"),
+                vfx_wgsl!("ported/energy-burst/4.vert.wgsl"),
+                vfx_wgsl!("ported/energy-burst/4.frag.wgsl"),
             ),
             (
-                include_str!("energy-burst/5.vert.wgsl"),
-                include_str!("energy-burst/5.frag.wgsl"),
+                vfx_wgsl!("ported/energy-burst/5.vert.wgsl"),
+                vfx_wgsl!("ported/energy-burst/5.frag.wgsl"),
             ),
         ],
     },
@@ -132,24 +132,24 @@ pub const PORTED: &[PortedSource] = &[
         draws: include_str!("energy-vortex/draws.json"),
         shaders: &[
             (
-                include_str!("energy-vortex/0.vert.wgsl"),
-                include_str!("energy-vortex/0.frag.wgsl"),
+                vfx_wgsl!("ported/energy-vortex/0.vert.wgsl"),
+                vfx_wgsl!("ported/energy-vortex/0.frag.wgsl"),
             ),
             (
-                include_str!("energy-vortex/1.vert.wgsl"),
-                include_str!("energy-vortex/1.frag.wgsl"),
+                vfx_wgsl!("ported/energy-vortex/1.vert.wgsl"),
+                vfx_wgsl!("ported/energy-vortex/1.frag.wgsl"),
             ),
             (
-                include_str!("energy-vortex/2.vert.wgsl"),
-                include_str!("energy-vortex/2.frag.wgsl"),
+                vfx_wgsl!("ported/energy-vortex/2.vert.wgsl"),
+                vfx_wgsl!("ported/energy-vortex/2.frag.wgsl"),
             ),
             (
-                include_str!("energy-vortex/3.vert.wgsl"),
-                include_str!("energy-vortex/3.frag.wgsl"),
+                vfx_wgsl!("ported/energy-vortex/3.vert.wgsl"),
+                vfx_wgsl!("ported/energy-vortex/3.frag.wgsl"),
             ),
             (
-                include_str!("energy-vortex/4.vert.wgsl"),
-                include_str!("energy-vortex/4.frag.wgsl"),
+                vfx_wgsl!("ported/energy-vortex/4.vert.wgsl"),
+                vfx_wgsl!("ported/energy-vortex/4.frag.wgsl"),
             ),
         ],
     },
@@ -158,24 +158,24 @@ pub const PORTED: &[PortedSource] = &[
         draws: include_str!("fire-explosion/draws.json"),
         shaders: &[
             (
-                include_str!("fire-explosion/0.vert.wgsl"),
-                include_str!("fire-explosion/0.frag.wgsl"),
+                vfx_wgsl!("ported/fire-explosion/0.vert.wgsl"),
+                vfx_wgsl!("ported/fire-explosion/0.frag.wgsl"),
             ),
             (
-                include_str!("fire-explosion/1.vert.wgsl"),
-                include_str!("fire-explosion/1.frag.wgsl"),
+                vfx_wgsl!("ported/fire-explosion/1.vert.wgsl"),
+                vfx_wgsl!("ported/fire-explosion/1.frag.wgsl"),
             ),
             (
-                include_str!("fire-explosion/2.vert.wgsl"),
-                include_str!("fire-explosion/2.frag.wgsl"),
+                vfx_wgsl!("ported/fire-explosion/2.vert.wgsl"),
+                vfx_wgsl!("ported/fire-explosion/2.frag.wgsl"),
             ),
             (
-                include_str!("fire-explosion/3.vert.wgsl"),
-                include_str!("fire-explosion/3.frag.wgsl"),
+                vfx_wgsl!("ported/fire-explosion/3.vert.wgsl"),
+                vfx_wgsl!("ported/fire-explosion/3.frag.wgsl"),
             ),
             (
-                include_str!("fire-explosion/4.vert.wgsl"),
-                include_str!("fire-explosion/4.frag.wgsl"),
+                vfx_wgsl!("ported/fire-explosion/4.vert.wgsl"),
+                vfx_wgsl!("ported/fire-explosion/4.frag.wgsl"),
             ),
         ],
     },
@@ -183,8 +183,8 @@ pub const PORTED: &[PortedSource] = &[
         id: "ground-fog",
         draws: include_str!("ground-fog/draws.json"),
         shaders: &[(
-            include_str!("ground-fog/0.vert.wgsl"),
-            include_str!("ground-fog/0.frag.wgsl"),
+            vfx_wgsl!("ported/ground-fog/0.vert.wgsl"),
+            vfx_wgsl!("ported/ground-fog/0.frag.wgsl"),
         )],
     },
     PortedSource {
@@ -192,88 +192,88 @@ pub const PORTED: &[PortedSource] = &[
         draws: include_str!("meteor-strike/draws.json"),
         shaders: &[
             (
-                include_str!("meteor-strike/0.vert.wgsl"),
-                include_str!("meteor-strike/0.frag.wgsl"),
+                vfx_wgsl!("ported/meteor-strike/0.vert.wgsl"),
+                vfx_wgsl!("ported/meteor-strike/0.frag.wgsl"),
             ),
             (
-                include_str!("meteor-strike/1.vert.wgsl"),
-                include_str!("meteor-strike/1.frag.wgsl"),
+                vfx_wgsl!("ported/meteor-strike/1.vert.wgsl"),
+                vfx_wgsl!("ported/meteor-strike/1.frag.wgsl"),
             ),
             (
-                include_str!("meteor-strike/2.vert.wgsl"),
-                include_str!("meteor-strike/2.frag.wgsl"),
+                vfx_wgsl!("ported/meteor-strike/2.vert.wgsl"),
+                vfx_wgsl!("ported/meteor-strike/2.frag.wgsl"),
             ),
             (
-                include_str!("meteor-strike/3.vert.wgsl"),
-                include_str!("meteor-strike/3.frag.wgsl"),
+                vfx_wgsl!("ported/meteor-strike/3.vert.wgsl"),
+                vfx_wgsl!("ported/meteor-strike/3.frag.wgsl"),
             ),
             (
-                include_str!("meteor-strike/4.vert.wgsl"),
-                include_str!("meteor-strike/4.frag.wgsl"),
+                vfx_wgsl!("ported/meteor-strike/4.vert.wgsl"),
+                vfx_wgsl!("ported/meteor-strike/4.frag.wgsl"),
             ),
             (
-                include_str!("meteor-strike/5.vert.wgsl"),
-                include_str!("meteor-strike/5.frag.wgsl"),
+                vfx_wgsl!("ported/meteor-strike/5.vert.wgsl"),
+                vfx_wgsl!("ported/meteor-strike/5.frag.wgsl"),
             ),
             (
-                include_str!("meteor-strike/6.vert.wgsl"),
-                include_str!("meteor-strike/6.frag.wgsl"),
+                vfx_wgsl!("ported/meteor-strike/6.vert.wgsl"),
+                vfx_wgsl!("ported/meteor-strike/6.frag.wgsl"),
             ),
             (
-                include_str!("meteor-strike/7.vert.wgsl"),
-                include_str!("meteor-strike/7.frag.wgsl"),
+                vfx_wgsl!("ported/meteor-strike/7.vert.wgsl"),
+                vfx_wgsl!("ported/meteor-strike/7.frag.wgsl"),
             ),
             (
-                include_str!("meteor-strike/8.vert.wgsl"),
-                include_str!("meteor-strike/8.frag.wgsl"),
+                vfx_wgsl!("ported/meteor-strike/8.vert.wgsl"),
+                vfx_wgsl!("ported/meteor-strike/8.frag.wgsl"),
             ),
             (
-                include_str!("meteor-strike/9.vert.wgsl"),
-                include_str!("meteor-strike/9.frag.wgsl"),
+                vfx_wgsl!("ported/meteor-strike/9.vert.wgsl"),
+                vfx_wgsl!("ported/meteor-strike/9.frag.wgsl"),
             ),
             (
-                include_str!("meteor-strike/10.vert.wgsl"),
-                include_str!("meteor-strike/10.frag.wgsl"),
+                vfx_wgsl!("ported/meteor-strike/10.vert.wgsl"),
+                vfx_wgsl!("ported/meteor-strike/10.frag.wgsl"),
             ),
             (
-                include_str!("meteor-strike/11.vert.wgsl"),
-                include_str!("meteor-strike/11.frag.wgsl"),
+                vfx_wgsl!("ported/meteor-strike/11.vert.wgsl"),
+                vfx_wgsl!("ported/meteor-strike/11.frag.wgsl"),
             ),
             (
-                include_str!("meteor-strike/12.vert.wgsl"),
-                include_str!("meteor-strike/12.frag.wgsl"),
+                vfx_wgsl!("ported/meteor-strike/12.vert.wgsl"),
+                vfx_wgsl!("ported/meteor-strike/12.frag.wgsl"),
             ),
             (
-                include_str!("meteor-strike/13.vert.wgsl"),
-                include_str!("meteor-strike/13.frag.wgsl"),
+                vfx_wgsl!("ported/meteor-strike/13.vert.wgsl"),
+                vfx_wgsl!("ported/meteor-strike/13.frag.wgsl"),
             ),
             (
-                include_str!("meteor-strike/14.vert.wgsl"),
-                include_str!("meteor-strike/14.frag.wgsl"),
+                vfx_wgsl!("ported/meteor-strike/14.vert.wgsl"),
+                vfx_wgsl!("ported/meteor-strike/14.frag.wgsl"),
             ),
             (
-                include_str!("meteor-strike/15.vert.wgsl"),
-                include_str!("meteor-strike/15.frag.wgsl"),
+                vfx_wgsl!("ported/meteor-strike/15.vert.wgsl"),
+                vfx_wgsl!("ported/meteor-strike/15.frag.wgsl"),
             ),
             (
-                include_str!("meteor-strike/16.vert.wgsl"),
-                include_str!("meteor-strike/16.frag.wgsl"),
+                vfx_wgsl!("ported/meteor-strike/16.vert.wgsl"),
+                vfx_wgsl!("ported/meteor-strike/16.frag.wgsl"),
             ),
             (
-                include_str!("meteor-strike/17.vert.wgsl"),
-                include_str!("meteor-strike/17.frag.wgsl"),
+                vfx_wgsl!("ported/meteor-strike/17.vert.wgsl"),
+                vfx_wgsl!("ported/meteor-strike/17.frag.wgsl"),
             ),
             (
-                include_str!("meteor-strike/18.vert.wgsl"),
-                include_str!("meteor-strike/18.frag.wgsl"),
+                vfx_wgsl!("ported/meteor-strike/18.vert.wgsl"),
+                vfx_wgsl!("ported/meteor-strike/18.frag.wgsl"),
             ),
             (
-                include_str!("meteor-strike/19.vert.wgsl"),
-                include_str!("meteor-strike/19.frag.wgsl"),
+                vfx_wgsl!("ported/meteor-strike/19.vert.wgsl"),
+                vfx_wgsl!("ported/meteor-strike/19.frag.wgsl"),
             ),
             (
-                include_str!("meteor-strike/20.vert.wgsl"),
-                include_str!("meteor-strike/20.frag.wgsl"),
+                vfx_wgsl!("ported/meteor-strike/20.vert.wgsl"),
+                vfx_wgsl!("ported/meteor-strike/20.frag.wgsl"),
             ),
         ],
     },
@@ -282,32 +282,32 @@ pub const PORTED: &[PortedSource] = &[
         draws: include_str!("plasma-bolt/draws.json"),
         shaders: &[
             (
-                include_str!("plasma-bolt/0.vert.wgsl"),
-                include_str!("plasma-bolt/0.frag.wgsl"),
+                vfx_wgsl!("ported/plasma-bolt/0.vert.wgsl"),
+                vfx_wgsl!("ported/plasma-bolt/0.frag.wgsl"),
             ),
             (
-                include_str!("plasma-bolt/1.vert.wgsl"),
-                include_str!("plasma-bolt/1.frag.wgsl"),
+                vfx_wgsl!("ported/plasma-bolt/1.vert.wgsl"),
+                vfx_wgsl!("ported/plasma-bolt/1.frag.wgsl"),
             ),
             (
-                include_str!("plasma-bolt/2.vert.wgsl"),
-                include_str!("plasma-bolt/2.frag.wgsl"),
+                vfx_wgsl!("ported/plasma-bolt/2.vert.wgsl"),
+                vfx_wgsl!("ported/plasma-bolt/2.frag.wgsl"),
             ),
             (
-                include_str!("plasma-bolt/3.vert.wgsl"),
-                include_str!("plasma-bolt/3.frag.wgsl"),
+                vfx_wgsl!("ported/plasma-bolt/3.vert.wgsl"),
+                vfx_wgsl!("ported/plasma-bolt/3.frag.wgsl"),
             ),
             (
-                include_str!("plasma-bolt/4.vert.wgsl"),
-                include_str!("plasma-bolt/4.frag.wgsl"),
+                vfx_wgsl!("ported/plasma-bolt/4.vert.wgsl"),
+                vfx_wgsl!("ported/plasma-bolt/4.frag.wgsl"),
             ),
             (
-                include_str!("plasma-bolt/5.vert.wgsl"),
-                include_str!("plasma-bolt/5.frag.wgsl"),
+                vfx_wgsl!("ported/plasma-bolt/5.vert.wgsl"),
+                vfx_wgsl!("ported/plasma-bolt/5.frag.wgsl"),
             ),
             (
-                include_str!("plasma-bolt/6.vert.wgsl"),
-                include_str!("plasma-bolt/6.frag.wgsl"),
+                vfx_wgsl!("ported/plasma-bolt/6.vert.wgsl"),
+                vfx_wgsl!("ported/plasma-bolt/6.frag.wgsl"),
             ),
         ],
     },
@@ -316,28 +316,28 @@ pub const PORTED: &[PortedSource] = &[
         draws: include_str!("shockwave/draws.json"),
         shaders: &[
             (
-                include_str!("shockwave/0.vert.wgsl"),
-                include_str!("shockwave/0.frag.wgsl"),
+                vfx_wgsl!("ported/shockwave/0.vert.wgsl"),
+                vfx_wgsl!("ported/shockwave/0.frag.wgsl"),
             ),
             (
-                include_str!("shockwave/1.vert.wgsl"),
-                include_str!("shockwave/1.frag.wgsl"),
+                vfx_wgsl!("ported/shockwave/1.vert.wgsl"),
+                vfx_wgsl!("ported/shockwave/1.frag.wgsl"),
             ),
             (
-                include_str!("shockwave/2.vert.wgsl"),
-                include_str!("shockwave/2.frag.wgsl"),
+                vfx_wgsl!("ported/shockwave/2.vert.wgsl"),
+                vfx_wgsl!("ported/shockwave/2.frag.wgsl"),
             ),
             (
-                include_str!("shockwave/3.vert.wgsl"),
-                include_str!("shockwave/3.frag.wgsl"),
+                vfx_wgsl!("ported/shockwave/3.vert.wgsl"),
+                vfx_wgsl!("ported/shockwave/3.frag.wgsl"),
             ),
             (
-                include_str!("shockwave/4.vert.wgsl"),
-                include_str!("shockwave/4.frag.wgsl"),
+                vfx_wgsl!("ported/shockwave/4.vert.wgsl"),
+                vfx_wgsl!("ported/shockwave/4.frag.wgsl"),
             ),
             (
-                include_str!("shockwave/5.vert.wgsl"),
-                include_str!("shockwave/5.frag.wgsl"),
+                vfx_wgsl!("ported/shockwave/5.vert.wgsl"),
+                vfx_wgsl!("ported/shockwave/5.frag.wgsl"),
             ),
         ],
     },
@@ -345,16 +345,16 @@ pub const PORTED: &[PortedSource] = &[
         id: "smoke-column",
         draws: include_str!("smoke-column/draws.json"),
         shaders: &[(
-            include_str!("smoke-column/0.vert.wgsl"),
-            include_str!("smoke-column/0.frag.wgsl"),
+            vfx_wgsl!("ported/smoke-column/0.vert.wgsl"),
+            vfx_wgsl!("ported/smoke-column/0.frag.wgsl"),
         )],
     },
     PortedSource {
         id: "smoke-puff",
         draws: include_str!("smoke-puff/draws.json"),
         shaders: &[(
-            include_str!("smoke-puff/0.vert.wgsl"),
-            include_str!("smoke-puff/0.frag.wgsl"),
+            vfx_wgsl!("ported/smoke-puff/0.vert.wgsl"),
+            vfx_wgsl!("ported/smoke-puff/0.frag.wgsl"),
         )],
     },
     PortedSource {
@@ -362,12 +362,12 @@ pub const PORTED: &[PortedSource] = &[
         draws: include_str!("soul-siphon/draws.json"),
         shaders: &[
             (
-                include_str!("soul-siphon/0.vert.wgsl"),
-                include_str!("soul-siphon/0.frag.wgsl"),
+                vfx_wgsl!("ported/soul-siphon/0.vert.wgsl"),
+                vfx_wgsl!("ported/soul-siphon/0.frag.wgsl"),
             ),
             (
-                include_str!("soul-siphon/1.vert.wgsl"),
-                include_str!("soul-siphon/1.frag.wgsl"),
+                vfx_wgsl!("ported/soul-siphon/1.vert.wgsl"),
+                vfx_wgsl!("ported/soul-siphon/1.frag.wgsl"),
             ),
         ],
     },
@@ -375,8 +375,8 @@ pub const PORTED: &[PortedSource] = &[
         id: "steam-jet",
         draws: include_str!("steam-jet/draws.json"),
         shaders: &[(
-            include_str!("steam-jet/0.vert.wgsl"),
-            include_str!("steam-jet/0.frag.wgsl"),
+            vfx_wgsl!("ported/steam-jet/0.vert.wgsl"),
+            vfx_wgsl!("ported/steam-jet/0.frag.wgsl"),
         )],
     },
 ];

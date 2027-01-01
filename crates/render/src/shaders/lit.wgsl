@@ -98,20 +98,18 @@ fn lit_vs(v: Vertex, i: Instance) -> VsOut {
         // The floor of a dent sees less sky: darken with the push.
         occl = dents.info.z * min(push / cap, 1.0);
     }
-    // Foliage (FATE-128): sway sideways, growing with the square of the
-    // height above the base, phased by where the plant stands.
+    // Foliage (FATE-128): bend and flutter in the wind (`wind.wgsl`).
     if i.params.w < -0.0005 {
-        let sway = -i.params.w;
-        let up = max(v.pos.y, 0.0) * length(i.m1.xyz) * 0.1;
-        let phase = dot(i.m3.xz, vec2<f32>(0.37, 0.71));
-        let t = g.eye.w;
-        let bend = sway * up * up;
-        world = vec4<f32>(
-            world.x + bend * (sin(t * 1.3 + phase) + 0.35 * sin(t * 2.9 + phase * 1.7)),
-            world.y,
-            world.z + bend * 0.6 * cos(t * 1.1 + phase * 1.3),
-            1.0,
+        let off = wind_offset(
+            i.m3.xz,
+            v.pos,
+            length(i.m1.xyz),
+            -i.params.w,
+            g.wind[0],
+            g.wind[1],
+            g.wind[2],
         );
+        world = vec4<f32>(world.xyz + off, 1.0);
     }
     var out: VsOut;
     out.clip = g.view_proj * world;
@@ -207,8 +205,11 @@ fn lit_fs(in: VsOut, front: bool, tex: vec3<f32>) -> vec4<f32> {
     albedo = mix(albedo, dents.primer.rgb, max(in.fade, 0.0));
     var s = Surface(albedo, in.params.x, in.params.y);
     s = apply_decals(in.world, n, s);
+    // Meshes get wet but hold no puddles (vehicle roofs, crates).
+    s = apply_weather(in.world, n, s, 0.0, 0.25);
     let color = shade(s, n, in.world, in.emissive);
-    return vec4<f32>(color, 1.0);
+    let depth_m = max(dot(in.world - g.eye.xyz, g.cam_fwd.xyz), 0.05);
+    return vec4<f32>(color, depth_m);
 }
 
 // Treads (FATE-135): a belt of grooves running around a tread mesh's loop.

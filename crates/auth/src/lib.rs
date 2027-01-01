@@ -9,7 +9,9 @@
 //!   `/jwks.json`. SpacetimeDB fetches them to check a token.
 //! - **Sign-in:** `/authorize` shows a sign-in form, where any email will do,
 //!   then redirects back with a code (the authorization code flow with PKCE
-//!   S256, a top-level redirect). `/token` exchanges the code for an
+//!   S256, a top-level redirect). Like the owner's Auth0 tenant, only the
+//!   passwordless email connection is on: a request without
+//!   `connection=email` goes back with Auth0's error. `/token` exchanges the code for an
 //!   id_token, with CORS so the game's page can call it.
 //! - **Tokens** are ES256 JWTs. SpacetimeDB refuses EdDSA.
 //!
@@ -126,10 +128,22 @@ impl DevIssuer {
 
     /// An id_token for `subject` (and `email`), good for `ttl_s`.
     pub fn mint(&self, subject: &str, email: Option<&str>, ttl_s: u64) -> Result<String> {
+        self.mint_for(subject, AUDIENCE, email, ttl_s)
+    }
+
+    /// [`mint`](Self::mint) for another audience: a token some other
+    /// application of the same provider would get, for tests.
+    pub fn mint_for(
+        &self,
+        subject: &str,
+        audience: &str,
+        email: Option<&str>,
+        ttl_s: u64,
+    ) -> Result<String> {
         let now = now_s();
         let header = serde_json::json!({"alg": "ES256", "typ": "JWT", "kid": KID});
         let mut claims = serde_json::json!({
-            "iss": self.issuer, "sub": subject, "aud": [AUDIENCE],
+            "iss": self.issuer, "sub": subject, "aud": [audience],
             "iat": now, "exp": now + ttl_s,
         });
         if let Some(e) = email {
@@ -297,6 +311,21 @@ fn json(s: &TcpStream, status: &str, v: &serde_json::Value) -> Result<()> {
     respond(s, status, "application/json", "", &v.to_string())
 }
 
+/// The one connection the dev provider has: the passwordless email code
+/// (Auth0's `connection=email`).
+pub const CONNECTION: &str = "email";
+
+/// Where a refused authorize request goes: back to the client with Auth0's
+/// error for a connection that is not on.
+fn refusal(uri: &str, state: Option<&str>) -> String {
+    let sep = if uri.contains('?') { '&' } else { '?' };
+    let state = state.map_or(String::new(), |st| format!("&state={}", encode(st)));
+    format!(
+        "{uri}{sep}error=invalid_request&error_description={}{state}",
+        encode("the connection is not enabled")
+    )
+}
+
 fn handle(
     stream: TcpStream,
     issuer: &DevIssuer,
@@ -320,6 +349,19 @@ fn handle(
                     "text/plain",
                     "",
                     "dev provider: a localhost redirect_uri and PKCE S256 are required",
+                );
+            }
+            // Like the owner's Auth0 tenant (FATE-99): only the passwordless
+            // email connection is on, and asking for any other (or none) is
+            // refused back at the redirect URI, as Auth0 does.
+            if q.get("connection").map(String::as_str) != Some(CONNECTION) {
+                let to = refusal(uri, q.get("state").map(String::as_str));
+                return respond(
+                    s,
+                    "302 Found",
+                    "text/plain",
+                    &format!("Location: {to}\r\n"),
+                    "",
                 );
             }
             let hidden: String = ["redirect_uri", "state", "code_challenge", "client_id"]
@@ -456,6 +498,18 @@ mod tests {
             }
         }
         out
+    }
+
+    #[test]
+    fn another_connection_is_refused_as_auth0_does() {
+        assert_eq!(
+            refusal("http://127.0.0.1:47120/callback", Some("s 1")),
+            "http://127.0.0.1:47120/callback?error=invalid_request&error_description=the%20connection%20is%20not%20enabled&state=s%201"
+        );
+        assert_eq!(
+            refusal("http://localhost:8085/play/?x=1", None),
+            "http://localhost:8085/play/?x=1&error=invalid_request&error_description=the%20connection%20is%20not%20enabled"
+        );
     }
 
     #[test]

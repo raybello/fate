@@ -4,7 +4,8 @@
 // prepended.
 
 struct TerrainParams {
-    // Per material id: x: metres per texture tile, y: roughness.
+    // Per material id: x: metres per texture tile, y: roughness, z: how
+    // readily puddles pool on it, w: how much darker it turns wet (FATE-160).
     layers: array<vec4<f32>, 16>,
 };
 
@@ -98,6 +99,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let rough = mix(tp.layers[a].y, tp.layers[b].y, t);
     var s = Surface(albedo, rough, 0.0);
     s = apply_decals(in.world, n, s);
+    let pool = mix(tp.layers[a].z, tp.layers[b].z, t);
+    let soak = mix(tp.layers[a].w, tp.layers[b].w, t);
+    s = apply_weather(in.world, n, s, pool, soak);
     let color = shade(s, n, in.world, vec3<f32>(0.0));
-    return vec4<f32>(color, 1.0);
+    let depth_m = max(dot(in.world - g.eye.xyz, g.cam_fwd.xyz), 0.05);
+    return vec4<f32>(color, depth_m);
 }

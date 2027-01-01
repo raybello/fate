@@ -71,6 +71,36 @@ pub fn for_save(store: &mut dyn fate_game::save::SaveStore, slot: &str) -> Vec<S
         .collect()
 }
 
+/// The models the solo meta store's garage and inventory need (FATE-132,
+/// FATE-136): every owned vehicle class and every item archetype (including
+/// fitted weapons such as the starter gun).
+pub fn for_meta(meta: &mut crate::demo::solo_meta::SoloMeta) -> Vec<String> {
+    use fate_game::garage::store::{Keys, MetaCall};
+    use fate_meta::wire::{Call, Reply};
+    let keys = Keys::solo();
+    let lib = fate_game::content::library().unwrap_or_default();
+    let mut out = std::collections::BTreeSet::new();
+    if let Ok(Reply::Garage(vehicles)) = meta.call(Call::Garage) {
+        for v in &vehicles {
+            if let Some(class) = keys.class_key(v.class)
+                && let Ok(base) = fate_game::content::vehicle(class)
+            {
+                out.extend(fate_game::content::vehicle_models(&base, &lib));
+            }
+        }
+    }
+    if let Ok(Reply::Inventory(inv)) = meta.call(Call::Inventory) {
+        for item in &inv.items {
+            if let Some(arch) = keys.archetype_key(item.archetype)
+                && let Some(path) = fate_game::content::part_model(arch, &lib)
+            {
+                out.insert(path);
+            }
+        }
+    }
+    out.into_iter().collect()
+}
+
 /// Yields to the browser for a few milliseconds, so the fetches progress.
 async fn next_tick() {
     let p = js_sys::Promise::new(&mut |resolve, _| {

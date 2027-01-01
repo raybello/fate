@@ -6,29 +6,32 @@ use super::{DEPTH, LDR, SHADOW, TerrainVertex, Vertex, WaterVertex};
 use crate::particles::ParticleRaw;
 use crate::{InstanceRaw, RectRaw, TerrainInstanceRaw, TreadInstanceRaw};
 
-pub(super) const COMMON: &str = include_str!("../shaders/common.wgsl");
-pub(super) const FULLSCREEN: &str = include_str!("../shaders/fullscreen.wgsl");
-pub(super) const POST_PRELUDE: &str = include_str!("../shaders/post_prelude.wgsl");
+pub(super) const COMMON: &str = shader!("common.wgsl");
+/// The wind field (FATE-128 motion), for the lit and shadow shaders.
+pub(super) const WIND: &str = shader!("wind.wgsl");
+pub(super) const FULLSCREEN: &str = shader!("fullscreen.wgsl");
+pub(super) const POST_PRELUDE: &str = shader!("post_prelude.wgsl");
 
 /// Every shader as compiled: (label, source with its prelude).
 pub(crate) fn sources() -> Vec<(&'static str, String)> {
     let scene = |s: &str| format!("{COMMON}\n{s}");
     let full = |s: &str| format!("{FULLSCREEN}\n{s}");
     vec![
-        ("lit", scene(include_str!("../shaders/lit.wgsl"))),
-        ("terrain", scene(include_str!("../shaders/terrain.wgsl"))),
-        ("sky", scene(include_str!("../shaders/sky.wgsl"))),
-        ("water", scene(include_str!("../shaders/water.wgsl"))),
-        (
-            "particles",
-            scene(include_str!("../shaders/particles.wgsl")),
-        ),
-        ("overlay", scene(include_str!("../shaders/overlay.wgsl"))),
-        ("shadow", include_str!("../shaders/shadow.wgsl").to_string()),
-        ("bloom", full(include_str!("../shaders/bloom.wgsl"))),
-        ("tonemap", full(include_str!("../shaders/tonemap.wgsl"))),
-        ("present", full(include_str!("../shaders/present.wgsl"))),
-        ("ui", include_str!("../shaders/ui.wgsl").to_string()),
+        ("lit", scene(&format!("{WIND}\n{}", shader!("lit.wgsl")))),
+        ("terrain", scene(shader!("terrain.wgsl"))),
+        ("sky", scene(shader!("sky.wgsl"))),
+        ("water", scene(shader!("water.wgsl"))),
+        ("ground_decals", scene(shader!("ground_decals.wgsl"))),
+        ("particles", scene(shader!("particles.wgsl"))),
+        ("overlay", scene(shader!("overlay.wgsl"))),
+        ("shadow", format!("{WIND}\n{}", shader!("shadow.wgsl"))),
+        ("bloom", full(shader!("bloom.wgsl"))),
+        ("dof", full(shader!("dof.wgsl"))),
+        ("volumetric", scene(shader!("volumetric.wgsl"))),
+        ("exposure", full(shader!("exposure.wgsl"))),
+        ("tonemap", full(shader!("tonemap.wgsl"))),
+        ("present", full(shader!("present.wgsl"))),
+        ("ui", shader!("ui.wgsl").to_string()),
     ]
 }
 
@@ -154,6 +157,8 @@ impl Layouts {
                     sampler(1, wgpu::SamplerBindingType::Filtering),
                     uniform(2, wgpu::ShaderStages::FRAGMENT),
                     texture(3, d2),
+                    texture(4, d2),
+                    texture(5, d2),
                 ],
             ),
         }
@@ -188,11 +193,20 @@ pub(super) struct Pipelines {
     pub water_tint: wgpu::RenderPipeline,
     pub particles_add: wgpu::RenderPipeline,
     pub particles_alpha: wgpu::RenderPipeline,
+    /// Ground decals (FATE-161): instanced quads, alpha-blended over the
+    /// opaque scene, depth-tested with a bias, never writing depth.
+    pub ground_decals: wgpu::RenderPipeline,
     pub shadow_lit: wgpu::RenderPipeline,
     pub shadow_terrain: wgpu::RenderPipeline,
     pub bloom_prefilter: wgpu::RenderPipeline,
     pub bloom_down: wgpu::RenderPipeline,
     pub bloom_up: wgpu::RenderPipeline,
+    pub dof_coc_down: wgpu::RenderPipeline,
+    pub dof_bokeh: wgpu::RenderPipeline,
+    pub dof_composite: wgpu::RenderPipeline,
+    pub volumetric_march: wgpu::RenderPipeline,
+    pub volumetric_godrays: wgpu::RenderPipeline,
+    pub exposure: wgpu::RenderPipeline,
     pub tonemap: wgpu::RenderPipeline,
     pub present: wgpu::RenderPipeline,
     pub overlay: wgpu::RenderPipeline,
@@ -221,6 +235,9 @@ const WATER_ATTRS: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![
 ];
 const WATER_INSTANCE_ATTRS: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![
     4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Float32x4
+];
+const GROUND_DECAL_ATTRS: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![
+    0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4
 ];
 const PARTICLE_ATTRS: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![
     0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4,
@@ -328,6 +345,7 @@ impl Pipelines {
         let water_l = pl("water", &[&l.scene, &l.water]);
         let light_l = pl("shadow", &[&l.light]);
         let full_l = pl("fullscreen", &[&l.fullscreen]);
+        let vol_l = pl("volumetric", &[&l.scene, &l.fullscreen]);
         let src = sources();
         let m = |name: &str| {
             let s = src
@@ -346,8 +364,16 @@ impl Pipelines {
             m("overlay"),
             m("shadow"),
         );
-        let (bloom_m, tonemap_m, present_m) = (m("bloom"), m("tonemap"), m("present"));
+        let (bloom_m, dof_m, vol_m, exposure_m, tonemap_m, present_m) = (
+            m("bloom"),
+            m("dof"),
+            m("volumetric"),
+            m("exposure"),
+            m("tonemap"),
+            m("present"),
+        );
         let water_m = m("water");
+        let ground_decals_m = m("ground_decals");
 
         let inst = wgpu::VertexStepMode::Instance;
         let vert = wgpu::VertexStepMode::Vertex;
@@ -564,7 +590,46 @@ impl Pipelines {
         let particles_alpha = particles(
             "particles alpha",
             "fs_alpha",
-            wgpu::BlendState::ALPHA_BLENDING,
+            wgpu::BlendState {
+                color: wgpu::BlendState::ALPHA_BLENDING.color,
+                // Preserve opaque linear depth stored in HDR alpha.
+                alpha: wgpu::BlendComponent {
+                    src_factor: wgpu::BlendFactor::Zero,
+                    dst_factor: wgpu::BlendFactor::One,
+                    operation: wgpu::BlendOperation::Add,
+                },
+            },
+        );
+        // Ground decals (FATE-161) over the opaque scene: pulled towards the
+        // camera by a small depth bias (they also sit `lift_m` above the
+        // surface), so they win against the ground they lie on and lose
+        // against anything standing on it.
+        let ground_decal_buffers = [vb(
+            std::mem::size_of::<TerrainInstanceRaw>(),
+            inst,
+            &GROUND_DECAL_ATTRS,
+        )];
+        let ground_decals = build(
+            device,
+            Desc {
+                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                ..scene(
+                    "ground decals",
+                    &scene_l,
+                    &ground_decals_m,
+                    &ground_decal_buffers,
+                    None,
+                    (
+                        false,
+                        wgpu::CompareFunction::LessEqual,
+                        wgpu::DepthBiasState {
+                            constant: -2,
+                            slope_scale: -1.0,
+                            clamp: 0.0,
+                        },
+                    ),
+                )
+            },
         );
         let shadow = |label, vs, buffers| {
             build(
@@ -615,6 +680,44 @@ impl Pipelines {
         );
         let bloom_down = full("bloom down", &bloom_m, "fs_down", formats.hdr, None);
         let bloom_up = full("bloom up", &bloom_m, "fs_up", formats.hdr, Some(ADDITIVE));
+        let dof_coc_down = full("dof coc down", &dof_m, "fs_coc_down", formats.hdr, None);
+        let dof_bokeh = full("dof bokeh", &dof_m, "fs_bokeh", formats.hdr, None);
+        let dof_composite = full("dof composite", &dof_m, "fs_composite", formats.hdr, None);
+        let volumetric_march = build(
+            device,
+            Desc {
+                label: "volumetric march",
+                layout: &vol_l,
+                module: &vol_m,
+                vs: "vs_main",
+                fs: Some("fs_march"),
+                buffers: &[],
+                target: Some(formats.hdr),
+                blend: None,
+                cull: None,
+                depth: None,
+                depth_format: DEPTH,
+                samples: 1,
+            },
+        );
+        let volumetric_godrays = build(
+            device,
+            Desc {
+                label: "volumetric godrays",
+                layout: &vol_l,
+                module: &vol_m,
+                vs: "vs_main",
+                fs: Some("fs_godrays"),
+                buffers: &[],
+                target: Some(formats.hdr),
+                blend: None,
+                cull: None,
+                depth: None,
+                depth_format: DEPTH,
+                samples: 1,
+            },
+        );
+        let exposure = full("exposure", &exposure_m, "fs_main", formats.hdr, None);
         let tonemap = full("tonemap", &tonemap_m, "fs_main", LDR, None);
         let present = full("present", &present_m, "fs_main", formats.surface, None);
         let overlay = build(
@@ -647,11 +750,18 @@ impl Pipelines {
             water_tint,
             particles_add,
             particles_alpha,
+            ground_decals,
             shadow_lit,
             shadow_terrain,
             bloom_prefilter,
             bloom_down,
             bloom_up,
+            dof_coc_down,
+            dof_bokeh,
+            dof_composite,
+            volumetric_march,
+            volumetric_godrays,
+            exposure,
             tonemap,
             present,
             overlay,

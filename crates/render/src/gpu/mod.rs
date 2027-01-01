@@ -2,11 +2,21 @@
 //! graph (shadow cascades, the HDR scene pass, bloom, tone mapping, the post
 //! slot, presentation and the overlay).
 
+/// `src/shaders/<name>` as built by `build.rs`: without comments on wasm32.
+macro_rules! shader {
+    ($name:literal) => {
+        include_str!(concat!(env!("OUT_DIR"), "/shaders/", $name))
+    };
+}
+
+mod cull;
 mod frame;
 mod pipelines;
 mod timer;
 mod ui;
 mod vfx;
+#[cfg(test)]
+pub(crate) mod wgsl_strip;
 
 /// The dent uniform: one header vec4, then every dent slot's vec4s.
 /// The frame uniform at group 2: two header rows (dent settings, the
@@ -18,6 +28,7 @@ use fate_world::Material;
 use wgpu::util::DeviceExt;
 
 use crate::decals::{DecalRaw, DecalSet};
+use crate::optics::{OpticsController, OpticsMode};
 use crate::particles::{FeedMode, ParticlePool};
 use crate::post::{PostConfig, PostQuality, QualityGovernor};
 use crate::textures::{TextureData, mip_chain};
@@ -27,6 +38,8 @@ use crate::{
     RenderError, RenderStats, TextureId, lod,
 };
 
+#[cfg(test)]
+pub(crate) use cull::{CULL_SHADER, HIZ_1X_SHADER, HIZ_DOWN_SHADER, HIZ_MS_SHADER};
 use pipelines::{Formats, Layouts, Pipelines};
 #[cfg(test)]
 pub(crate) use pipelines::{post_source, sources as shader_sources};
@@ -92,6 +105,10 @@ struct Globals {
     viewport: [f32; 4],
     /// See-through circles (FATE-158): centre px, radius px, strength.
     cut: [[f32; 4]; 2],
+    /// The wind field (FATE-128 motion): [`crate::wind::WindState::raw`].
+    wind: [[f32; 4]; 3],
+    /// Weather (FATE-160): wetness, puddle share, rain, unused.
+    weather: [f32; 4],
     /// Per cascade, the share of the shadow map's side it draws into
     /// (FATE-128 noon perf: the farthest one may use less).
     shadow_scale: [f32; 4],
@@ -192,6 +209,9 @@ struct GpuMesh {
     /// Object-space bounds (lit meshes; a tread's loop comes from them).
     min: Vec3,
     max: Vec3,
+    /// Offsets into `GpuCuller::mega` (0 for non-lit meshes or GL backends).
+    mega_base_vertex: i32,
+    mega_first_index: u32,
 }
 
 impl GpuMesh {
@@ -303,6 +323,12 @@ struct Targets {
     ldr: [wgpu::TextureView; 2],
     /// Bloom chain, half resolution first: (view, width, height).
     bloom: Vec<(wgpu::TextureView, u32, u32)>,
+    /// Half-resolution HDR ping-pong pair for gather-based bokeh DoF.
+    dof: [wgpu::TextureView; 2],
+    /// Quarter-resolution HDR ping-pong pair for volumetric lighting + temporal history.
+    volumetric: [wgpu::TextureView; 2],
+    /// 1×1 HDR ping-pong pair for temporal auto-exposure adaptation.
+    exposure: [wgpu::TextureView; 2],
 }
 
 struct ShadowMaps {
@@ -392,6 +418,10 @@ pub struct Renderer {
     materials: Vec<MaterialDesc>,
     sodium_materials: Vec<MaterialId>,
     groups: Vec<PartGroup>,
+    /// GPU-retained static instance groups (foliage, scatter, props, landmarks).
+    retained_groups: Vec<Option<cull::RetainedGroup>>,
+    /// GPU-driven culler (`None` on WebGL2 or adapters without indirect first instance).
+    culler: Option<cull::GpuCuller>,
     /// Dent meshes by the mesh they were split from, with how many part
     /// groups use each: vehicles drawn from the same model share them.
     dense_of: std::collections::HashMap<MeshId, (MeshId, u32)>,
@@ -414,6 +444,8 @@ pub struct Renderer {
     tread_instances: Stream,
     terrain_instances: Stream,
     water_instances: Stream,
+    /// Ground decal instances (FATE-161).
+    ground_decal_instances: Stream,
     /// Reusable staging buffer for batched per-frame uniform and instance uploads.
     frame_staging: Stream,
     staging_cpu: Vec<u8>,
@@ -439,11 +471,23 @@ pub struct Renderer {
     impact: Option<vfx::ImpactGpu>,
     ui: Option<ui::UiPainter>,
     time: f32,
+    /// The wind (FATE-128 motion).
+    wind: crate::wind::WindState,
+    last_dt: f32,
+    exposure_idx: usize,
+    exposure_ready: bool,
+    volumetric_idx: usize,
+    volumetric_ready: bool,
     stats: RenderStats,
     /// Scene lighting, read every frame.
     pub lighting: Lighting,
+    /// The weather over the lighting (FATE-160), read every frame; clear
+    /// by default.
+    pub weather: crate::WeatherLook,
     /// Post-processing frame graph configuration (bloom, quality tier, etc.).
     pub post: PostConfig,
+    /// Cinema camera optics controller (mode presets, thin-lens CoC, focus spring).
+    pub optics: OpticsController,
     /// Automatic GPU-timed quality tier governor.
     governor: QualityGovernor,
 }
@@ -565,16 +609,29 @@ impl Renderer {
             .await?;
         let info = adapter.get_info();
         let backend = map_backend(info.backend);
-        let limits = wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits());
+        let limits = if backend.is_gl() {
+            wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits())
+        } else {
+            wgpu::Limits::default().using_resolution(adapter.limits())
+        };
         let timing = adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY);
+        let indirect_first = !backend.is_gl()
+            && adapter
+                .features()
+                .contains(wgpu::Features::INDIRECT_FIRST_INSTANCE);
+        let multi_draw_indirect =
+            indirect_first && matches!(backend, Backend::Metal | Backend::Vulkan | Backend::Dx12);
+        let mut required_features = wgpu::Features::empty();
+        if timing {
+            required_features |= wgpu::Features::TIMESTAMP_QUERY;
+        }
+        if indirect_first {
+            required_features |= wgpu::Features::INDIRECT_FIRST_INSTANCE;
+        }
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("fate"),
-                required_features: if timing {
-                    wgpu::Features::TIMESTAMP_QUERY
-                } else {
-                    wgpu::Features::empty()
-                },
+                required_features,
                 required_limits: limits,
                 ..Default::default()
             })
@@ -670,8 +727,10 @@ impl Renderer {
             "decals",
             std::mem::size_of::<DecalRaw>() * MAX_DECALS as usize,
         );
-        // One per cascade, and one for a far cascade map being drawn.
-        let light_bufs: Vec<wgpu::Buffer> = (0..5).map(|_| uniform("light", 64)).collect();
+        // One per cascade, and one for a far cascade map being drawn: its
+        // light matrix, then the wind (FATE-128) so foliage shadows sway with
+        // the foliage.
+        let light_bufs: Vec<wgpu::Buffer> = (0..5).map(|_| uniform("light", 112)).collect();
         let water_buf = uniform("water", std::mem::size_of::<WaterParamsRaw>());
         queue.write_buffer(
             &water_buf,
@@ -752,8 +811,10 @@ impl Renderer {
             &shadow_sampler,
             &probe_texture,
         );
-        let targets = targets(&device, w, h, hdr, eff.samples);
+        let targets = targets(&device, w, h, hdr, eff.samples, !backend.is_gl());
         let timer = timing.then(|| GpuTimer::new(&device, &queue));
+        let culler =
+            indirect_first.then(|| cull::GpuCuller::new(&device, multi_draw_indirect, w, h));
         let vertex = wgpu::BufferUsages::VERTEX;
         let vfx_layout = vfx::bind_layout(&device);
         let vfx_uniforms = Stream::new(&device, "vfx uniforms", wgpu::BufferUsages::UNIFORM);
@@ -762,6 +823,7 @@ impl Renderer {
             tread_instances: Stream::new(&device, "tread instances", vertex),
             terrain_instances: Stream::new(&device, "terrain instances", vertex),
             water_instances: Stream::new(&device, "water instances", vertex),
+            ground_decal_instances: Stream::new(&device, "ground decal instances", vertex),
             frame_staging: Stream::new(&device, "frame staging", wgpu::BufferUsages::COPY_SRC),
             staging_cpu: Vec::new(),
             dent_scratch: Vec::new(),
@@ -818,6 +880,8 @@ impl Renderer {
             materials: Vec::new(),
             sodium_materials: Vec::new(),
             groups: Vec::new(),
+            retained_groups: Vec::new(),
+            culler,
             dense_of: Default::default(),
             lod_memory: Default::default(),
             far_shadow: None,
@@ -835,9 +899,17 @@ impl Renderer {
             impact: None,
             ui: None,
             time: 0.0,
+            wind: crate::wind::WindState::default(),
+            last_dt: 0.0,
+            exposure_idx: 0,
+            exposure_ready: false,
+            volumetric_idx: 0,
+            volumetric_ready: false,
             stats: RenderStats::default(),
             lighting: Lighting::default(),
+            weather: crate::WeatherLook::default(),
             post: PostConfig::for_preset(cfg.preset, eff.bloom),
+            optics: OpticsController::default(),
             governor: QualityGovernor::new(cfg!(target_arch = "wasm32")),
         };
         let white = r.texture_bind(&TextureData::solid([255; 4]));
@@ -885,6 +957,27 @@ impl Renderer {
         self.post.quality
     }
 
+    /// Triggers a transient radial chromatic aberration spike (hits, explosions,
+    /// wreck state) that decays exponentially over `decay_s` seconds.
+    pub fn trigger_ca_spike(&mut self, amount: f32, decay_s: f32) {
+        self.post.ca.trigger_spike(amount, decay_s);
+    }
+
+    /// Active camera optics controller.
+    pub fn optics(&self) -> &OpticsController {
+        &self.optics
+    }
+
+    /// Mutable access to the camera optics controller.
+    pub fn optics_mut(&mut self) -> &mut OpticsController {
+        &mut self.optics
+    }
+
+    /// Switches camera optics mode with a 0.3 s smooth blend.
+    pub fn set_optics_mode(&mut self, mode: OpticsMode) {
+        self.optics.set_mode(mode);
+    }
+
     /// Feeds the latest GPU timestamps into the automatic quality governor
     /// when `self.post.auto_quality` is enabled.
     fn update_post_governor(&mut self) {
@@ -910,6 +1003,12 @@ impl Renderer {
     /// Shadow cascades in force (the preset, capped on WebGL2).
     pub fn cascades(&self) -> u32 {
         self.eff.cascades
+    }
+
+    /// Slots in each particle pool (additive and alpha), after the
+    /// backend's cap.
+    pub fn particle_pool_size(&self) -> u32 {
+        self.eff.particles / 2
     }
 
     /// How particles reach the GPU on this backend.
@@ -942,7 +1041,17 @@ impl Renderer {
         if let Some(s) = &self.surface {
             s.configure(&self.device, &self.config);
         }
-        self.targets = targets(&self.device, w, h, self.pipes.formats.hdr, self.eff.samples);
+        self.targets = targets(
+            &self.device,
+            w,
+            h,
+            self.pipes.formats.hdr,
+            self.eff.samples,
+            !self.backend.is_gl(),
+        );
+        if let Some(c) = &mut self.culler {
+            c.resize_hiz(&self.device, w, h);
+        }
     }
 
     /// Switches graphics preset: shadow maps, MSAA, particle pools, decal
@@ -985,7 +1094,10 @@ impl Renderer {
                 },
             );
             let (w, h) = self.size();
-            self.targets = targets(&self.device, w, h, hdr, eff.samples);
+            self.targets = targets(&self.device, w, h, hdr, eff.samples, !self.backend.is_gl());
+            if let Some(c) = &mut self.culler {
+                c.invalidate_hiz();
+            }
         }
         if old.particles != eff.particles {
             for p in &mut self.pools {
@@ -1014,7 +1126,23 @@ impl Renderer {
 
     /// Advances renderer time by `dt` seconds: particles age and move.
     pub fn update(&mut self, dt: f32) {
-        self.time += dt.max(0.0);
+        let dt = dt.max(0.0);
+        self.time += dt;
+        self.last_dt = dt;
+        self.post.update(dt);
+        self.optics.update(dt);
+        self.wind.advance(dt);
+    }
+
+    /// Sets the wind the foliage moves in (FATE-128 motion), from the
+    /// weather state; until then `WindParams::BUILTIN`'s default blows.
+    pub fn set_wind(&mut self, wind: crate::wind::Wind) {
+        self.wind.wind = wind;
+    }
+
+    /// The wind the foliage moves in.
+    pub fn wind(&self) -> crate::wind::Wind {
+        self.wind.wind
     }
 
     /// Emits a burst of particles now.
@@ -1196,16 +1324,19 @@ impl Renderer {
                 written: None,
             });
         }
-        // Tile sizes and roughness per material.
+        // Tile sizes and roughness per material, and how it takes rain
+        // (FATE-160): how readily puddles pool on it, and how much darker
+        // it turns wet.
         let mut params = [[0f32; 4]; TERRAIN_LAYERS as usize];
         for (i, p) in params.iter_mut().enumerate() {
             let m = Material::ALL.get(i).copied().unwrap_or(Material::Dirt);
             *p = match m {
-                Material::Asphalt | Material::Concrete => [3.0, 0.75, 0.0, 0.0],
-                Material::Rock | Material::OreIron | Material::OreCopper => [6.0, 0.8, 0.0, 0.0],
-                Material::Grass => [4.0, 0.95, 0.0, 0.0],
-                Material::Mud | Material::LithiumBrine => [4.0, 0.55, 0.0, 0.0],
-                _ => [5.0, 0.92, 0.0, 0.0],
+                Material::Asphalt | Material::Concrete => [3.0, 0.75, 1.0, 0.45],
+                Material::Rock | Material::OreIron | Material::OreCopper => [6.0, 0.8, 0.35, 0.3],
+                Material::Grass => [4.0, 0.95, 0.0, 0.25],
+                Material::Mud | Material::LithiumBrine => [4.0, 0.55, 0.8, 0.35],
+                Material::Sand | Material::SilicaSand => [5.0, 0.92, 0.05, 0.4],
+                _ => [5.0, 0.92, 0.5, 0.4],
             };
         }
         self.queue
@@ -1464,6 +1595,13 @@ impl Renderer {
             })
             .collect();
         let (vertices, indices) = self.buffers(bytemuck::cast_slice(&verts), &all);
+        let (mega_base_vertex, mega_first_index) = match &mut self.culler {
+            Some(c) => {
+                c.mark_meshes_dirty();
+                c.mega.push(&self.device, &self.queue, &verts, &all)
+            }
+            None => (0, 0),
+        };
         let (centre, radius) = crate::culling::bounding_sphere(&m.positions);
         let (min, max) = m.positions.iter().fold(
             (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)),
@@ -1479,6 +1617,8 @@ impl Renderer {
             radius,
             min,
             max,
+            mega_base_vertex,
+            mega_first_index,
         })
     }
 
@@ -1538,6 +1678,8 @@ impl Renderer {
             radius,
             min: Vec3::ZERO,
             max: Vec3::ZERO,
+            mega_base_vertex: 0,
+            mega_first_index: 0,
         })
     }
 
@@ -1566,6 +1708,8 @@ impl Renderer {
             radius: radius + 1.0,
             min: Vec3::ZERO,
             max: Vec3::ZERO,
+            mega_base_vertex: 0,
+            mega_first_index: 0,
         })
     }
 
@@ -1573,6 +1717,9 @@ impl Renderer {
     pub fn remove_mesh(&mut self, id: MeshId) {
         if let Some(slot) = self.meshes.get_mut(id.0 as usize) {
             *slot = None;
+        }
+        if let Some(c) = &mut self.culler {
+            c.mark_meshes_dirty();
         }
         // Its dent mesh goes too, so a new mesh in the slot builds its own.
         if let Some((d, _)) = self.dense_of.remove(&id)
@@ -1594,6 +1741,96 @@ impl Renderer {
     /// any distance, for before-and-after captures.
     pub fn set_far_structures(&mut self, on: bool) {
         self.far_structures = on;
+    }
+
+    /// Turns GPU-driven culling and indirect drawing on or off (on by default
+    /// when the backend supports compute + indirect first instance).
+    pub fn set_gpu_culling(&mut self, on: bool) {
+        if let Some(c) = &mut self.culler
+            && c.enabled != on
+        {
+            c.enabled = on;
+            c.invalidate_hiz();
+        }
+    }
+
+    /// Turns previous-frame Hi-Z occlusion culling on or off (on by default
+    /// when GPU culling is active).
+    pub fn set_hiz_culling(&mut self, on: bool) {
+        if let Some(c) = &mut self.culler {
+            c.hiz_enabled = on;
+            if !on {
+                c.invalidate_hiz();
+            }
+        }
+    }
+
+    /// Resets the previous-frame Hi-Z history (call on camera teleport/cut).
+    pub fn reset_hiz(&mut self) {
+        if let Some(c) = &mut self.culler {
+            c.invalidate_hiz();
+        }
+    }
+
+    /// Whether GPU-driven culling is currently active.
+    pub fn gpu_culling(&self) -> bool {
+        self.culler.as_ref().is_some_and(|c| c.enabled)
+    }
+
+    /// Whether desktop `multi_draw_indexed_indirect` is available.
+    pub fn multi_draw_indirect(&self) -> bool {
+        self.culler
+            .as_ref()
+            .is_some_and(|c| c.enabled && c.multi_draw_indirect)
+    }
+
+    /// Uploads a static group of lit instances (foliage, scatter, roadside
+    /// props, landmark parts) retained in GPU memory for O(1) per-frame
+    /// submission via [`Frame::draw_instance_group`].
+    pub fn upload_instance_group(
+        &mut self,
+        instances: &[crate::StaticInstance],
+    ) -> crate::InstanceGroupId {
+        let g = cull::RetainedGroup {
+            instances: instances.to_vec(),
+        };
+        let id = if let Some(i) = self.retained_groups.iter().position(Option::is_none) {
+            self.retained_groups[i] = Some(g);
+            crate::InstanceGroupId(i as u32)
+        } else {
+            self.retained_groups.push(Some(g));
+            crate::InstanceGroupId(self.retained_groups.len() as u32 - 1)
+        };
+        if let Some(c) = &mut self.culler {
+            c.mark_static_dirty();
+        }
+        id
+    }
+
+    /// Replaces the instances in an existing static instance group.
+    pub fn update_instance_group(
+        &mut self,
+        id: crate::InstanceGroupId,
+        instances: &[crate::StaticInstance],
+    ) {
+        if let Some(slot) = self.retained_groups.get_mut(id.0 as usize) {
+            *slot = Some(cull::RetainedGroup {
+                instances: instances.to_vec(),
+            });
+            if let Some(c) = &mut self.culler {
+                c.mark_static_dirty();
+            }
+        }
+    }
+
+    /// Removes a static instance group; its handle may be reused.
+    pub fn remove_instance_group(&mut self, id: crate::InstanceGroupId) {
+        if let Some(slot) = self.retained_groups.get_mut(id.0 as usize) {
+            *slot = None;
+            if let Some(c) = &mut self.culler {
+                c.mark_static_dirty();
+            }
+        }
     }
 
     /// Registers a material.
@@ -2174,6 +2411,7 @@ fn targets(
     h: u32,
     hdr: wgpu::TextureFormat,
     samples: u32,
+    depth_sampled: bool,
 ) -> Targets {
     let make = |label, width: u32, height: u32, format, samples, usage| {
         device
@@ -2212,11 +2450,44 @@ fn targets(
         hdr_ms: (samples > 1).then(|| make("hdr msaa", w, h, hdr, samples, rt)),
         hdr: make("hdr", w, h, hdr, 1, rt_tex),
         hdr2: make("hdr impact", w, h, hdr, 1, rt_tex),
-        depth: make("depth", w, h, DEPTH, samples, rt),
+        depth: make(
+            "depth",
+            w,
+            h,
+            DEPTH,
+            samples,
+            if depth_sampled { rt_tex } else { rt },
+        ),
         ldr: [
             make("ldr a", w, h, LDR, 1, rt_tex),
             make("ldr b", w, h, LDR, 1, rt_tex),
         ],
         bloom,
+        dof: [
+            make("dof a", (w / 2).max(1), (h / 2).max(1), hdr, 1, rt_tex),
+            make("dof b", (w / 2).max(1), (h / 2).max(1), hdr, 1, rt_tex),
+        ],
+        volumetric: [
+            make(
+                "volumetric a",
+                (w / 6).max(1),
+                (h / 6).max(1),
+                hdr,
+                1,
+                rt_tex,
+            ),
+            make(
+                "volumetric b",
+                (w / 6).max(1),
+                (h / 6).max(1),
+                hdr,
+                1,
+                rt_tex,
+            ),
+        ],
+        exposure: [
+            make("exposure a", 1, 1, hdr, 1, rt_tex),
+            make("exposure b", 1, 1, hdr, 1, rt_tex),
+        ],
     }
 }
