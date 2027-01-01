@@ -1,0 +1,6 @@
+{"backend": "Metal", "adapter": "Apple M1 Pro", "timing": true, "frames": 60, "rows": [
+  {"view": "mesa", "weather": "dust", "time": "day", "gpu_ms_off": 5.5379, "gpu_ms_on": 5.4266, "cpu_ms_off": 12.3620, "cpu_ms_on": 12.4666, "particles": 238},
+  {"view": "mesa", "weather": "dust", "time": "night", "gpu_ms_off": 5.4867, "gpu_ms_on": 4.9479, "cpu_ms_off": 11.6427, "cpu_ms_on": 11.3030, "particles": 235},
+  {"view": "plains", "weather": "rain", "time": "day", "gpu_ms_off": 5.9531, "gpu_ms_on": 5.9778, "cpu_ms_off": 13.1084, "cpu_ms_on": 13.3978, "particles": 473},
+  {"view": "plains", "weather": "rain", "time": "night", "gpu_ms_off": 5.3360, "gpu_ms_on": 5.0010, "cpu_ms_off": 11.5222, "cpu_ms_on": 11.5210, "particles": 469}
+]}

@@ -173,8 +173,18 @@ render mesh of a model, in place:
 - **Simplify only over budget.** A model over its class's triangle budget
   (`data/asset_budgets.ron`: vehicle and prop 30,000, enemy 12,000,
   weapon 8,000) has each render primitive simplified to its share, within
-  a 2 % error limit. No committed model is over budget, so none was
-  simplified.
+  a 2 % error limit. No committed model is over its class's budget, so
+  none was simplified that way.
+- **A model's own budget** (FATE-128 5d). `models` in
+  `data/asset_budgets.ron` gives a few models a triangle budget under their
+  class's, with an `error_m`. Over it, every render mesh is fitted with
+  [the LOD simplifier](#simplifying-for-far-away-lod), which checks the
+  distance to the imported surface, the texture and the shading, and never
+  lets a vertex of the imported mesh end up farther than `error_m` away. A
+  part that cannot reach its share within that distance leaves the model
+  over, so the others aim lower, a few times; if the model is still over,
+  `mesh-opt` fails and says so. The stamp keeps the imported numbers. The
+  Brawl yard's props are the first ([below](#the-brawl-yards-props)).
 - **Order and compact.** Dedup, vertex cache order, overdraw order
   (threshold 1.05), first-use vertex order; normals as normalised bytes,
   UVs as normalised shorts when they lie in 0..1 (otherwise `f32`, as the
@@ -196,7 +206,10 @@ deduplicated, for bounds and box colliders) and triangles (the drawable
 shapes that hit boxes and dent projection use). The flow keeps every
 node's set of positions and its triangle count exactly (checked on every
 committed model), so bounds, colliders and hit boxes are unchanged. Only
-the triangle order differs.
+the triangle order differs. A model fitted to [its own budget](#the-import-flow)
+has fewer triangles, so it must be one the sim does not read: the yard's
+props collide with the boxes in their `data/yard/` prefabs, and the sim
+never loads their glbs.
 
 **Loaders.** `KHR_mesh_quantization` is listed in `extensionsUsed`. The
 `gltf` crate (1.4) the engine loads models with rejects files that list it
@@ -662,6 +675,51 @@ xychart-beta
 Making the open world hold 60 fps on an M1 at noon needs more than mesh
 LODs: the shadow cascades and the ground and foliage triangles are where the
 time is. The M1 Pro of the [Phase 2 gate](../perf/index.md#phase-2-gate-results) has twice its GPU.
+
+### The Brawl yard's props
+
+FATE-128 5d. The Scrapyard Brawl stands dozens of containers, shell stacks
+and scrap piles in one view, from a few metres out to the far fence. Two
+settings give them fewer triangles with no visible change:
+
+- **Budgets of their own** (`models` in `data/asset_budgets.ron`). Nine
+  props are fitted [through the flow](#the-import-flow), never farther than
+  12 mm from the imported mesh, a pixel at 11 m. The container goes from
+  12,000 to 9,386 triangles, the single shell from 8,000 to 4,800 and the
+  barrier from 4,000 to 2,700. The scrap piles move by under 1 %: their
+  triangles are real shape. Even at 45 mm the large pile keeps 11,190 of
+  14,000, and switching off the texture and shading checks changes that by
+  under 1 %.
+- **Levels of their own** (`own` in `data/model_lods.ron`). These are the
+  prop class's three stops with one between each and one at 200 m, each a
+  pixel at its distance:
+
+| Level | Target share | `error_m` | From, m (Medium, 1080 pixels) |
+| --- | --- | --- | --- |
+| 1 | 0.5 | 0.02 | 20 |
+| 2 | 0.32 | 0.035 | 35 |
+| 3 | 0.2 | 0.05 | 50 |
+| 4 | 0.12 | 0.08 | 80 |
+| 5 | 0.06 | 0.12 | 120 |
+| 6 | 0.03 | 0.2 | 200 |
+| far | 0.02 | 0.5 | `structure_far_m` (320) |
+
+The class's stops are kept, so in no band does a prop draw more than before
+(checked metre by metre from 5 to 320 m with the renderer's switch rule).
+The crane and the three-high shell stack keep their imported full mesh,
+and the gantry keeps the class's levels: there, fitting or the extra stops
+would have drawn more in some band than before. The numbers per model, and Brawl's
+frame time before and after, are in
+[perf round 5d](../perf/round-5.md#5d-the-yards-triangle-budgets-and-lod-chains-and-the-terrains-shadow-lookups).
+
+```mermaid
+xychart-beta
+    title "Mean triangles drawn from 5 to 320 m, before (bars) and after (line)"
+    x-axis ["container", "shell", "stack2", "stack3", "pile L", "pile M", "pile S", "barrier", "fence", "crane", "gantry"]
+    y-axis "triangles" 0 --> 8000
+    bar [3135, 1505, 3052, 4478, 7736, 6026, 2579, 977, 3093, 5856, 4124]
+    line [2421, 996, 2470, 3738, 6431, 5153, 2029, 635, 2657, 5007, 4023]
+```
 
 ### Compact GPU formats
 

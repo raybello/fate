@@ -31,6 +31,8 @@ pub mod ambient_view;
 pub mod assets;
 #[path = "cue_view.rs"]
 pub mod cue_view;
+#[path = "decal_view.rs"]
+pub mod decal_view;
 #[path = "demo_aim.rs"]
 mod demo_aim;
 #[path = "demo_audio.rs"]
@@ -87,6 +89,8 @@ pub mod stats;
 pub mod terrain_view;
 #[path = "vfx_view.rs"]
 pub mod vfx_view;
+#[path = "weather_view.rs"]
+pub mod weather_view;
 #[path = "workbench_view.rs"]
 pub mod workbench_view;
 
@@ -186,6 +190,14 @@ pub struct Demo {
     /// The open world's ambient life (FATE-128): dust, leaves, birds and
     /// night glow, the client's alone.
     pub ambient: ambient_view::AmbientView,
+    /// The open world's weather (FATE-160): dust storms, rain and wet
+    /// ground, the client's alone.
+    pub weather: weather_view::WeatherView,
+    /// The match's clock for the weather, s, online (the server's).
+    pub(crate) weather_clock: Option<f64>,
+    /// The open world's ground decals (FATE-161): road paint, cracks,
+    /// potholes, oil, skid marks and scorch.
+    pub decals: decal_view::DecalView,
     /// The open world's look (FATE-128): grade, sky and fog by biome and
     /// time of day.
     pub look: look_view::LookView,
@@ -620,6 +632,7 @@ impl Demo {
             self.grass.draw(&mut f);
             self.roadside.draw(&mut f);
             self.ambient.draw(&mut f);
+            self.decals.draw(&mut f);
         }
         self.draw_overlay(r, &mut f, view.tick, status);
         f

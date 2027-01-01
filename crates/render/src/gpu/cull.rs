@@ -31,10 +31,10 @@ pub(super) const MAX_INSTANCE_GROUPS: usize = 2048;
 /// Maximum shadow cascades + 1 main pass.
 const MAX_CULL_PASSES: usize = 5;
 
-pub(crate) const CULL_SHADER: &str = include_str!("../shaders/cull.wgsl");
-pub(crate) const HIZ_1X_SHADER: &str = include_str!("../shaders/hiz.wgsl");
-pub(crate) const HIZ_MS_SHADER: &str = include_str!("../shaders/hiz_ms.wgsl");
-pub(crate) const HIZ_DOWN_SHADER: &str = include_str!("../shaders/hiz_down.wgsl");
+pub(crate) const CULL_SHADER: &str = shader!("cull.wgsl");
+pub(crate) const HIZ_1X_SHADER: &str = shader!("hiz.wgsl");
+pub(crate) const HIZ_MS_SHADER: &str = shader!("hiz_ms.wgsl");
+pub(crate) const HIZ_DOWN_SHADER: &str = shader!("hiz_down.wgsl");
 
 /// Uniforms for a Hi-Z downsample dispatch.
 #[repr(C)]

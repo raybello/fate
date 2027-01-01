@@ -60,6 +60,29 @@ pub struct ModelLods {
     /// garage, pump stations, settlement buildings, tunnel portals and
     /// large props.
     pub far_models: Vec<String>,
+    /// `assets/props/<name>/` folders with levels of their own instead of
+    /// the prop class's (FATE-128 5d: the Brawl yard's props).
+    #[serde(default)]
+    pub own: Vec<OwnLevels>,
+}
+
+/// Levels for a few prop folders, in place of the prop class's.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OwnLevels {
+    /// The `assets/props/<name>/` folders.
+    pub models: Vec<String>,
+    /// Their levels, finest first.
+    pub levels: Vec<LodStep>,
+}
+
+/// The folder name of a model at repo path `path` under `assets/props/`.
+fn prop_folder(path: &str) -> Option<String> {
+    let p = path.replace('\\', "/");
+    p.split("assets/props/")
+        .nth(1)
+        .and_then(|rest| rest.split('/').next())
+        .map(str::to_string)
 }
 
 /// `data/model_lods.ron`, compiled in.
@@ -88,7 +111,8 @@ impl ModelLods {
         if !(0.0..=1.0).contains(&t.keep_below) {
             return Err("keep_below must be in 0..=1".into());
         }
-        for (name, steps) in t.classes() {
+        let own = t.own.iter().map(|o| ("own", &o.levels[..]));
+        for (name, steps) in t.classes().into_iter().chain(own) {
             let mut last = LodStep {
                 triangles: 1.0,
                 error_m: 0.0,
@@ -107,19 +131,33 @@ impl ModelLods {
                 last = *s;
             }
         }
-        let last = t.prop.last().copied().unwrap_or(LodStep {
-            triangles: 1.0,
-            error_m: 0.0,
-            distance_m: 0.0,
-        });
-        if t.far.triangles >= last.triangles
-            || t.far.triangles <= 0.0
-            || t.far.error_m <= last.error_m
-            || t.far.distance_m <= last.distance_m
-        {
-            return Err(
-                "far: needs fewer triangles, a larger error and a larger distance than the last prop level".into(),
-            );
+        let lasts = std::iter::once(&t.prop[..]).chain(t.own.iter().map(|o| &o.levels[..]));
+        for steps in lasts {
+            let last = steps.last().copied().unwrap_or(LodStep {
+                triangles: 1.0,
+                error_m: 0.0,
+                distance_m: 0.0,
+            });
+            if t.far.triangles >= last.triangles
+                || t.far.triangles <= 0.0
+                || t.far.error_m <= last.error_m
+                || t.far.distance_m <= last.distance_m
+            {
+                return Err(
+                    "far: needs fewer triangles, a larger error and a larger distance than the last prop level".into(),
+                );
+            }
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        for o in &t.own {
+            if o.levels.is_empty() {
+                return Err("own: every entry needs levels".into());
+            }
+            for m in &o.models {
+                if !seen.insert(m.as_str()) {
+                    return Err(format!("own: {m} is listed twice"));
+                }
+            }
         }
         Ok(t)
     }
@@ -162,11 +200,7 @@ impl ModelLods {
 
     /// Whether the model at repo path `path` gets the far version.
     pub fn is_far_model(&self, path: &str) -> bool {
-        let p = path.replace('\\', "/");
-        p.split("assets/props/")
-            .nth(1)
-            .and_then(|rest| rest.split('/').next())
-            .is_some_and(|name| self.far_models.iter().any(|m| m == name))
+        prop_folder(path).is_some_and(|name| self.far_models.contains(&name))
     }
 
     /// The level number of the far version of the model at `path`, if it
@@ -176,8 +210,14 @@ impl ModelLods {
             .then(|| self.for_path(path).len() as u8 + 1)
     }
 
-    /// The class levels of the model at repo path `path`, by its folder.
+    /// The levels of the model at repo path `path`: its own (a folder in
+    /// [`Self::own`]), else its class's, by its folder.
     pub fn for_path(&self, path: &str) -> &[LodStep] {
+        if let Some(name) = prop_folder(path)
+            && let Some(o) = self.own.iter().find(|o| o.models.contains(&name))
+        {
+            return &o.levels;
+        }
         self.class(if path.contains("assets/vehicles/") {
             "vehicle"
         } else if path.contains("assets/enemies/") {
@@ -226,6 +266,40 @@ mod tests {
             let f = format!("{root}/{m}/{m}.glb");
             assert!(std::path::Path::new(&f).exists(), "{f}");
         }
+    }
+
+    #[test]
+    fn the_yard_props_have_levels_of_their_own() {
+        let t = ModelLods::builtin();
+        let own = &t.own[0];
+        let c = "assets/props/yard_container/yard_container.glb";
+        assert_eq!(t.for_path(c), own.levels);
+        // Their far version follows their own levels.
+        assert_eq!(t.steps(c).len(), own.levels.len() + 1);
+        assert_eq!(t.far_level(c), Some(own.levels.len() as u8 + 1));
+        // They keep the class's stops and add some between.
+        for s in &t.prop {
+            assert!(own.levels.contains(s), "{s:?}");
+        }
+        for other in [
+            "assets/props/yard_gantry/yard_gantry.glb",
+            "assets/props/yard_fence_chain/yard_fence_chain.glb",
+            "assets/props/tree_pine/tree_pine.glb",
+        ] {
+            assert_eq!(t.for_path(other), t.prop, "{other}");
+        }
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/props");
+        for m in &own.models {
+            let f = format!("{root}/{m}/{m}.glb");
+            assert!(std::path::Path::new(&f).exists(), "{f}");
+        }
+        let twice = MODEL_LODS_RON.replacen(
+            "\"yard_barrier\",\n                \"yard_container\",",
+            "\"yard_barrier\",\n                \"yard_barrier\",",
+            1,
+        );
+        assert_ne!(twice, MODEL_LODS_RON);
+        assert!(ModelLods::parse(&twice).is_err());
     }
 
     #[test]
