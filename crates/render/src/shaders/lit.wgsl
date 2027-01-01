@@ -208,7 +208,8 @@ fn lit_fs(in: VsOut, front: bool, tex: vec3<f32>) -> vec4<f32> {
     var s = Surface(albedo, in.params.x, in.params.y);
     s = apply_decals(in.world, n, s);
     let color = shade(s, n, in.world, in.emissive);
-    return vec4<f32>(color, 1.0);
+    let depth_m = max(dot(in.world - g.eye.xyz, g.cam_fwd.xyz), 0.05);
+    return vec4<f32>(color, depth_m);
 }
 
 // Treads (FATE-135): a belt of grooves running around a tread mesh's loop.

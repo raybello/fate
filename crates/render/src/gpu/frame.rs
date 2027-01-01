@@ -131,6 +131,18 @@ impl Renderer {
         src2: &wgpu::TextureView,
         params: [[f32; 4]; 4],
     ) -> wgpu::BindGroup {
+        self.fullscreen_bind4(slot, src, src2, src2, src2, params)
+    }
+
+    fn fullscreen_bind4(
+        &self,
+        slot: usize,
+        src: &wgpu::TextureView,
+        src2: &wgpu::TextureView,
+        src3: &wgpu::TextureView,
+        src4: &wgpu::TextureView,
+        params: [[f32; 4]; 4],
+    ) -> wgpu::BindGroup {
         let buf = &self.post_bufs[slot.min(self.post_bufs.len() - 1)];
         self.queue
             .write_buffer(buf, 0, bytemuck::cast_slice(&params));
@@ -153,6 +165,14 @@ impl Renderer {
                 wgpu::BindGroupEntry {
                     binding: 3,
                     resource: wgpu::BindingResource::TextureView(src2),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(src3),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(src4),
                 },
             ],
         })
@@ -1215,18 +1235,198 @@ impl Renderer {
         }
 
         // Impact frame (FATE-105): reads the scene, writes the second HDR
-        // image, which bloom and tone mapping then read.
+        // image, which DoF, bloom and tone mapping then read.
         let (hdr_a, hdr_b) = (self.targets.hdr.clone(), self.targets.hdr2.clone());
-        let scene_view = if self.impact_pass(&mut enc, f, &hdr_a, &hdr_b) {
+        let (mut scene_view, mut alt_hdr) = if self.impact_pass(&mut enc, f, &hdr_a, &hdr_b) {
             draw_calls += 1;
-            hdr_b
+            (hdr_b, hdr_a)
         } else {
-            hdr_a
+            (hdr_a, hdr_b)
         };
 
-        // Physically-based bloom chain.
+        // Volumetric lighting (quarter-res ray-marched sun shafts + night
+        // headlight cones with temporal history, or screen-space god rays on Low).
         let tex_size = |w: u32, h: u32| [1.0 / w as f32, 1.0 / h as f32];
         let post_cfg = self.post;
+        let mut slot = 0usize;
+        let vol_cfg = post_cfg.volumetric;
+        let vol_active = post_cfg.enabled
+            && vol_cfg.enabled
+            && (vol_cfg.intensity > 1e-4 || vol_cfg.headlight_intensity > 1e-4)
+            && self.pipes.formats.hdr == wgpu::TextureFormat::Rgba16Float;
+        if vol_active {
+            let qw = (w / 6).max(1);
+            let qh = (h / 6).max(1);
+            let qt = tex_size(qw, qh);
+            let prev_idx = self.volumetric_idx;
+            let next_idx = 1 - prev_idx;
+            let prev_vol = self.targets.volumetric[prev_idx].clone();
+            let next_vol = self.targets.volumetric[next_idx].clone();
+
+            // Project sun direction to screen UV for the screen-space god-rays fallback.
+            let sun_clip = view_proj * (cam.eye + sun * 500.0).extend(1.0);
+            let sun_in_front = sun_clip.w > 0.0 && sun.y > 0.01;
+            let sun_uv = if sun_in_front {
+                let ndc = sun_clip.truncate() / sun_clip.w;
+                [ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5]
+            } else {
+                [0.5, 0.5]
+            };
+
+            let vol_bind = self.fullscreen_bind(
+                slot,
+                &scene_view,
+                &prev_vol,
+                [
+                    [
+                        vol_cfg.intensity,
+                        vol_cfg.anisotropy,
+                        vol_cfg.steps as f32,
+                        vol_cfg.max_distance_m,
+                    ],
+                    [
+                        vol_cfg.headlight_intensity,
+                        vol_cfg.temporal_blend,
+                        f32::from(u8::from(self.volumetric_ready)),
+                        self.time,
+                    ],
+                    [qt[0], qt[1], sun_uv[0], sun_uv[1]],
+                    [f32::from(u8::from(sun_in_front)), 0.0, 0.0, 0.0],
+                ],
+            );
+            slot += 1;
+            let pipe = if vol_cfg.screen_space_fallback {
+                self.pipes.volumetric_godrays.clone()
+            } else {
+                self.pipes.volumetric_march.clone()
+            };
+            {
+                let ts = self.timer.as_mut().and_then(|t| t.pass("volumetric"));
+                let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("volumetric"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &next_vol,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: ts,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                pass.set_pipeline(&pipe);
+                pass.set_bind_group(0, &self.scene_bind, &[]);
+                pass.set_bind_group(1, &vol_bind, &[]);
+                pass.draw(0..3, 0..1);
+                draw_calls += 1;
+            }
+
+            self.volumetric_idx = next_idx;
+            self.volumetric_ready = true;
+        }
+        let vol_view = self.targets.volumetric[self.volumetric_idx].clone();
+
+        // Gather-based half-resolution bokeh Depth of Field.
+        // Skipped completely in Gameplay (0.00 ms) when DoF is off or max CoC
+        // is sub-threshold, and on non-float HDR fallbacks.
+        let optics_preset = self.optics.current();
+        let max_coc_px = optics_preset.max_coc_px(w);
+        let dof_active = post_cfg.enabled
+            && post_cfg.quality != crate::post::PostQuality::Low
+            && optics_preset.dof_enabled
+            && max_coc_px >= 2.5
+            && self.pipes.formats.hdr == wgpu::TextureFormat::Rgba16Float;
+        if dof_active {
+            let full_t = tex_size(w, h);
+            let hw = (w / 2).max(1);
+            let hh = (h / 2).max(1);
+            let half_t = tex_size(hw, hh);
+            let dof_a = self.targets.dof[0].clone();
+            let dof_b = self.targets.dof[1].clone();
+
+            // 1. Half-res downsample + signed thin-lens CoC_px.
+            let bind_down = self.fullscreen_bind(
+                slot,
+                &scene_view,
+                &scene_view,
+                [
+                    [
+                        optics_preset.focal_length_mm,
+                        optics_preset.f_number,
+                        self.optics.focus_distance_m(),
+                        optics_preset.sensor.width_mm,
+                    ],
+                    [w as f32, optics_preset.near_field_mult, max_coc_px, 0.0],
+                    [full_t[0], full_t[1], 0.0, 0.0],
+                    [0.0; 4],
+                ],
+            );
+            slot += 1;
+            let pipe_down = self.pipes.dof_coc_down.clone();
+            self.fullscreen(
+                &mut enc,
+                "dof",
+                &pipe_down,
+                &bind_down,
+                &dof_a,
+                wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                &mut draw_calls,
+            );
+
+            // 2. Half-res Vogel-disc scatter-as-gather bokeh (near + far fields).
+            let taps = match post_cfg.quality {
+                crate::post::PostQuality::High => 24.0,
+                _ => 16.0,
+            };
+            let bind_bokeh = self.fullscreen_bind(
+                slot,
+                &dof_a,
+                &dof_a,
+                [
+                    [half_t[0], half_t[1], max_coc_px, taps],
+                    [0.0; 4],
+                    [0.0; 4],
+                    [0.0; 4],
+                ],
+            );
+            slot += 1;
+            let pipe_bokeh = self.pipes.dof_bokeh.clone();
+            self.fullscreen(
+                &mut enc,
+                "dof",
+                &pipe_bokeh,
+                &bind_bokeh,
+                &dof_b,
+                wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                &mut draw_calls,
+            );
+
+            // 3. Full-res composite into alt_hdr.
+            let bind_comp = self.fullscreen_bind(
+                slot,
+                &scene_view,
+                &dof_b,
+                [[max_coc_px, 0.0, 0.0, 0.0], [0.0; 4], [0.0; 4], [0.0; 4]],
+            );
+            slot += 1;
+            let pipe_comp = self.pipes.dof_composite.clone();
+            self.fullscreen(
+                &mut enc,
+                "dof",
+                &pipe_comp,
+                &bind_comp,
+                &alt_hdr,
+                wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                &mut draw_calls,
+            );
+            std::mem::swap(&mut scene_view, &mut alt_hdr);
+        }
+
+        // Physically-based bloom chain.
         let bloom_levels = if post_cfg.enabled {
             post_cfg.bloom.active_mips(self.targets.bloom.len())
         } else {
@@ -1246,7 +1446,8 @@ impl Renderer {
                 [0.0; 4],
             ];
             let b0 = self.targets.bloom[0].0.clone();
-            let bind = self.fullscreen_bind(0, &scene_view, &scene_view, p);
+            let bind = self.fullscreen_bind(slot, &scene_view, &scene_view, p);
+            slot += 1;
             let pipe = self.pipes.bloom_prefilter.clone();
             self.fullscreen(
                 &mut enc,
@@ -1262,11 +1463,12 @@ impl Renderer {
                 let dst = self.targets.bloom[i].0.clone();
                 let t = tex_size(sw, sh);
                 let bind = self.fullscreen_bind(
-                    i,
+                    slot,
                     &src,
                     &src,
                     [[0.0, 0.0, t[0], t[1]], [0.0; 4], [0.0; 4], [0.0; 4]],
                 );
+                slot += 1;
                 let pipe = self.pipes.bloom_down.clone();
                 self.fullscreen(
                     &mut enc,
@@ -1283,7 +1485,7 @@ impl Renderer {
                 let dst = self.targets.bloom[i - 1].0.clone();
                 let t = tex_size(sw, sh);
                 let bind = self.fullscreen_bind(
-                    bloom_levels + i,
+                    slot,
                     &src,
                     &src,
                     [
@@ -1293,6 +1495,7 @@ impl Renderer {
                         [0.0; 4],
                     ],
                 );
+                slot += 1;
                 let pipe = self.pipes.bloom_up.clone();
                 self.fullscreen(
                     &mut enc,
@@ -1306,8 +1509,51 @@ impl Renderer {
             }
         }
 
-        // Tone map into LDR A (exposure + energy-conserving bloom mix + ACES + sRGB).
-        let mut slot = 2 * bloom_levels + 1;
+        // 1x1 GPU temporal auto-exposure from the smallest bloom mip.
+        let auto_exp_on = post_cfg.enabled && post_cfg.exposure.enabled && bloom_levels > 0;
+        let exp_view = if auto_exp_on {
+            let prev_idx = self.exposure_idx;
+            let next_idx = 1 - prev_idx;
+            let smallest_mip = self.targets.bloom[bloom_levels - 1].0.clone();
+            let prev_exp = self.targets.exposure[prev_idx].clone();
+            let next_exp = self.targets.exposure[next_idx].clone();
+            let e = post_cfg.exposure;
+            let bind = self.fullscreen_bind(
+                slot,
+                &smallest_mip,
+                &prev_exp,
+                [
+                    [e.key_value, e.min_exposure, e.max_exposure, self.last_dt],
+                    [
+                        e.speed_up,
+                        e.speed_down,
+                        f32::from(u8::from(self.exposure_ready)),
+                        0.0,
+                    ],
+                    [0.0; 4],
+                    [0.0; 4],
+                ],
+            );
+            slot += 1;
+            let pipe = self.pipes.exposure.clone();
+            self.fullscreen(
+                &mut enc,
+                "exposure",
+                &pipe,
+                &bind,
+                &next_exp,
+                wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                &mut draw_calls,
+            );
+            self.exposure_idx = next_idx;
+            self.exposure_ready = true;
+            next_exp
+        } else {
+            self.targets.exposure[self.exposure_idx].clone()
+        };
+
+        // Tone map + fused lens pass (auto-exposure, radial CA, energy-conserving
+        // bloom mix, ACES, vignette, sRGB, film grain) into LDR A.
         let hdr = scene_view.clone();
         let b0 = self.targets.bloom[0].0.clone();
         let ldr = self.targets.ldr.clone();
@@ -1316,10 +1562,28 @@ impl Renderer {
         } else {
             0.0
         };
-        let bind = self.fullscreen_bind(
+        let ca_str = if post_cfg.enabled {
+            post_cfg.ca.effective_intensity()
+        } else {
+            0.0
+        };
+        let vig_str = if post_cfg.enabled && post_cfg.vignette.enabled {
+            post_cfg.vignette.intensity.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let grain_str = if post_cfg.enabled && post_cfg.grain.enabled {
+            post_cfg.grain.intensity.clamp(0.0, 0.2)
+        } else {
+            0.0
+        };
+        let flags = u32::from(auto_exp_on) | (u32::from(vol_active) << 1);
+        let bind = self.fullscreen_bind4(
             slot,
             &hdr,
             &b0,
+            &exp_view,
+            &vol_view,
             [
                 [
                     l.exposure,
@@ -1327,9 +1591,14 @@ impl Renderer {
                     inv_mips,
                     post_cfg.bloom.dirt_intensity,
                 ],
-                l.grade.extend(0.0).to_array(),
-                [0.0; 4],
-                [0.0; 4],
+                [l.grade.x, l.grade.y, l.grade.z, flags as f32],
+                [ca_str, vig_str, post_cfg.vignette.smoothness, aspect],
+                [
+                    grain_str,
+                    post_cfg.grain.response,
+                    self.time,
+                    post_cfg.vignette.roundness,
+                ],
             ],
         );
         let pipe = self.pipes.tonemap.clone();

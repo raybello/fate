@@ -173,7 +173,12 @@ impl GpuTimer {
                 .in_flight
                 .iter()
                 .enumerate()
-                .filter(|(_, l)| matches!(**l, "bloom" | "tonemap" | "post" | "dof" | "volumetric"))
+                .filter(|(_, l)| {
+                    matches!(
+                        **l,
+                        "bloom" | "exposure" | "tonemap" | "post" | "dof" | "volumetric"
+                    )
+                })
                 .map(|(k, _)| ticks[2 * k + 1])
                 .max();
             self.post_span = scene_end

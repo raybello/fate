@@ -32,6 +32,7 @@ pub mod glb;
 mod gpu;
 pub mod irradiance;
 pub mod lod;
+pub mod optics;
 pub mod particles;
 pub mod post;
 pub mod text;
@@ -49,10 +50,14 @@ pub use fate_core::visual::{GraphicsPreset, GraphicsTable, LightingTable, Preset
 pub use fate_world::{MeshData, MeshLod};
 pub use glb::{GlbModel, GlbPrep};
 pub use gpu::{Image, Renderer};
+pub use optics::{
+    OpticsController, OpticsMode, OpticsPreset, PhotoMode, Sensor, coc_mm, signed_coc_px,
+};
 pub use particles::{Blend, FeedMode, ParticleBurst, ParticleShape};
 pub use post::{
-    BloomSettings, DESKTOP_POST_BUDGET_MS, PostConfig, PostQuality, PostStage, QualityGovernor,
-    WEB_POST_BUDGET_MS,
+    AutoExposureSettings, BloomSettings, ChromaticAberrationSettings, DESKTOP_POST_BUDGET_MS,
+    FilmGrainSettings, PostConfig, PostQuality, PostStage, QualityGovernor, VignetteSettings,
+    VolumetricSettings, WEB_POST_BUDGET_MS,
 };
 pub use textures::TextureData;
 pub use wgpu::SurfaceTarget;
@@ -1056,6 +1061,10 @@ mod shader_tests {
         if !r.gpu_culling() {
             return;
         }
+        // Disable temporal post-processing (auto-exposure / volumetric history)
+        // so Frame 1's dark wall does not shift Frame 2's exposure relative to
+        // the single-frame CPU reference.
+        r.post_mut().enabled = false;
         let wall_mesh = r.upload_mesh(&crate::MeshData::cuboid(crate::Vec3::new(16.0, 12.0, 0.5)));
         let cube = r.upload_mesh(&crate::MeshData::cuboid(crate::Vec3::splat(1.2)));
         let wall_mat = r.upload_material(&crate::MaterialDesc::solid([0.3, 0.35, 0.4]));

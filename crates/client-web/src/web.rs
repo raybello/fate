@@ -188,6 +188,7 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
     if let Some(on) = opts.hiz {
         renderer.set_hiz_culling(on);
     }
+    renderer.post_mut().enabled = !opts.post_off;
     let time = fate_render::day_night::TimeOption::parse(&opts.time);
     if let Some(fate_render::day_night::TimeOption::Preset(lighting)) = &time {
         renderer.lighting = *lighting;
@@ -756,6 +757,20 @@ fn frame(win: &web_sys::Window, canvas: &web_sys::HtmlCanvasElement, s: &mut Loo
         // a run longer than the log.
         let _ = canvas.set_attribute("data-frames", &s.frames.to_string());
         let _ = canvas.set_attribute("data-instances", &st.instances.to_string());
+        if let Some(post_ms) = st.post_ms() {
+            let _ = canvas.set_attribute("data-post-gpu-ms", &format!("{post_ms:.3}"));
+        }
+        if let Some(gpu_ms) = st.gpu_total_ms() {
+            let _ = canvas.set_attribute("data-gpu-frame-ms", &format!("{gpu_ms:.3}"));
+        }
+        if !st.gpu_ms.is_empty() {
+            let passes: Vec<String> = st
+                .gpu_ms
+                .iter()
+                .map(|(k, v)| format!("{k}={v:.3}"))
+                .collect();
+            let _ = canvas.set_attribute("data-gpu-passes", &passes.join(","));
+        }
         let _ = canvas.set_attribute(
             "data-cpu-phases",
             &format!(
