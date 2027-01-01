@@ -4,7 +4,7 @@ Group activities draw one more layer over the driving HUD (FATE-62, FATE-63). It
 generic record the activity server sends, `ActivityState`
 ([Net protocol: Activity state](../../architecture/net-protocol.md#activity-state-protocol-4)),
 through the client's read-only `ActivityView`. The client turns it into a plain
-`fate_ui::activity::ActivityHud` (`crates/client-web/src/activity_view.rs`), and
+`fate_ui::activity::ActivityHud` (`crates/client/src/activity_view.rs`), and
 `fate_ui::activity::draw` paints it. Nothing in it reaches the simulation.
 
 ```mermaid

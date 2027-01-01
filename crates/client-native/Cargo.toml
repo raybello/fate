@@ -12,10 +12,10 @@ publish.workspace = true
 workspace = true
 
 [features]
-net-diagnostics = []
+net-diagnostics = ["fate-client/net-diagnostics"]
 # The frame profiler's per-system times (FATE-131, `--perf-capture`): bevy_ecs
 # opens a tracing span around every system run. Off by default.
-perf = ["bevy_ecs/trace", "bevy_ecs/debug", "fate-core/perf"]
+perf = ["fate-client/perf", "bevy_ecs/trace", "bevy_ecs/debug", "fate-core/perf"]
 
 [dependencies]
 fate-meta.workspace = true
@@ -30,6 +30,7 @@ fate-world.workspace = true
 fate-game.workspace = true
 fate-net = { workspace = true, features = ["game"] }
 fate-transport.workspace = true
+fate-client.workspace = true
 fate-render.workspace = true
 fate-audio.workspace = true
 fate-pak.workspace = true

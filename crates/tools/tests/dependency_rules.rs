@@ -24,6 +24,23 @@ fn allowed() -> BTreeMap<&'static str, &'static [&'static str]> {
         "fate-transport",
         "fate-pak",
     ];
+    // Both clients link the shared client crate (FATE-157).
+    const CLIENT_APP: &[&str] = &[
+        "fate-client",
+        "fate-core",
+        "fate-sim",
+        "fate-world",
+        "fate-game",
+        "fate-net",
+        "fate-render",
+        "fate-audio",
+        "fate-ui",
+        "fate-meta",
+        "fate-meta-memory",
+        "fate-meta-spacetime",
+        "fate-transport",
+        "fate-pak",
+    ];
     // The native client also opens replays (FATE-64's viewer); it is never
     // built for the web, so zstd stays out of the wasm.
     const NATIVE: &[&str] = &[
@@ -42,6 +59,7 @@ fn allowed() -> BTreeMap<&'static str, &'static [&'static str]> {
         "fate-transport",
         "fate-replay",
         "fate-pak",
+        "fate-client",
     ];
     const SERVER: &[&str] = &[
         "fate-core",
@@ -109,7 +127,9 @@ fn allowed() -> BTreeMap<&'static str, &'static [&'static str]> {
         ("fate-meshopt", &[][..]),
         // The asset pack (FATE-65): the tools build it, the clients read it.
         ("fate-pak", &[][..]),
-        ("fate-client-web", CLIENT),
+        // The shared client (FATE-157): the demo scene, screens and saves.
+        ("fate-client", CLIENT),
+        ("fate-client-web", CLIENT_APP),
         // The browser's lobby, a wasm module of its own (FATE-60).
         ("fate-lobby-web", &["fate-meta", "fate-meta-spacetime"][..]),
         ("fate-client-native", NATIVE),
@@ -122,7 +142,7 @@ fn allowed() -> BTreeMap<&'static str, &'static [&'static str]> {
 
 /// Crates that must never reach render, audio or ui, even transitively.
 const HEADLESS: &[&str] = &["fate-server-activity", "fate-server-world", "fate-tools"];
-const CLIENT_ONLY: &[&str] = &["fate-render", "fate-audio", "fate-ui"];
+const CLIENT_ONLY: &[&str] = &["fate-client", "fate-render", "fate-audio", "fate-ui"];
 
 fn internal_graph() -> BTreeMap<String, BTreeSet<String>> {
     let meta = MetadataCommand::new()
