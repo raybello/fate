@@ -184,6 +184,30 @@ pub fn select(last: u8, lods: &[LodRange], distance: f32, view: &LodView) -> u8 
     0
 }
 
+/// The level a shadow caster draws in a cascade whose texels are `texel_m`
+/// wide (FATE-128 Brawl shadows): the coarsest level, not finer than the
+/// view's `view_level` and never a structure's far version, whose
+/// deviation at the instance's `scale` stays within `texel_m` times
+/// `texels`. A shadow map cannot show a difference smaller than its texel,
+/// so the shadow looks the same.
+pub fn shadow_level(
+    view_level: u8,
+    lods: &[LodRange],
+    scale: f32,
+    texel_m: f32,
+    texels: f32,
+) -> u8 {
+    let limit = texel_m * texels;
+    let mut best = view_level;
+    for (i, l) in lods.iter().enumerate().skip(usize::from(view_level)) {
+        if l.far || l.deviation_m * scale > limit {
+            break;
+        }
+        best = i as u8 + 1;
+    }
+    best
+}
+
 /// Where placed structures switch to their far version and stop drawing
 /// (FATE-128), the same for every draw this frame: the preset's
 /// `structure_far_m` and `structure_draw_m`, and `structure_fade`.
@@ -413,6 +437,24 @@ mod tests {
                 far: false,
             })
             .to_vec()
+    }
+
+    #[test]
+    fn a_shadow_caster_draws_the_coarsest_level_within_its_texels() {
+        // Levels stray 0.01 m and 0.1 m from the full mesh.
+        let l = ranges();
+        // Texels of 1.3 cm keep level 1 only; 0.2 m texels take level 2.
+        assert_eq!(shadow_level(0, &l, 1.0, 0.013, 1.0), 1);
+        assert_eq!(shadow_level(0, &l, 1.0, 0.2, 1.0), 2);
+        // Finer texels than any level keep the view's level, never finer.
+        assert_eq!(shadow_level(0, &l, 1.0, 0.005, 1.0), 0);
+        assert_eq!(shadow_level(2, &l, 1.0, 0.005, 1.0), 2);
+        // The deviation grows with the instance's scale.
+        assert_eq!(shadow_level(0, &l, 3.0, 0.2, 1.0), 1);
+        // A far version is never picked.
+        let mut f = ranges();
+        f[1].far = true;
+        assert_eq!(shadow_level(0, &f, 1.0, 0.2, 1.0), 1);
     }
 
     #[test]
