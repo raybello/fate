@@ -60,6 +60,14 @@ pub struct MeshOptRules {
     pub uv_weight: f32,
     /// Overdraw cluster threshold (1.05: the cache may lose 5 %).
     pub overdraw_threshold: f32,
+    /// The most metal a material's metal-roughness texture may bake into
+    /// its factor ([`crate::material_bake`]).
+    pub max_texture_metallic: f32,
+    /// Base colour images darker than this mean luminance (linear) are
+    /// lifted to it ([`crate::material_bake`]).
+    pub min_base_albedo: f32,
+    /// The largest such lift.
+    pub max_albedo_lift: f32,
 }
 
 /// Numbers for one primitive, before and after.
@@ -1060,6 +1068,15 @@ pub fn optimise_file(
     let bytes = std::fs::read(path).map_err(|e| at(e.to_string()))?;
     let (glb, mut stats) = optimise_glb_fit(&bytes, budget_triangles, fit_m, rules).map_err(at)?;
     let glb = add_lods(&glb, steps, lods, rules.overdraw_threshold).map_err(at)?;
+    let glb = crate::material_bake::bake(
+        &glb,
+        &crate::material_bake::BakeRules {
+            max_texture_metallic: rules.max_texture_metallic,
+            min_base_albedo: rules.min_base_albedo,
+            max_albedo_lift: rules.max_albedo_lift,
+        },
+    )
+    .map_err(at)?;
     stats.bytes.1 = glb.len() as u64;
     stats.lods = lod_stats(&chunks(&glb)?.0, steps.len());
     if glb != bytes {
@@ -1078,6 +1095,9 @@ mod tests {
             normal_weight: 0.5,
             uv_weight: 1.0,
             overdraw_threshold: 1.05,
+            max_texture_metallic: 0.15,
+            min_base_albedo: 0.18,
+            max_albedo_lift: 2.5,
         }
     }
 

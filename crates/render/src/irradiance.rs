@@ -1,18 +1,15 @@
 //! Incremental, camera-local irradiance probes for the forward scene pass.
 //! Each probe stores a diffuse bounce weight in RGB and sky visibility in A.
 
-use std::sync::OnceLock;
-
 use fate_core::{CHUNK_SIZE, WorldOrigin};
 use glam::{I64Vec3, Vec3};
-use serde::Deserialize;
 
 pub(crate) const SIDE: usize = 5;
 const COUNT: usize = SIDE * SIDE * SIDE;
 const OPEN_SKY: [u8; 4] = [0, 0, 0, 255];
 
 /// Probe quality. Data selects the default for the native and web clients.
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug)]
 pub enum Tier {
     /// Legacy ambient shading.
     Off,
@@ -51,8 +48,7 @@ impl Tier {
     }
 }
 
-#[derive(Clone, Copy, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Copy)]
 struct Quality {
     spacing_m: f32,
     trace_m: f32,
@@ -60,8 +56,6 @@ struct Quality {
     rays: usize,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Config {
     web_default: Tier,
     native_default: Tier,
@@ -73,18 +67,44 @@ struct Config {
     normal_offset_cells: f32,
 }
 
+/// Local probe lighting tiers and shading constants. Off leaves authored
+/// lighting intact. A const rather than a RON file: the parser costs web
+/// wasm size.
+const CONFIG: Config = Config {
+    web_default: Tier::Off,
+    native_default: Tier::Off,
+    sandbox_default: Tier::Low,
+    low: Quality {
+        spacing_m: 8.0,
+        trace_m: 24.0,
+        probes_per_frame: 2,
+        rays: 5,
+    },
+    high: Quality {
+        spacing_m: 5.0,
+        trace_m: 32.0,
+        probes_per_frame: 4,
+        rays: 9,
+    },
+    ambient_floor: 0.26,
+    bounce: (0.46, 0.31, 0.21),
+    normal_offset_cells: 0.22,
+};
+
+const _: () = {
+    let qs = [CONFIG.low, CONFIG.high];
+    let mut i = 0;
+    while i < qs.len() {
+        let q = qs[i];
+        assert!(q.spacing_m > 0.0 && q.trace_m > 0.0);
+        assert!(q.probes_per_frame >= 1 && q.probes_per_frame <= COUNT);
+        assert!(q.rays >= 1 && q.rays <= RAYS.len());
+        i += 1;
+    }
+};
+
 fn config() -> &'static Config {
-    static CONFIG: OnceLock<Config> = OnceLock::new();
-    CONFIG.get_or_init(|| {
-        let c: Config = ron::from_str(include_str!("../../../data/irradiance.ron"))
-            .expect("valid irradiance RON");
-        for q in [c.low, c.high] {
-            assert!(q.spacing_m > 0.0 && q.trace_m > 0.0);
-            assert!((1..=COUNT).contains(&q.probes_per_frame));
-            assert!((1..=RAYS.len()).contains(&q.rays));
-        }
-        c
-    })
+    &CONFIG
 }
 
 const RAYS: [Vec3; 9] = [

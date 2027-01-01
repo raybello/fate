@@ -59,3 +59,7 @@ manifests.
 
 See the [headless runner guide](../guides/headless-runner.md) and the
 [replay format](../specs/replay-format.md).
+
+## Dependencies of note
+
+- `image` (0.25, MIT OR Apache-2.0, default features off, only `jpeg`). It is used for the JPEG encoder in the import flow's albedo lift (`crates/tools/src/material_bake.rs`, FATE-128), and only by `fate-tools`: the game, the native client and the wasm build never link it (`cargo tree -p fate-client-web -i image` finds nothing). It brings in `byteorder-lite` (Unlicense OR MIT), `moxcms` and `pxfm` (BSD-3-Clause OR Apache-2.0), all used here under MIT or Apache-2.0. `jpeg-encoder` was not used, because its licence adds the IJG terms.
