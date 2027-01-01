@@ -17,6 +17,7 @@ stable toolchain. Every package is named `fate-<crate>` and lives in
 | `fate-render` | lib | wgpu renderer (WebGPU, WebGL2, Vulkan, Metal, DX12) |
 | `fate-audio` | lib | Audio engine |
 | `fate-ui` | lib | In-game UI and HUD |
+| `fate-client` | lib | The game client both clients share: the demo scene, its cameras, HUD, drawing, screens and persistence (FATE-157) |
 | `fate-client-web` | cdylib + rlib | Browser client, built for `wasm32-unknown-unknown` |
 | `fate-lobby-web` | cdylib | The browser's online lobby (the SpacetimeDB SDK), a wasm module of its own that the page loads only for online play ([matchmaking](matchmaking.md#the-browsers-lobby-module)) |
 | `fate-client-native` | bin | Desktop client |
@@ -48,7 +49,9 @@ crates to its left.
 - `meta` depends on nothing internal, and each `meta-*` adapter only on
   `meta`. `game` and `net` may use `meta`; clients, servers and `tools` may
   use `meta` and `meta-memory`.
-- Clients may depend on every client-side crate.
+- Clients may depend on every client-side crate. `client` is the shared game
+  client: client-side like `render`, `audio` and `ui`, so no server or tool
+  may reach it.
 - `lobby-web` depends on `meta` and `meta-spacetime` only. Nothing depends on it:
   the page loads it next to `client-web`.
 - Servers and `tools` depend on `core`, `sim`, `world`, `game` and `net`, and
@@ -76,8 +79,9 @@ graph RL
   meta-spacetime --> meta
   lobby-web --> meta-spacetime & meta
   game -.-> meta
-  client-web --> render & audio & ui & net & game & pak
-  client-native --> render & audio & ui & net & replay & game & pak
+  client --> render & audio & ui & net & game & pak
+  client-web --> client
+  client-native --> client & replay
   server-activity --> net & replay & game
   server-world --> net & replay & game
   tools --> net & replay & game & pak
@@ -85,7 +89,7 @@ graph RL
 
 `crates/tools/tests/dependency_rules.rs` enforces these rules with
 `cargo metadata`: it fails if a crate gains an internal dependency its rule does
-not allow, or if a headless crate reaches `render`, `audio` or `ui`. Each crate
+not allow, or if a headless crate reaches `client`, `render`, `audio` or `ui`. Each crate
 also lists its internal dependencies in an `INTERNAL_DEPS` constant.
 
 `fate-sim` landed in FATE-12, which added the `world → sim`, `game → sim` and
