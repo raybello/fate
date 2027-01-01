@@ -10,4 +10,5 @@ nav:
   - "Round 5: the open world at noon": round-5.md
   - "Phase 3 load: 30 players on one server": phase-3-load.md
   - "Phase 3: 30-player networked client": phase-3-client.md
+  - "Web main-thread CPU frame time": web-cpu.md
   - ...

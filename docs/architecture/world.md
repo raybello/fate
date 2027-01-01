@@ -1252,6 +1252,8 @@ The layout is made once per world, in 3 to 7 ms (`cargo run --release -p fate-wo
 
 **No prop on a road.** Every prop is checked before it is placed. The edges of its collider's footprint, sampled every half metre, must all lie outside every road's asphalt and shoulder (4 m and 1.5 m each side of the centre line). Otherwise the prop is left out. `tests/roadside.rs` checks this on four seeds. The bot drive (`crates/game/tests/roads.rs`) still drives every road end to end with the props in place.
 
+**Landmarks.** Hand-authored set pieces (a crashed airliner, half-collapsed apartment blocks) are placed last, from their own streams, so no roadside prop moves with them (`fate_world::landmarks`, `data/landmarks.ron`). Each part is a `Prop` species laid out in the landmark's frame; the sites are kept in the layout for the loot caches and the client's lighting moments. See [World landmarks](../design/world-landmarks.md) for every landmark, where it spawns and a map of one seed.
+
 **Cables.** The wires are the client's alone (`roadside_view.rs`). Each span hangs as a parabola that sags 3.5 % of its length, with one wire each side of the pylon per arm: three arms, at 8.7, 11.6 and 14 m. They are drawn as thin boxes in one instanced draw, with 8 segments per span near the camera and 3 beyond 160 m.
 
 **Ambient life** is the client's alone too (`ambient_view.rs`, `data/ambient.ron`). Dust, leaves and the night glow are bursts into the renderer's particle pools, and the birds are one procedural mesh in three wing poses, instanced. It is scaled by the preset's `ambient_density` (0.35, 0.7, 1). Draws come from a counter, so captures are the same every run. The [VFX catalogue](../reference/vfx.md#ambient-life-fate-128) has each effect's GIF and numbers.
