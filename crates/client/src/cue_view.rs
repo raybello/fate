@@ -181,13 +181,14 @@ impl CueView {
             self.last_ms = 0.0;
             return;
         }
-        // An activity with cues of its own (Quarry Rush, Scrapyard Brawl)
+        // An activity with cues of its own (Scrapyard Brawl, Quarry Rush)
         // shows those online too; in any other match the cues are the
         // opponents.
-        let own_cues = world.contains_resource::<fate_game::quarry::QuarryRun>()
-            || world.contains_resource::<fate_game::brawl::BrawlRun>();
+        let brawl = world.contains_resource::<fate_game::brawl::BrawlRun>();
+        let quarry = world.contains_resource::<fate_game::quarry::QuarryRun>();
         self.targets = match self.own_vehicle {
-            Some(own) if !own_cues => fate_game::objective_cues::match_targets(world, own),
+            Some(own) if brawl => fate_game::brawl::match_targets(world, own),
+            Some(own) if !quarry => fate_game::objective_cues::match_targets(world, own),
             _ => fate_game::objective_cues::targets(world),
         };
         let cfg = CueConfig::builtin();

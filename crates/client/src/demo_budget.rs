@@ -5,9 +5,11 @@
 pub fn clock_ms() -> f64 {
     #[cfg(target_arch = "wasm32")]
     {
-        web_sys::window()
-            .and_then(|w| w.performance())
-            .map_or(0.0, |p| p.now())
+        thread_local! {
+            static PERF: Option<web_sys::Performance> =
+                web_sys::window().and_then(|w| w.performance());
+        }
+        PERF.with(|p| p.as_ref().map_or(0.0, web_sys::Performance::now))
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -24,20 +26,21 @@ pub fn clock_ms() -> f64 {
 /// texture detail built. Slow devices then stream the world in over more
 /// frames instead of dropping them.
 #[cfg(target_arch = "wasm32")]
-pub const WEB_LOAD_BUDGET_MS: f32 = 4.0;
+pub const WEB_LOAD_BUDGET_MS: f32 = 1.0;
 /// See [`WEB_LOAD_BUDGET_MS`].
 #[cfg(target_arch = "wasm32")]
-pub const WEB_MESH_BUDGET_MS: f64 = 4.0;
+pub const WEB_MESH_BUDGET_MS: f64 = 1.0;
 /// See [`WEB_LOAD_BUDGET_MS`].
 #[cfg(target_arch = "wasm32")]
-pub const WEB_TEXTURE_BUDGET_MS: f64 = 4.0;
+pub const WEB_TEXTURE_BUDGET_MS: f64 = 1.0;
 
 /// Wall-clock deadline from frame start for all web streaming work (far
 /// chunk loads, glb preparation/upload, chunk meshing, terrain texture
 /// detail), ms (FATE-131): leaves headroom for render encode/submit and
-/// browser compositing so steady frames stay within the 16.7 ms budget.
+/// browser compositing so steady frames stay under 8 ms CPU on the main
+/// thread.
 #[cfg(target_arch = "wasm32")]
-pub const WEB_FRAME_STREAM_DEADLINE_MS: f64 = 9.0;
+pub const WEB_FRAME_STREAM_DEADLINE_MS: f64 = 3.5;
 
 #[cfg(target_arch = "wasm32")]
 thread_local! {

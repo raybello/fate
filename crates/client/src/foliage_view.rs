@@ -40,6 +40,8 @@ pub struct FoliageView {
     cells: BTreeMap<FoliageCell, CellDraw>,
     /// This frame's draws: per species, transforms and tints.
     batch: Vec<Vec<(Mat4, [f32; 3])>>,
+    /// Reusable cell sort scratch buffer.
+    order: Vec<(f32, FoliageCell)>,
     /// Instances drawn last frame (for the stats).
     pub drawn: usize,
 }
@@ -51,6 +53,7 @@ impl Default for FoliageView {
             models: (0..n).map(|_| None).collect(),
             cells: BTreeMap::new(),
             batch: vec![Vec::new(); n],
+            order: Vec::new(),
             drawn: 0,
         }
     }
@@ -98,26 +101,22 @@ impl FoliageView {
         self.drawn = 0;
         let half = params.cell_m * 0.5;
         let reach = half * core::f32::consts::SQRT_2;
-        let mut order: Vec<(f32, FoliageCell)> = Vec::new();
+        self.order.clear();
         for cz in a.1..=b.1 {
             for cx in a.0..=b.0 {
-                let d = ((cx as f32 * params.cell_m + half - at.x).powi(2)
-                    + (cz as f32 * params.cell_m + half - at.z).powi(2))
-                .sqrt();
-                order.push((d, (cx, cz)));
+                let dx = cx as f32 * params.cell_m + half - at.x;
+                let dz = cz as f32 * params.cell_m + half - at.z;
+                self.order.push((dx * dx + dz * dz, (cx, cz)));
             }
         }
-        order.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
+        self.order
+            .sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
         let mut built = 0;
-        for (_, (cx, cz)) in order {
+        for idx in 0..self.order.len() {
+            let (d2_cell, (cx, cz)) = self.order[idx];
             {
                 let cell = (cx, cz);
-                let centre = Vec3::new(
-                    cx as f32 * params.cell_m + half,
-                    0.0,
-                    cz as f32 * params.cell_m + half,
-                );
-                let dc = ((centre.x - at.x).powi(2) + (centre.z - at.z).powi(2)).sqrt();
+                let dc = d2_cell.sqrt();
                 if dc - reach > prop_far {
                     continue;
                 }
@@ -326,13 +325,16 @@ impl GrassView {
                     let tufts = fate_world::foliage::grass_cell(&foliage.generator, gp, key, edits);
                     slot.insert(Arc::new(tufts));
                 }
+                let far2 = far * far;
                 for (i, t) in self.cells[&key].iter().enumerate() {
-                    let d = ((t.pos.x - at.x).powi(2) + (t.pos.z - at.z).powi(2)).sqrt();
-                    if d > far || keep_value(key, i) > density {
+                    let dx = t.pos.x - at.x;
+                    let dz = t.pos.z - at.z;
+                    let d2 = dx * dx + dz * dz;
+                    if d2 > far2 || keep_value(key, i) > density {
                         continue;
                     }
                     // Fade out over the last 30 % by shrinking.
-                    let fade = 1.0 - fate_world::noise::smoothstep(far * 0.7, far, d);
+                    let fade = 1.0 - fate_world::noise::smoothstep(far * 0.7, far, d2.sqrt());
                     let h = t.height * fade;
                     let local = origin.to_local(fate_core::WorldPos::new(
                         fate_world::voxel::I64Vec3::ZERO,
