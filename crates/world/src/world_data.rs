@@ -91,7 +91,7 @@ pub struct WorldData {
     shared_chunks: Option<BTreeMap<u64, Weak<Chunk>>>,
     /// Every edit applied so far, in order.
     pub edits: Vec<Edit>,
-    source: Box<dyn ChunkSource>,
+    source: Arc<dyn ChunkSource>,
     events: Vec<ChunkEvent>,
     /// A world that persists (FATE-47): its saved chunks and pending
     /// records. `None` for activity maps and test scenes, which keep exact
@@ -335,7 +335,7 @@ impl WorldData {
             chunks: BTreeMap::new(),
             shared_chunks: None,
             edits: Vec::new(),
-            source,
+            source: Arc::from(source),
             events: Vec::new(),
             saved: None,
             exact: std::sync::Mutex::new(Vec::new()),
@@ -366,6 +366,18 @@ impl WorldData {
     /// The terrain source.
     pub fn source(&self) -> &dyn ChunkSource {
         &*self.source
+    }
+
+    /// Spawns chunk generation on [`fate_core::JobPool::global`] when the
+    /// build has background threads and no persistent save is attached.
+    /// Returns `None` if the caller should build synchronously.
+    pub fn spawn_build(&self, c: ChunkCoord) -> Option<fate_core::JobHandle<Chunk>> {
+        if !fate_core::jobs::THREADED || self.saved.is_some() {
+            return None;
+        }
+        let source = Arc::clone(&self.source);
+        let edits = self.edits.clone();
+        Some(fate_core::JobPool::global().spawn(move || build_chunk(&*source, &edits, c)))
     }
 
     /// The loaded chunk at `c`.
@@ -568,7 +580,8 @@ impl WorldData {
         // making all of them again held up a web frame for 0.12 s).
         let untouched = self.saved.is_none() && self.edits.is_empty();
         // The ground it was made with: a version 1 world has no caves.
-        let new_ground = self.source.set_gen_version(saved.meta.gen_version);
+        let new_ground = Arc::get_mut(&mut self.source)
+            .is_some_and(|s| s.set_gen_version(saved.meta.gen_version));
         let edited = |c: &ChunkCoord| match c.lod {
             0 => saved.chunks.contains_key(&(c.x, c.y, c.z)),
             _ => !saved.chunks.is_empty(),

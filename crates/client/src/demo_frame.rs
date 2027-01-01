@@ -90,7 +90,7 @@ impl Demo {
         let p = phase("props_vfx");
         // Sliced glb preparation (single-threaded web build, FATE-131).
         #[cfg(target_arch = "wasm32")]
-        showcase::pump(clock_ms, stream_budget(2.5));
+        showcase::pump(clock_ms, stream_budget(1.0));
         #[cfg(not(target_arch = "wasm32"))]
         showcase::pump(clock_ms, showcase::GLB_SLICE_BUDGET_MS);
         self.draw_structures(r);

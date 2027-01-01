@@ -261,6 +261,13 @@ post_ms_web = { value = 2.5, enforce = false }
 # does not count. With it out, and text shaping at opt-level z, the client is
 # 6.814 MB.
 wasm_gz_mb = 7.2
+# Browser main-thread CPU frame time at p95 (ms, 1080p, WebGPU, Medium preset):
+# `scripts/ci/web-cpu-budget.sh` runs `scripts/perf-web.mjs` on `world.sandbox`
+# and `activity.scrapyard_brawl` (12 vehicles) and checks both via
+# `fate-tools budget-check`. Target: under 8.0 ms p95 so headroom remains for
+# landmarks, weather, loot, Hollow patrols and 12-player matches.
+sandbox_cpu_p95_ms = 8.0
+brawl_cpu_p95_ms = 8.0
 
 [server]
 # The activity server's load budgets (spec 07b §12, FATE-66; the Phase 3
