@@ -101,7 +101,7 @@ struct Loop {
     cpu_ms: f64,
     /// Per frame, newest last: `(interval_ms, cpu_ms, triangles)` tuples, at most
     /// `FRAME_LOG` frames (FATE-37: the frame-interval chart of the VFX prewarm).
-    frame_log: std::collections::VecDeque<(f32, f32, u64)>,
+    frame_log: std::collections::VecDeque<(f32, f32, u64, f32, u32)>,
     /// Reusable buffer for joining `frame_log` into `data-frame-log`.
     frame_log_buf: String,
     /// Frames drawn.
@@ -224,6 +224,12 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
         .await
         .map_err(err)?;
     renderer.set_model_lods(!opts.lods_off);
+    if let Some(on) = opts.gpu_cull {
+        renderer.set_gpu_culling(on);
+    }
+    if let Some(on) = opts.hiz {
+        renderer.set_hiz_culling(on);
+    }
     renderer.post_mut().enabled = !opts.post_off;
     let time = fate_render::day_night::TimeOption::parse(&opts.time);
     if let Some(fate_render::day_night::TimeOption::Preset(lighting)) = &time {
@@ -234,6 +240,18 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
     canvas.set_attribute(
         "data-gpu-timing",
         if renderer.gpu_timing() { "1" } else { "0" },
+    )?;
+    canvas.set_attribute(
+        "data-gpu-cull",
+        if renderer.gpu_culling() { "1" } else { "0" },
+    )?;
+    canvas.set_attribute(
+        "data-mdi",
+        if renderer.multi_draw_indirect() {
+            "1"
+        } else {
+            "0"
+        },
     )?;
     // Sound (FATE-39): the mixer runs now; Web Audio starts on the first gesture.
     let audio = crate::web_audio::WebAudio::new(&window)?;
@@ -391,6 +409,7 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
     if let Some(time) = time {
         demo.set_time(time);
     }
+    demo.foliage.density_scale = opts.scatter.max(1);
     if let Some(tier) = opts
         .gi
         .as_deref()
@@ -805,8 +824,9 @@ fn frame(win: &web_sys::Window, canvas: &web_sys::HtmlCanvasElement, s: &mut Loo
     }
     let st = s.renderer.stats();
     let tris = st.triangles + st.shadow_triangles;
+    let gpu_ms = st.gpu_total_ms().unwrap_or(0.0);
     s.frame_log
-        .push_back(((dt * 1e3) as f32, spent as f32, tris));
+        .push_back(((dt * 1e3) as f32, spent as f32, tris, gpu_ms, st.draw_calls));
     s.frames += 1;
     s.cpu_ms = if s.cpu_ms == 0.0 {
         spent
@@ -816,16 +836,20 @@ fn frame(win: &web_sys::Window, canvas: &web_sys::HtmlCanvasElement, s: &mut Loo
     if s.frames.is_multiple_of(60) {
         use std::fmt::Write as _;
         s.frame_log_buf.clear();
-        for (idx, &(interval, cpu, t)) in s.frame_log.iter().enumerate() {
+        for (idx, &(interval, cpu, t, gpu, draws)) in s.frame_log.iter().enumerate() {
             if idx > 0 {
                 s.frame_log_buf.push(',');
             }
-            let _ = write!(s.frame_log_buf, "{interval:.1}/{cpu:.1}/{t}");
+            let _ = write!(
+                s.frame_log_buf,
+                "{interval:.1}/{cpu:.1}/{t}/{gpu:.2}/{draws}"
+            );
         }
         let _ = canvas.set_attribute("data-frame-log", &s.frame_log_buf);
         // FATE-131: frames so far, so a profiler polling the log can stitch
         // a run longer than the log.
         let _ = canvas.set_attribute("data-frames", &s.frames.to_string());
+        let _ = canvas.set_attribute("data-instances", &st.instances.to_string());
         if let Some(post_ms) = st.post_ms() {
             let _ = canvas.set_attribute("data-post-gpu-ms", &format!("{post_ms:.3}"));
         }
