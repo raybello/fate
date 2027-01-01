@@ -19,4 +19,5 @@ Codex was out of its image quota for this batch, so the concept came from GenCra
 
 - `optimize_glb.py --tris 12000 --tex 1024`: one joined mesh, JPEG q85 textures.
 - `tools/blender/split_yard.py container yard_container --fit 12.2 2.44 2.6`: fits it to 12.2 x 2.44 x 2.6 m and splits the two end doors (`door_l`, `door_r`) at their outer hinges, axis up, 0 to 270 degrees, with a box `COL_` over the body, a hull per door and `ANCHOR_door_*`. Origin at ground level in the middle of the footprint.
+- `lift_base_colour.py --gain 4.5`: TRELLIS.2 baked the paint far darker than the concept (mean linear luminance 0.039), so in the game it was nearly black. Now 0.151. Normal, roughness and metal maps are unchanged.
 - `fate-tools mesh-opt`: vertex cache and fetch order, quantised normals and UVs, LOD levels.

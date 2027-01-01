@@ -253,6 +253,16 @@ impl RenderStats {
     }
 }
 
+/// An instance's albedo alpha: 1 for a see-through draw (its pipeline
+/// does no alpha test), a cutout's negative threshold, else 0.
+fn instance_alpha(see_through: bool, m: &MaterialDesc) -> f32 {
+    if see_through {
+        1.0
+    } else {
+        m.base_color[3].min(0.0)
+    }
+}
+
 /// Dents per part, as in FATE-31's `DentMap`.
 pub const DENT_SLOTS: usize = 8;
 /// Most dented parts drawn per frame (the dent uniform holds this many).
@@ -363,6 +373,7 @@ pub struct Frame {
     vfx: Vec<vfx::VfxDrawCmd>,
     impact: Option<vfx::impact::ImpactFrame>,
     ui: Option<(Vec<egui::ClippedPrimitive>, f32)>,
+    ui_reuse: Option<f32>,
     /// Draws queued now are see-through ([`Self::see_through`]).
     cut_scope: bool,
     /// The see-through circles: centre px (x, y), radius px, strength.
@@ -387,6 +398,7 @@ impl Frame {
             vfx: Vec::new(),
             impact: None,
             ui: None,
+            ui_reuse: None,
             cut_scope: false,
             cuts: [[0.0; 4]; 2],
         }
@@ -427,12 +439,13 @@ impl Frame {
             InstanceRaw {
                 model: transform.to_cols_array_2d(),
                 // Alpha is not drawn (opaque pass): it carries the
-                // see-through mark instead (1 = see-through).
+                // see-through mark (1, FATE-158) or a cutout's threshold
+                // (negative, FATE-128), and 0 for every other draw.
                 albedo: [
                     m.base_color[0],
                     m.base_color[1],
                     m.base_color[2],
-                    f32::from(u8::from(self.cut_scope)),
+                    instance_alpha(self.cut_scope, &m),
                 ],
                 params: [m.roughness, m.metallic, m.checker, 0.0],
                 emissive: [e[0], e[1], e[2], 0.0],
@@ -480,6 +493,45 @@ impl Frame {
         i.params[3] = if sway_m > 0.0 { -sway_m.max(1e-3) } else { 0.0 };
         for (a, t) in i.albedo.iter_mut().zip(tint) {
             *a *= t;
+        }
+        self.draws.push((mesh, tex, i));
+    }
+
+    /// [`Frame::draw_foliage`] on the screen-door pixels `dither` keeps
+    /// (FATE-128 noon perf: a tree crossing to its impostor card).
+    pub fn draw_foliage_dithered(
+        &mut self,
+        mesh: MeshId,
+        material: MaterialId,
+        transform: Mat4,
+        sway_m: f32,
+        tint: [f32; 3],
+        dither: lod::Dither,
+    ) {
+        self.draw_foliage(mesh, material, transform, sway_m, tint);
+        if let (Some(w), Some(d)) = (dither.encode(), self.draws.last_mut()) {
+            d.2.emissive[3] = w;
+        }
+    }
+
+    /// Draws an impostor card (FATE-128 noon perf): tinted, on the pixels
+    /// `dither` keeps, and casting no shadow (`params.z` below 0, which the
+    /// shadow passes skip and the lit shader reads as no checker).
+    pub fn draw_card(
+        &mut self,
+        mesh: MeshId,
+        material: MaterialId,
+        transform: Mat4,
+        tint: [f32; 3],
+        dither: lod::Dither,
+    ) {
+        let (tex, mut i) = self.instance(material, transform);
+        i.params[2] = -1.0;
+        for (a, t) in i.albedo.iter_mut().zip(tint) {
+            *a *= t;
+        }
+        if let Some(w) = dither.encode() {
+            i.emissive[3] = w;
         }
         self.draws.push((mesh, tex, i));
     }
@@ -586,6 +638,13 @@ impl Frame {
     /// Apply the matching texture delta with [`Renderer::update_ui_textures`].
     pub fn ui(&mut self, primitives: Vec<egui::ClippedPrimitive>, pixels_per_point: f32) {
         self.ui = Some((primitives, pixels_per_point));
+        self.ui_reuse = None;
+    }
+
+    /// Reuses the UI meshes already uploaded to the GPU from the previous frame.
+    pub fn ui_reuse(&mut self, pixels_per_point: f32) {
+        self.ui = None;
+        self.ui_reuse = Some(pixels_per_point);
     }
 
     /// Runs the impact-frame pass this frame if `f` is mid-sequence.
@@ -689,6 +748,16 @@ mod tests {
 /// WebGL2, so a shader error fails CI even though CI has no GPU.
 #[cfg(test)]
 mod shader_tests {
+    #[test]
+    fn cutout_draws_keep_their_threshold_and_see_through_draws_their_mark() {
+        use crate::{MaterialDesc, instance_alpha};
+        let leaf = MaterialDesc::default().cutout(0.4);
+        assert_eq!(instance_alpha(false, &leaf), -0.4);
+        assert_eq!(instance_alpha(false, &MaterialDesc::default()), 0.0);
+        assert_eq!(instance_alpha(true, &leaf), 1.0);
+        assert_eq!(instance_alpha(true, &MaterialDesc::default()), 1.0);
+    }
+
     #[test]
     fn cutout_materials_carry_their_threshold_in_the_alpha() {
         let m = crate::MaterialDesc::solid([0.2, 0.4, 0.1]);

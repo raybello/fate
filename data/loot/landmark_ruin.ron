@@ -1,0 +1,16 @@
+// A loot cache in a half-collapsed apartment block (FATE-128 landmark,
+// data/landmarks.ron): one charge of 2 picks. Household salvage: glass,
+// cloth, wiring and steel from the broken floors. Weighted picks only (no
+// fixed lines, no empty picks), so every pick is one drop and the 100k-roll
+// odds check reads it. Solo claims are capped at Uncommon (07a §6). Every
+// number is tunable.
+(
+    version: 1,
+    source: "salvage.landmark.ruin",
+    drops: (base: 2, per_drop: 0, max: 2),
+    entries: [
+        (weight: 45, pool: ["mat.glass", "mat.cloth", "mat.copper_wire"], amount: Some((10, 16))),
+        (weight: 40, pool: ["mat.scrap_steel", "mat.polymer"], amount: Some((14, 20))),
+        (weight: 15, pool: ["tire.all_terrain", "panel.armour_*"], rarity: Some(Generic)),
+    ],
+)

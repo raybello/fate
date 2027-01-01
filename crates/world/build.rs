@@ -1,4 +1,4 @@
-//! FATE-128: `data/foliage.ron`, `data/worldgen.ron`, `data/roadside.ron` and
+//! FATE-128: `data/foliage.ron`, `data/worldgen.ron`, `data/roadside.ron`, `data/landmarks.ron` and
 //! `data/ambient.ron` as Rust
 //! constructors for wasm32, so the browser build carries no RON
 //! deserializer for them (their visitors were about 15 KB of gzip). Native
@@ -169,6 +169,19 @@ fn look_type(path: &str) -> &'static str {
     }
 }
 
+/// The struct type at each path of `data/landmarks.ron`.
+fn landmarks_type(path: &str) -> &'static str {
+    match path {
+        "" => "LandmarkParams",
+        "kinds" => "LandmarkKind",
+        "kinds.parts" => "LandmarkPart",
+        "kinds.scatter" => "LandmarkScatter",
+        "kinds.loot" => "LandmarkLoot",
+        "kinds.moments" => "LandmarkMoment",
+        other => panic!("data/landmarks.ron: no type for `{other}`"),
+    }
+}
+
 /// The struct type at each path of `data/ambient.ron`.
 fn ambient_type(path: &str) -> &'static str {
     match path {
@@ -177,6 +190,7 @@ fn ambient_type(path: &str) -> &'static str {
         "leaves" => "LeafParams",
         "birds" => "BirdParams",
         "glow" => "GlowParams",
+        "moments" => "MomentParams",
         other => panic!("data/ambient.ron: no type for `{other}`"),
     }
 }
@@ -279,6 +293,7 @@ fn main() {
     generic("roadside", roadside_type);
     generic("ambient", ambient_type);
     generic("world_look", look_type);
+    generic("landmarks", landmarks_type);
     let path = "../../data/foliage.ron";
     println!("cargo:rerun-if-changed={path}");
     let src = std::fs::read_to_string(path).expect("data/foliage.ron");
