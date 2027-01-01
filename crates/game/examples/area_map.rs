@@ -41,9 +41,21 @@ fn place(seed: u64) -> (Generator, Vec<SpawnArea>) {
 }
 
 fn map(seed: u64, out: &str, size: f32, px: usize) {
-    let (g, areas) = place(seed);
+    let (g, mut areas) = place(seed);
     let f = world_areas::areas();
     let s = fate_core::WorldOrigin::default().to_local(g.settlement());
+    // The Hollow at the landmarks, after the grid's (whose caches these are).
+    let grid = areas.len();
+    let props = fate_game::world_caches::generator_props(&g);
+    let at = world_areas::place_at_landmarks(
+        f,
+        seed,
+        s,
+        &props,
+        &areas,
+        world_areas::worldgen_ground(&g),
+    );
+    areas.extend(at);
     let m = size / px as f32;
     let mut img = vec![0u8; px * px * 3];
     for j in 0..px {
@@ -130,19 +142,29 @@ fn map(seed: u64, out: &str, size: f32, px: usize) {
         let r = 3 + a.tuning.count.1 as i32 / 2;
         disc(&mut img, a.pos, r, col);
     }
-    let caches = fate_game::world_caches::place(
+    let mut caches = fate_game::world_caches::place(
         f,
         seed,
         s,
-        &areas,
+        &areas[..grid],
         &pois(&g),
         world_areas::worldgen_ground(&g),
     );
+    caches.extend(fate_game::world_caches::place_on_props(
+        f,
+        seed,
+        s,
+        &props,
+        world_areas::worldgen_ground(&g),
+    ));
     for c in &caches {
         let col = match f.caches.kinds[c.kind].kind {
             fate_game::world_caches::CacheKind::Crate => [60, 230, 240],
             fate_game::world_caches::CacheKind::Wreck => [250, 230, 60],
             fate_game::world_caches::CacheKind::Supply => [255, 255, 255],
+            fate_game::world_caches::CacheKind::Trunk
+            | fate_game::world_caches::CacheKind::Locker
+            | fate_game::world_caches::CacheKind::Luggage => [240, 120, 200],
         };
         let (ci, cj) = to_px(c.pos.x, c.pos.z);
         for dj in -2..=2 {
@@ -172,11 +194,12 @@ fn map(seed: u64, out: &str, size: f32, px: usize) {
         .expect("write the png");
     let by = |k| areas.iter().filter(|a| a.kind == k).count();
     println!(
-        "seed {seed}: {} areas ({} nests, {} patrols, {} hot zones), {} caches -> {out}",
+        "seed {seed}: {} areas ({} nests, {} patrols, {} hot zones; {} at landmarks), {} caches -> {out}",
         areas.len(),
         by(AreaKind::Nest),
         by(AreaKind::Patrol),
         by(AreaKind::Hot),
+        areas.len() - grid,
         caches.len()
     );
 }

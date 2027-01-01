@@ -630,6 +630,7 @@ impl GameUi {
         self.activity = match self.activity_preview.as_deref() {
             Some("quarry") => Some(fate_ui::activity::demo_quarry(self.time)),
             Some("brawl") => Some(fate_ui::activity::demo_brawl(self.time, board_open)),
+            Some("end") => Some(fate_ui::activity::demo_brawl_end(self.time)),
             Some("board") => Some(fate_ui::activity::demo_brawl(self.time, true)),
             _ => demo.activity_hud(self.time, board_open),
         };

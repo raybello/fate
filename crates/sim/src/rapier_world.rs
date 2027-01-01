@@ -652,6 +652,14 @@ impl RapierWorld {
         self.rb_mut(b).set_enabled(enabled);
     }
 
+    /// The live bodies that forces move, in handle order.
+    pub fn dynamic_bodies(&self) -> Vec<BodyHandle> {
+        (0..self.t.bodies.len() as u32)
+            .map(BodyHandle)
+            .filter(|b| self.body_exists(*b) && self.rb(*b).is_dynamic())
+            .collect()
+    }
+
     /// Makes a body kinematic (moved only by [`RapierWorld::set_kinematic_pose`]
     /// and [`PhysicsWorld::set_body_state`], pushing what it touches as if it
     /// had infinite mass) or dynamic again. A networked client's stand-in for

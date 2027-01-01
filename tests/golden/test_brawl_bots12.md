@@ -1,1 +1,1 @@
-FATE-62: Scrapyard Brawl with 12 bots, six a side, for 90 s: they meet at the gaps in the wreck lines, shoot, break vital parts and wreck each other, fly as sparks and respawn at their team's spawn; old wrecks and pickups are cleared
+FATE-62: Scrapyard Brawl with 12 bots, six a side (two holders, two hunters and two escorts each), for 90 s: they go for the hold zone, drive round the yard's cover to it, shoot, break vital parts and wreck each other, fly as sparks and respawn at their team's spawn; old wrecks and pickups are cleared
