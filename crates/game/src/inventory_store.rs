@@ -919,7 +919,10 @@ pub fn bind_player_vehicle(world: &mut World) -> bool {
     } else {
         match crate::garage::rebuild(world, v, &want, None) {
             Ok((e, _)) => e,
-            Err(_) => return false,
+            Err(err) => {
+                tracing::warn!("bind_player_vehicle rebuild failed: {err}");
+                return false;
+            }
         }
     };
     world

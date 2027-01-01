@@ -89,7 +89,8 @@ pub fn render_graphics(t: &GraphicsTable) -> Vec<GeneratedFile> {
          A structure dithers to its far version across {:.0} % of its switch distance, and out \
          across the same share before its draw distance. With two or more cascades the farthest \
          draws into {:.0} % of the map's side and is redrawn every {} frames (sooner when the \
-         view or sun moves); casters under {} m cast into the first cascade only.",
+         view or sun moves), over {} of them; casters under {} m cast into the first cascade \
+         only, and each caster draws the coarsest LOD level within {} of its cascade's texels.",
         t.webgl2_max_cascades,
         t.webgl2_max_particles,
         t.cascade_lambda,
@@ -99,7 +100,9 @@ pub fn render_graphics(t: &GraphicsTable) -> Vec<GeneratedFile> {
         t.structure_fade * 100.0,
         t.shadow_far_scale * 100.0,
         t.shadow_far_every,
-        t.shadow_small_m
+        t.shadow_far_parts,
+        t.shadow_small_m,
+        t.shadow_lod_texels
     );
 
     // Cascade ranges as a Vega-Lite bar chart, one row per preset.

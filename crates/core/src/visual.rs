@@ -154,6 +154,10 @@ pub const MAX_DECALS: u32 = 64;
 /// Most shadow cascades.
 pub const MAX_CASCADES: u32 = 4;
 
+fn two() -> u32 {
+    2
+}
+
 /// The whole of `data/graphics.ron`.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -167,12 +171,22 @@ pub struct GraphicsTable {
     /// The farthest cascade is drawn again only every this many frames, or
     /// sooner when the view or the sun has moved (FATE-128 noon perf).
     pub shadow_far_every: u32,
+    /// How many frames, of those `shadow_far_every`, the next far map is
+    /// drawn over (FATE-128 Brawl shadows), a share of its casters each;
+    /// 1 draws it whole.
+    #[serde(default = "two")]
+    pub shadow_far_parts: u32,
     /// Share of the shadow map's side the farthest cascade draws into, for
     /// two or more cascades (its texels grow by its inverse).
     pub shadow_far_scale: f32,
     /// Casters smaller than this, m (bounding radius), cast into the first
     /// cascade only: grass, small bushes and rocks.
     pub shadow_small_m: f32,
+    /// A shadow caster draws the coarsest LOD level whose measured
+    /// deviation is at most this many of its cascade's texels (FATE-128
+    /// Brawl shadows); 0 draws the view's level.
+    #[serde(default)]
+    pub shadow_lod_texels: f32,
     /// Terrain chunks farther than this, m (to their bounding sphere), draw
     /// their coarser level (FATE-128 noon perf); 0 never does.
     #[serde(default)]
@@ -269,12 +283,14 @@ impl GraphicsTable {
             }
         }
         if t.shadow_far_every == 0
+            || !(1..=t.shadow_far_every).contains(&t.shadow_far_parts)
             || !(0.25..=1.0).contains(&t.shadow_far_scale)
             || t.shadow_small_m < 0.0
+            || t.shadow_lod_texels < 0.0
             || t.terrain_coarse_m < 0.0
         {
             return Err(
-                "shadow_far_every must be 1 or more, shadow_far_scale in 0.25..=1, shadow_small_m 0 or more"
+                "shadow_far_every must be 1 or more, shadow_far_parts in 1..=shadow_far_every, shadow_far_scale in 0.25..=1, shadow_small_m and shadow_lod_texels 0 or more"
                     .into(),
             );
         }

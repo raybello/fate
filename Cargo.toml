@@ -206,6 +206,15 @@ opt-level = "z"
 [profile.wasm-release.package.naga]
 opt-level = "z"
 
+[profile.wasm-release.package.naga-types]
+opt-level = "z"
+
+[profile.wasm-release.package.wgpu-naga-bridge]
+opt-level = "z"
+
+[profile.wasm-release.package.codespan-reporting]
+opt-level = "z"
+
 [profile.wasm-release.package.gltf]
 opt-level = "z"
 
@@ -330,12 +339,27 @@ opt-level = "z"
 # photo mode stay under the 7.2 MB gzip budget without touching simulation or
 # renderer optimisation levels.
 [profile.wasm-release.package.fate-ui]
-opt-level = "s"
+opt-level = "z"
 
 [profile.wasm-release.package.egui]
 opt-level = "z"
 
 [profile.wasm-release.package.epaint]
+opt-level = "z"
+
+[profile.wasm-release.package.emath]
+opt-level = "z"
+
+[profile.wasm-release.package.ecolor]
+opt-level = "z"
+
+[profile.wasm-release.package.font-types]
+opt-level = "z"
+
+[profile.wasm-release.package.peniko]
+opt-level = "z"
+
+[profile.wasm-release.package.color]
 opt-level = "z"
 
 [profile.wasm-release.package.accesskit]
@@ -345,6 +369,15 @@ opt-level = "z"
 opt-level = "z"
 
 [profile.wasm-release.package.tracing-subscriber]
+opt-level = "z"
+
+[profile.wasm-release.package.tracing-core]
+opt-level = "z"
+
+[profile.wasm-release.package.tracing-wasm]
+opt-level = "z"
+
+[profile.wasm-release.package.sharded-slab]
 opt-level = "z"
 
 # rapier3d 0.36.1, vendored with one patch (FATE-131 round 2b, ADR 0005
