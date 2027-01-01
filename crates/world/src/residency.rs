@@ -1373,12 +1373,16 @@ mod tests {
             ..Default::default()
         });
         let focus = WorldPos::default();
-        for _ in 0..2000 {
+        // Until the builds land, by the wall clock: a fixed count of
+        // updates ran out before the pool's threads finished on a busy CI
+        // runner (PR 345, shard 4/4).
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while std::time::Instant::now() < deadline {
             let s = r.update(&mut w, focus);
-            if s.pending == 0 {
+            if s.pending == 0 && r.wanted().iter().all(|c| w.is_loaded(*c)) {
                 break;
             }
-            std::thread::yield_now();
+            std::thread::sleep(std::time::Duration::from_millis(1));
         }
         assert!(
             r.wanted().iter().all(|c| w.is_loaded(*c)),

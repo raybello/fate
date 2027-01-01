@@ -12,7 +12,7 @@ struct Particle {
     @location(3) color1: vec4<f32>,
     // size at birth, size at death, gravity, drag.
     @location(4) size_phys: vec4<f32>,
-    // shape (0 soft, 1 spark), rotation, spin, 1 when CPU-fed.
+    // shape (0 soft, 1 spark, 2 streak), rotation, spin, 1 when CPU-fed.
     @location(5) misc: vec4<f32>,
 };
 
@@ -67,6 +67,10 @@ fn vs_main(@builtin(vertex_index) vi: u32, p: Particle) -> VsOut {
             up = along / speed;
             right = normalize(cross(up, to_eye));
             ext = vec2<f32>(size * 0.35, size * (1.0 + speed * 0.06));
+            if p.misc.x > 1.5 {
+                // Streak (FATE-160): `size` wide, 0.06 s of motion long.
+                ext = vec2<f32>(size * 0.5, size * 0.5 + speed * 0.03);
+            }
         }
     } else {
         let a = p.misc.y + p.misc.z * age;
@@ -88,7 +92,7 @@ fn vs_main(@builtin(vertex_index) vi: u32, p: Particle) -> VsOut {
 }
 
 fn mask(in: VsOut) -> f32 {
-    if in.shape == 1u {
+    if in.shape >= 1u {
         let d = abs(in.uv);
         return (1.0 - smoothstep(0.2, 1.0, d.x)) * (1.0 - smoothstep(0.3, 1.0, d.y));
     }

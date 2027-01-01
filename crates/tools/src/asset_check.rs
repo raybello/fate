@@ -243,6 +243,21 @@ pub struct AssetBudgets {
     pub weapon: ClassBudget,
     /// The mesh optimisation flow's rules.
     pub mesh_opt: crate::mesh_opt::MeshOptRules,
+    /// Models with a triangle budget of their own, by folder name
+    /// (FATE-128 5d: the Brawl yard's props).
+    #[serde(default)]
+    pub models: std::collections::BTreeMap<String, ModelBudget>,
+}
+
+/// A model's own triangle budget, under its class's.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModelBudget {
+    /// Maximum triangles over all render meshes.
+    pub max_triangles: u32,
+    /// Most a vertex of the imported mesh may end up from the simplified
+    /// one, m (the LOD simplifier's distance check).
+    pub error_m: f32,
 }
 
 /// The model folders the mesh flow covers, with each one's class.
@@ -254,6 +269,22 @@ pub const MODEL_DIRS: [(&str, &str); 4] = [
 ];
 
 impl AssetBudgets {
+    /// The model at `path`'s own budget, by its folder name.
+    pub fn model(&self, path: &Path) -> Option<ModelBudget> {
+        let id = path.file_stem()?.to_str()?;
+        self.models.get(id).copied()
+    }
+
+    /// The limits of the model at `path` in `class`: the class's, with the
+    /// model's own triangle budget when it has one.
+    pub fn for_model(&self, path: &Path, class: &str) -> ClassBudget {
+        let mut b = self.class(class);
+        if let Some(m) = self.model(path) {
+            b.max_triangles = m.max_triangles;
+        }
+        b
+    }
+
     /// The triangle, texture and size limits of `class`.
     pub fn class(&self, class: &str) -> ClassBudget {
         match class {
@@ -339,7 +370,10 @@ pub fn check_meshes(root: &Path, budgets: &AssetBudgets) -> Vec<(String, MeshRev
                 .to_string();
             let lods = ModelLods::builtin();
             let steps = lods.steps(&rel);
-            (rel, review(&glb, &budgets.class(class), &steps, lods))
+            (
+                rel,
+                review(&glb, &budgets.for_model(&glb, class), &steps, lods),
+            )
         })
         .collect()
 }

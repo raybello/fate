@@ -1,0 +1,72 @@
+// Weather of the open world (FATE-160): the client's alone, never in the
+// simulation, so it changes no replay or golden. `fate_world::weather` reads
+// this file (as code on wasm32); `weather_view.rs` in the client draws it.
+// Docs: docs/architecture/weather.md.
+//
+// The schedule: time is cut into slots of `slot_s` seconds. Each slot draws,
+// from the world seed and its index, a number u in 0..1, a strength and a
+// wind direction. The biome under the camera turns u into clear, dust or
+// rain by its weights [clear, dust, rain] (normalised), so one slot can be a
+// dust storm over the mesas and rain over the plains. A slot's weather
+// ramps in and out over `ramp_s` at its ends, and the client eases towards
+// it over `follow_s` (crossing a biome border).
+//
+// - dust: storms in the wasteland biomes (rocky hills, mesas). `fog_per_m` is
+//   added to the distance fog at full strength (visibility about 3 / it),
+//   the sky and fog take `color`, the sun dims by `sun_dim`, and `grade` is
+//   the tint handed to the colour grade (linear RGB multiplier). The puffs
+//   and streaks are particles blown by `wind_mps` around the camera.
+// - rain: light rain. The sky greys towards `cloud` by `overcast`, the sun
+//   dims by `sun_dim`, fog thickens by `fog_per_m`. Streaks fall at
+//   `fall_mps`. Surfaces get wet over `wet_in_s` and dry over `dry_s`;
+//   puddles form on flat ground once wetness passes `puddle_from`
+//   (`puddles` is their share of flat ground at full wetness).
+// - Particle rates are per second at full strength, scaled by the preset's
+//   ambient_density (data/graphics.ron), and never more than
+//   `max_pool_share` of the particle pool.
+(
+    version: 1,
+    slot_s: 150.0,
+    ramp_s: 25.0,
+    min_strength: 0.6,
+    follow_s: 5.0,
+    plains: [0.6, 0.0, 0.4],
+    rocky: [0.5, 0.32, 0.18],
+    mesa: [0.42, 0.5, 0.08],
+    max_pool_share: 0.3,
+    dust: (
+        fog_per_m: 0.028,
+        color: [0.58, 0.42, 0.26],
+        sun_dim: 0.72,
+        grade: [1.05, 0.97, 0.84],
+        wind_mps: 13.0,
+        puffs_per_s: 70.0,
+        puff_size_m: [1.2, 3.2],
+        puff_life_s: [1.6, 2.6],
+        puff_color: [0.62, 0.47, 0.31, 0.16],
+        streaks_per_s: 260.0,
+        streak_size_m: [0.03, 0.06],
+        streak_life_s: [0.6, 1.0],
+        streak_color: [0.72, 0.58, 0.40, 0.45],
+        radius_m: 22.0,
+        height_m: 6.0,
+    ),
+    rain: (
+        overcast: 0.55,
+        cloud: [0.36, 0.39, 0.43],
+        sun_dim: 0.55,
+        fog_per_m: 0.0035,
+        grade: [0.95, 0.98, 1.03],
+        fall_mps: 9.5,
+        drops_per_s: 900.0,
+        drop_size_m: [0.02, 0.03],
+        drop_life_s: [0.9, 1.1],
+        drop_color: [0.62, 0.66, 0.72, 0.3],
+        radius_m: 16.0,
+        height_m: 9.0,
+        wet_in_s: 45.0,
+        dry_s: 120.0,
+        puddle_from: 0.45,
+        puddles: 0.55,
+    ),
+)
