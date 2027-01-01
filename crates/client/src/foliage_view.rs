@@ -50,6 +50,9 @@ struct Card {
     dither: Dither,
 }
 
+/// Litter's draw distance, in bush distances.
+const LITTER_REACH: f32 = 1.5;
+
 /// New cells scattered per frame at most, nearest first: a cell of 19
 /// species samples the generator a few hundred times.
 const FOLIAGE_CELLS_PER_FRAME: usize = 2;
@@ -72,6 +75,8 @@ pub struct FoliageView {
     order: Vec<(f32, FoliageCell)>,
     /// Instances drawn last frame (for the stats).
     pub drawn: usize,
+    /// Stray items not drawn (captures' before frames).
+    pub hide_litter: bool,
 }
 
 impl Default for FoliageView {
@@ -86,6 +91,7 @@ impl Default for FoliageView {
             eye: Vec3::ZERO,
             order: Vec::new(),
             drawn: 0,
+            hide_litter: false,
         }
     }
 }
@@ -132,6 +138,9 @@ impl FoliageView {
         let (bush_far, bush_keep) = (preset.bush_distance_m, preset.bush_density);
         // Roadside props (FATE-128) are drawn farther: pylons stand 18 m tall.
         let prop_far = preset.prop_distance_m.max(far);
+        // Stray items (FATE-128 world dressing) are small: drawn half again
+        // as far as bushes, and never past the plants.
+        let litter_far = (bush_far * LITTER_REACH).min(far);
         let at = origin.to_world(eye);
         let at = at.chunk.as_vec3() * fate_core::CHUNK_SIZE + at.local;
         let (a, b) = (
@@ -194,12 +203,14 @@ impl FoliageView {
                             let (k1, k2) =
                                 (keep_value(cell, i + 7919), keep_value(cell, i + 104_729));
                             let br = 0.88 + 0.24 * k1;
-                            let tint =
-                                if params.species[f.species as usize].kind == FoliageKind::Prop {
-                                    [1.0; 3]
-                                } else {
-                                    [br * (0.97 + 0.06 * k2), br, br * (1.03 - 0.06 * k2)]
-                                };
+                            let tint = if matches!(
+                                params.species[f.species as usize].kind,
+                                FoliageKind::Prop | FoliageKind::Litter
+                            ) {
+                                [1.0; 3]
+                            } else {
+                                [br * (0.97 + 0.06 * k2), br, br * (1.03 - 0.06 * k2)]
+                            };
                             let m = Mat4::from_scale_rotation_translation(
                                 Vec3::splat(f.scale),
                                 Quat::from_rotation_y(f.yaw),
@@ -229,13 +240,18 @@ impl FoliageView {
                 let c = &self.cells[&cell];
                 for it in &c.items {
                     let si = it.species as usize;
+                    let kind = params.species[si].kind;
+                    if self.hide_litter && kind == FoliageKind::Litter {
+                        continue;
+                    }
                     let mut dither = Dither::Solid;
                     if !inside {
                         let d = ((it.p.x - at.x).powi(2) + (it.p.z - at.z).powi(2)).sqrt();
                         // Beyond the plants' distance only props are drawn.
-                        let lim = match params.species[si].kind {
+                        let lim = match kind {
                             FoliageKind::Bush => bush_far,
                             FoliageKind::Prop => prop_far,
+                            FoliageKind::Litter => litter_far,
                             _ => far,
                         };
                         if d > lim {

@@ -52,6 +52,7 @@ mod brawl_capture;
 mod camp_capture;
 mod cue_capture;
 mod dent_capture;
+mod dressing_capture;
 mod excavator_capture;
 mod far_capture;
 mod garage_capture;
@@ -201,6 +202,15 @@ struct Args {
     /// into this folder, then exit (FATE-128).
     #[arg(long, value_name = "DIR")]
     world_capture: Option<PathBuf>,
+    /// Capture the open world's dressing and look (stray items, camps,
+    /// grade, sky and fog) at dawn, noon, dusk and night, before and after,
+    /// with frame times, into this folder, then exit (FATE-128).
+    #[arg(long, value_name = "DIR")]
+    dressing_capture: Option<PathBuf>,
+    /// With `--dressing-capture`: the stray items before and after instead
+    /// of the look.
+    #[arg(long)]
+    dressing_strays: bool,
     /// Capture the open world's trees and grass in no wind, a breeze and a
     /// gale (GIFs and stills) headless into this folder, then exit
     /// (FATE-128 motion).
@@ -1672,6 +1682,9 @@ fn main() -> Result<()> {
     }
     if let Some(dir) = &args.world_capture {
         return world_capture::run(dir);
+    }
+    if let Some(dir) = &args.dressing_capture {
+        return dressing_capture::run(dir, args.dressing_strays);
     }
     if let Some(dir) = &args.landmark_capture {
         return world_capture::run_landmarks(dir);

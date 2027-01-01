@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use fate_core::{CHUNK_SIZE, JobHandle, JobPool, Vec3, WorldPos};
 
-use crate::mesh::MeshData;
+use crate::mesh::{MeshData, MeshLod};
 use crate::mesher::{MeshInput, MeshOptions, surface_nets};
 use crate::voxel::ChunkCoord;
 use crate::world_data::{ChunkEvent, WorldData};
@@ -45,6 +45,9 @@ pub struct MeshQueue {
     pub max_in_flight: usize,
     /// Options for every mesh.
     pub options: MeshOptions,
+    /// Whether LOD 0 meshes get a coarser level for drawing far away
+    /// ([`coarse_level`], FATE-128 noon perf; render meshes only).
+    pub coarse: bool,
     pending: BTreeMap<ChunkCoord, bool>,
     in_flight: Vec<(ChunkCoord, bool, JobHandle<MeshResult>)>,
     /// Dug channels holding water (FATE-137), added to each gathered chunk.
@@ -64,6 +67,7 @@ impl MeshQueue {
             },
             pool,
             options: MeshOptions::default(),
+            coarse: false,
             pending: BTreeMap::new(),
             in_flight: Vec::new(),
             channels: Vec::new(),
@@ -166,9 +170,9 @@ impl MeshQueue {
                 let over = crate::water::channel_grid(world, c, &self.channels);
                 input.water = crate::water::merge(input.water.take(), over);
             }
-            let opts = self.options;
+            let (opts, coarse) = (self.options, self.coarse);
             self.in_flight
-                .push((c, !clean, self.pool.spawn(move || run(input, opts))));
+                .push((c, !clean, self.pool.spawn(move || run(input, opts, coarse))));
             started += 1;
         }
         started
@@ -220,6 +224,62 @@ impl MeshQueue {
     }
 }
 
+/// A coarser level of chunk `c`'s mesh for drawing far away (FATE-128 noon
+/// perf), by vertex clustering over the same vertices: the vertices in each
+/// cell of twice the voxel size that carry the same material pair all move
+/// to the first of them, and the triangles that collapse are dropped. The
+/// vertices within a voxel of the chunk's faces keep their places, so the
+/// chunk still meets its neighbours (full or coarse) without a crack. None
+/// when it would save under a quarter of the triangles.
+pub fn coarse_level(mesh: &MeshData, c: ChunkCoord) -> Option<MeshLod> {
+    let (h, size) = (c.voxel(), c.size());
+    let cell = 2.0 * h;
+    let blend = mesh.blend.as_deref();
+    let mut first: BTreeMap<(i32, i32, i32, u8, u8), u32> = BTreeMap::new();
+    let rep: Vec<u32> = mesh
+        .positions
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            if p.iter().any(|v| *v < h || *v > size - h) {
+                return i as u32;
+            }
+            let k = |v: f32| (v / cell).floor() as i32;
+            let (a, b) = blend
+                .and_then(|b| b.get(i))
+                .map_or((0, 0), |m| (m[0], m[1]));
+            *first
+                .entry((k(p[0]), k(p[1]), k(p[2]), a, b))
+                .or_insert(i as u32)
+        })
+        .collect();
+    let mut indices = Vec::with_capacity(mesh.indices.len() / 2);
+    for t in mesh.indices.as_chunks::<3>().0 {
+        let [a, b, c] = t.map(|v| rep[v as usize]);
+        if a != b && b != c && a != c {
+            indices.extend_from_slice(&[a, b, c]);
+        }
+    }
+    if indices.len() * 4 > mesh.indices.len() * 3 {
+        return None;
+    }
+    let deviation_m = rep
+        .iter()
+        .enumerate()
+        .map(|(i, r)| {
+            let (p, q) = (mesh.positions[i], mesh.positions[*r as usize]);
+            Vec3::from(p).distance(Vec3::from(q))
+        })
+        .fold(0.0, f32::max);
+    Some(MeshLod {
+        level: 1,
+        indices,
+        deviation_m,
+        distance_m: f32::INFINITY,
+        far: false,
+    })
+}
+
 /// Horizontal distance from `focus` to the centre of chunk `c`, metres.
 pub fn distance(focus: WorldPos, c: ChunkCoord) -> f32 {
     let d = (c.min_lod0() - focus.chunk).as_vec3() * CHUNK_SIZE + Vec3::splat(c.size() * 0.5)
@@ -227,10 +287,13 @@ pub fn distance(focus: WorldPos, c: ChunkCoord) -> f32 {
     (d.x * d.x + d.z * d.z).sqrt()
 }
 
-fn run(input: MeshInput, opts: MeshOptions) -> MeshResult {
+fn run(input: MeshInput, opts: MeshOptions, coarse: bool) -> MeshResult {
     #[cfg(not(target_arch = "wasm32"))]
     let start = std::time::Instant::now();
-    let mesh = surface_nets(&input, opts);
+    let mut mesh = surface_nets(&input, opts);
+    if coarse && input.coord.lod == 0 {
+        mesh.lods.extend(coarse_level(&mesh, input.coord));
+    }
     #[cfg(not(target_arch = "wasm32"))]
     let mesh_ms = start.elapsed().as_secs_f32() * 1e3;
     #[cfg(target_arch = "wasm32")]
@@ -290,6 +353,48 @@ mod tests {
         assert!(q.is_idle());
         let tris: usize = out.iter().map(|r| r.mesh.triangle_count()).sum();
         assert!(tris > 5000);
+    }
+
+    #[test]
+    fn coarse_levels_draw_fewer_triangles_and_keep_the_chunk_edges() {
+        let mut w = world();
+        let mut q = MeshQueue::new(JobPool::global());
+        q.coarse = true;
+        let ev = w.drain_events();
+        q.handle_events(&w, &ev);
+        let out = q.finish(&w, WorldPos::default());
+        let (mut full, mut coarse) = (0, 0);
+        let edges = |idx: &[u32]| -> BTreeSet<(u32, u32)> {
+            idx.as_chunks::<3>()
+                .0
+                .iter()
+                .flat_map(|t| [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])])
+                .map(|(a, b)| (a.min(b), a.max(b)))
+                .collect()
+        };
+        for r in &out {
+            let Some(l) = r.mesh.lods.first() else {
+                continue;
+            };
+            full += r.mesh.indices.len();
+            coarse += l.indices.len();
+            assert!(l.deviation_m <= 2.0 * 3f32.sqrt() * r.coord.voxel());
+            // Every edge between two vertices within a voxel of the chunk's
+            // faces, where it meets its neighbours, is still drawn.
+            let (h, size) = (r.coord.voxel(), r.coord.size());
+            let rim = |v: u32| {
+                r.mesh.positions[v as usize]
+                    .iter()
+                    .any(|x| *x < h || *x > size - h)
+            };
+            let kept = edges(&l.indices);
+            for (a, b) in edges(&r.mesh.indices) {
+                if rim(a) && rim(b) {
+                    assert!(kept.contains(&(a, b)), "rim edge {a}-{b} dropped");
+                }
+            }
+        }
+        assert!(coarse * 2 < full, "{coarse} of {full} indices");
     }
 
     #[test]
