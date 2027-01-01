@@ -17,7 +17,7 @@ that use them.
 
 `data/world_look.ron` (`fate_world::look`, applied by
 `crates/client-web/src/look_view.rs`) multiplies the shared lighting cycle
-(`data/day_night.ron` over the presets in `data/lighting.ron`). **Only open
+(`CONFIG` in `render/src/day_night.rs` over the presets in `data/lighting.ron`). **Only open
 worlds take it**: mission scenes, captures and visual baselines keep their
 look. It runs on the client only, so it changes no replay.
 

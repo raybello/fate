@@ -51,7 +51,7 @@ xychart-beta
 | 12:00 | Noon | 1.00, 1.00, 1.00 |
 | 17:30 | Dusk | 1.06, 0.99, 0.94 |
 
-[Cycle parameters](https://github.com/raybello/fate/blob/main/data/day_night.ron)
+[Cycle parameters](https://github.com/raybello/fate/blob/main/crates/render/src/day_night.rs)
 control the clock, keyframe hours, grades, orbits and headlight beam.
 [Lighting presets](render.md#sky-and-fog) supply radiance, gradient, fog and
 exposure. The forward lighting pass projects a single unshadowed beam from the
