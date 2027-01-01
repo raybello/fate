@@ -596,7 +596,7 @@ impl GrassView {
 /// The circles every vehicle presses into the grass and bushes this frame
 /// (FATE-128 motion): one per wheel, of its rolling radius times
 /// `wheel_scale`, and one for the body between the wheels, of half the
-/// track times `body_scale` (`data/motion.ron`). Local coordinates.
+/// track times `body_scale` (`MotionParams::BUILTIN`). Local coordinates.
 pub fn vehicle_pressers(app: &fate_core::App) -> Vec<fate_render::press::Presser> {
     use fate_render::press::{MotionParams, Presser};
     let p = &MotionParams::builtin().press;

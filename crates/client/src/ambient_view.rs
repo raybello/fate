@@ -156,7 +156,7 @@ impl AmbientView {
         let night =
             ((p.glow.from_sun - sun_y) / (p.glow.from_sun - p.glow.full_sun)).clamp(0.0, 1.0);
         self.night = night;
-        // Along the renderer's wind (FATE-128 motion, data/wind.ron), so the
+        // Along the renderer's wind (FATE-128 motion, `WindParams::BUILTIN`), so the
         // dust drifts the way the trees bend.
         let wind = {
             let d = r.wind().dir();

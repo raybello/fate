@@ -1,7 +1,7 @@
 //! Wheel trails (FATE-128 motion), the client's alone: dust plumes behind
 //! vehicles on dry ground, sized by speed and coloured by the surface under
 //! each tyre, and mud sprayed up and back on wet ground. Bursts into the
-//! renderer's particle pools, tuned in `data/motion.ron`'s `trails` and
+//! renderer's particle pools, tuned in `TrailParams::BUILTIN` and
 //! scaled by the preset's VFX density. None of it reaches the simulation,
 //! so no replay or golden changes; draws come from a counter, not the clock.
 
