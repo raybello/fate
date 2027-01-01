@@ -200,7 +200,7 @@ pub fn run(out: &Path) -> Result<()> {
     let start = [11.0f32, -11.0, 8.0, -8.0, 14.0, -14.0]
         .into_iter()
         .map(|o| car + sd * o - fwd * 12.0)
-        .find(|a| path_clear(&g, fp, Vec2::new(a.x, a.z), dir, 45.0))
+        .find(|a| path_clear(&g, fp, Vec2::new(a.x, a.z), dir, 80.0))
         .context("a clear path through the grass")?;
     let start = Vec3::new(start.x, g.column(start.x, start.z).height, start.z);
     settle(&mut r, &mut d, start, dir, 120)?;
@@ -322,10 +322,9 @@ fn trails(
     let follow = |d: &mut Demo, k: u32| {
         let s = d.app.world.resource::<Physics>().world.body_state(root);
         d.orbit.target = s.pos - fwd * 3.0 + Vec3::Y * 0.5;
-        let weave = 0.18 * ((k as f32) / 70.0).sin();
+        // Full throttle for three seconds, then easing off.
         d.app.world.insert_resource(LiveInput(InputFrame {
-            throttle: InputFrame::axis(1.0),
-            steer: InputFrame::axis(weave),
+            throttle: InputFrame::axis(if k < 180 { 1.0 } else { 0.5 }),
             ..Default::default()
         }));
     };
@@ -344,7 +343,7 @@ fn trails(
                 pitch: 0.3,
             },
         );
-        record(r, d, &out.join(format!("trail-{name}.gif")), 300, follow)?;
+        record(r, d, &out.join(format!("trail-{name}.gif")), 240, follow)?;
         let f = d.frame(r, fate_core::DT_F64, "");
         let img = r.capture(f);
         let png = out.join(format!("trail-{name}.png"));
@@ -359,7 +358,12 @@ fn trails(
     let (mut on, mut off) = (Vec::new(), Vec::new());
     let mut emitted = 0u64;
     for k in 0..900u32 {
-        follow(d, k);
+        // Back to the start every four seconds, so the drive stays on the
+        // clear path.
+        if k % 240 == 0 {
+            settle(r, d, start, dir, 2)?;
+        }
+        follow(d, k % 240);
         let shown = (k / 60) % 2 == 0;
         d.trails.hidden = !shown;
         let f = d.frame(r, fate_core::DT_F64, "");
