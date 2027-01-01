@@ -190,11 +190,12 @@ const fetched = (page) =>
 async function playVisit(page) {
   const logs = [];
   // The client's log is console.log at every level: a streamed file that did
-  // not load is a WARN naming it.
+  // not load is a WARN naming it. Also fail on any Rust panic message.
   const missing = [];
   page.on("console", (m) => {
-    if (m.type() === "error") logs.push(m.text());
-    if (/WARN[^]*assets\//.test(m.text())) missing.push(m.text());
+    const text = m.text();
+    if (m.type() === "error" || /panicked at/.test(text)) logs.push(text);
+    if (/WARN[^]*assets\//.test(text)) missing.push(text);
   });
   const pak = { whole: 0, ranges: 0 };
   // Files whose cache header is wrong for the name: hashed ones (/play/h/)
@@ -216,7 +217,7 @@ async function playVisit(page) {
   page.on("request", (q) => q.isNavigationRequest() && q.frame() === page.mainFrame() && navigations++);
   const before = { ...sent };
   const t0 = Date.now();
-  await page.goto(base + "play/");
+  await page.goto(base + "play/?playtest=1");
   await page.waitForFunction(
     () => document.querySelector("canvas")?.hasAttribute("data-first-frame-ms") || document.getElementById("error")?.textContent,
     null,
@@ -234,15 +235,47 @@ async function playVisit(page) {
       error: document.getElementById("error")?.textContent || null,
     };
   });
-  // By the first frame, then until the scene's models are in.
+  // By the first frame, then until the scene's models and solo save/meta
+  // attach and the title menu keeps rendering without freezing.
   const served = root ? { served_bytes: sent.bytes - before.bytes, served_requests: sent.requests - before.requests } : {};
   const early = await fetched(page);
   const models = s.error ? null : await page.waitForSelector("canvas[data-models-ms]", { state: "attached", timeout: 180000 });
   const models_ms = models && Number(await models.getAttribute("data-models-ms"));
+  let save_ms = NaN;
+  let alive_after_save = false;
+  if (!s.error && logs.length === 0) {
+    await page.waitForFunction(
+      () => document.querySelector("canvas")?.hasAttribute("data-save-ms") || document.getElementById("error")?.textContent,
+      null,
+      { timeout: 60000 },
+    );
+    const afterSave = await page.evaluate(() => ({
+      save_ms: Number(document.querySelector("canvas")?.getAttribute("data-save-ms") ?? NaN),
+      frames: window.__fateFrameMs?.length ?? 0,
+      error: document.getElementById("error")?.textContent || null,
+    }));
+    save_ms = afterSave.save_ms;
+    if (afterSave.error) s.error = afterSave.error;
+    if (!s.error && Number.isFinite(save_ms)) {
+      // Confirm the rAF loop keeps ticking after save + solo meta attach.
+      await page.waitForFunction(
+        (n) => (window.__fateFrameMs?.length ?? 0) >= n + 5 || document.getElementById("error")?.textContent,
+        afterSave.frames,
+        { timeout: 30000 },
+      );
+      alive_after_save = await page.evaluate(
+        (n) => (window.__fateFrameMs?.length ?? 0) >= n + 5 && !document.getElementById("error")?.textContent,
+        afterSave.frames,
+      );
+    }
+  }
   // The title menu may be up before the scene: these come with it.
   s.startup = await page.evaluate(() => document.querySelector("canvas").getAttribute("data-startup-ms"));
   s.scene_ms = Number(await page.evaluate(() => document.querySelector("canvas").getAttribute("data-scene-ms") ?? NaN));
-  return { ...s, reloads: Math.max(0, navigations - 1), wall_ms: wall, ...served, ...early, models_ms, pak, missing, cache_wrong, errors: logs.slice(0, 5) };
+  s.menu = await page.evaluate(() => document.querySelector("canvas").getAttribute("data-menu"));
+  s.save = await page.evaluate(() => document.querySelector("canvas").getAttribute("data-save"));
+  s.error = s.error || (await page.evaluate(() => document.getElementById("error")?.textContent || null));
+  return { ...s, reloads: Math.max(0, navigations - 1), wall_ms: wall, ...served, ...early, models_ms, save_ms, alive_after_save, pak, missing, cache_wrong, errors: logs.slice(0, 5) };
 }
 
 async function play() {
@@ -250,7 +283,21 @@ async function play() {
   const page = await ctx.newPage();
   const cold = await playVisit(page);
   await page.close();
-  const r = { case: "play", ok: cold.isolated && cold.sab && !cold.error && Number.isFinite(cold.first_frame_ms), mbps: mbps || null, encoding: root ? encoding : null, cold };
+  const r = {
+    case: "play",
+    ok:
+      cold.isolated &&
+      cold.sab &&
+      !cold.error &&
+      cold.errors.length === 0 &&
+      cold.menu === "title" &&
+      Number.isFinite(cold.first_frame_ms) &&
+      Number.isFinite(cold.save_ms) &&
+      cold.alive_after_save,
+    mbps: mbps || null,
+    encoding: root ? encoding : null,
+    cold,
+  };
   // Every file came, and by range exactly when the host answers ranges.
   r.ok &&= cold.missing.length === 0 && cold.pak.whole + cold.pak.ranges > 0;
   if (root) r.ok &&= (sendHeaders ? cold.pak.ranges : cold.pak.whole) === 0;
@@ -259,7 +306,7 @@ async function play() {
   if (repeat) {
     const warm = await ctx.newPage();
     r.warm = await playVisit(warm);
-    r.ok &&= r.warm.isolated && r.warm.reloads === 0;
+    r.ok &&= r.warm.isolated && r.warm.reloads === 0 && r.warm.errors.length === 0 && r.warm.menu === "title" && r.warm.alive_after_save;
   }
   await ctx.close();
   return r;

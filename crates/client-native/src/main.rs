@@ -223,6 +223,10 @@ struct Args {
     /// of the look.
     #[arg(long)]
     dressing_strays: bool,
+    /// With `--dressing-capture`: the ground cover (cliffs, scree, stumps,
+    /// fallen trees, rock clusters) before and after instead of the look.
+    #[arg(long)]
+    dressing_cover: bool,
     /// Capture each of the open world's landmarks by day and night and an
     /// orbit of each headless into this folder, then exit (FATE-128).
     #[arg(long, value_name = "DIR")]
@@ -1727,7 +1731,7 @@ fn main() -> Result<()> {
         return decals_capture::run(dir, args.frames.unwrap_or(60));
     }
     if let Some(dir) = &args.dressing_capture {
-        return dressing_capture::run(dir, args.dressing_strays);
+        return dressing_capture::run(dir, args.dressing_strays, args.dressing_cover);
     }
     if let Some(dir) = &args.landmark_capture {
         return world_capture::run_landmarks(dir);
