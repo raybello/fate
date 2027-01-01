@@ -287,7 +287,7 @@ thinner the cloud is that way, which lights it: bright on the side facing
 the sun, grey in its body, with a silver edge where thin cloud lies in front
 of the sun. At night the moon lights it instead, dimmer and bluer. The layer
 fades into the horizon colour with distance and covers the sun, the moon and
-the stars. Cover comes from `data/sky.ron` in the open world (the weather
+the stars. Cover comes from `SkyParams::BUILTIN.cover` in the open world (the weather
 state's once it lands, `Renderer::set_cloud_cover`); missions keep a clear
 sky.
 
@@ -316,7 +316,7 @@ the sun rises.
 direction, so its phase follows the angle between them, with a little dark
 noise for the maria.
 
-### Parameters (`data/sky.ron`)
+### Parameters (`fate_render::sky::SkyParams::BUILTIN`)
 
 | Field | Value | Meaning |
 | --- | --- | --- |
@@ -360,7 +360,9 @@ above stand in for the 0.3 ms web budget on the same M1 Pro):
 | World sandbox, night | 9.2 → 9.3 ms | 12.8 → 12.9 ms | 16.7 → 16.7 ms | 0 → 0 |
 | Brawl | 4.3 → 4.3 ms | 6.0 → 5.8 ms | 16.7 → 16.7 ms | 0 → 0 |
 
-The wasm stays at 7.04 MB gzip (of 7.2).
+The sky adds no table parse to the web build (its tuning is a Rust const,
+like the wind's), so the wasm grows only by the sky code; CI's size check
+reports it against the 7.2 MB budget.
 
 ### Capturing
 

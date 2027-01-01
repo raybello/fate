@@ -1,67 +1,56 @@
 //! The sky (FATE-128): a drifting 2.5D cloud layer lit by the sun and the
 //! moon (a layer `base_m` above the camera), with drifting cloud shadows on the ground (`cloud_shadow` in
 //! `common.wgsl`, which the volumetric pass can read for shafts), stars at
-//! night and the moon's phase (`sky.wgsl`). Tuned in `data/sky.ron`; the
+//! night and the moon's phase (`sky.wgsl`). Tuned in [`SkyParams::BUILTIN`]; the
 //! weather sets the cover ([`crate::Renderer::set_cloud_cover`]). The sky's
 //! colours stay the lighting's. Cosmetic only.
 
 use glam::Vec2;
-use serde::Deserialize;
 
-/// The whole of `data/sky.ron`.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
+/// How the sky looks (docs/design/world-motion.md, Sky). The tuning is a
+/// Rust constant, not a `data/*.ron` file, for the same reason as
+/// [`crate::wind::WindParams`]: a parsed table costs the web build its
+/// deserialiser, and the web client sits at its size budget.
+#[derive(Clone, Debug, PartialEq)]
 pub struct SkyParams {
-    /// File format version.
-    pub version: u32,
-    /// Cloud cover until the weather sets it, 0..1.
+    /// How much of the open world's sky the clouds cover until the weather
+    /// sets it, 0 (clear) to 1 (overcast). Missions keep a clear sky.
     pub cover: f32,
-    /// Cloud layer height above the camera's ground, m.
+    /// The cloud layer's height above the camera's ground, m.
     pub base_m: f32,
-    /// Largest cloud feature, m.
+    /// The size of the largest cloud features, m.
     pub scale_m: f32,
-    /// Clouds drift along the wind at its speed times this.
+    /// Clouds drift along the wind at its speed times this (the wind aloft
+    /// is faster than at the ground).
     pub drift: f32,
-    /// Opacity of the thickest cloud.
+    /// Opacity of the thickest cloud, 0..1.
     pub opacity: f32,
-    /// Sunlight a thick cloud blocks on the ground, 0..1.
+    /// How much of the sunlight a thick cloud blocks on the ground, 0..1
+    /// (the volumetric pass can read the same `cloud_shadow` for shafts
+    /// through the gaps).
     pub shadow: f32,
     /// Star brightness on a clear night.
     pub stars: f32,
-    /// Share of sky cells with a star.
+    /// The share of sky cells that hold a star, 0..1.
     pub density: f32,
 }
 
-/// `data/sky.ron`, compiled in.
-pub const SKY_RON: &str = include_str!("../../../data/sky.ron");
-
 impl SkyParams {
-    /// Parses and validates a sky file.
-    pub fn parse(src: &str) -> Result<Self, String> {
-        let p: SkyParams = ron::from_str(src).map_err(|e| e.to_string())?;
-        if p.version != 1 {
-            return Err(format!("unsupported version {}", p.version));
-        }
-        for (name, v) in [
-            ("cover", p.cover),
-            ("opacity", p.opacity),
-            ("shadow", p.shadow),
-            ("density", p.density),
-        ] {
-            if !(0.0..=1.0).contains(&v) {
-                return Err(format!("{name} must be in 0..=1"));
-            }
-        }
-        if p.base_m <= 0.0 || p.scale_m <= 0.0 || p.drift < 0.0 || p.stars < 0.0 {
-            return Err("base_m and scale_m must be positive, drift and stars not negative".into());
-        }
-        Ok(p)
-    }
+    /// The tuning.
+    pub const BUILTIN: SkyParams = SkyParams {
+        cover: 0.45,
+        base_m: 1400.0,
+        scale_m: 2400.0,
+        drift: 2.5,
+        opacity: 0.95,
+        shadow: 0.6,
+        stars: 1.0,
+        density: 0.035,
+    };
 
-    /// The compiled-in table.
+    /// The compiled-in table, [`Self::BUILTIN`].
     pub fn builtin() -> &'static SkyParams {
-        static T: std::sync::OnceLock<SkyParams> = std::sync::OnceLock::new();
-        T.get_or_init(|| SkyParams::parse(SKY_RON).expect("data/sky.ron is valid"))
+        &Self::BUILTIN
     }
 }
 
@@ -132,7 +121,7 @@ pub(crate) struct SkyState {
 
 impl Default for SkyState {
     /// No clouds until the game sets a cover: the open world does
-    /// (`data/sky.ron`, then the weather); missions keep their clear sky.
+    /// ([`SkyParams::BUILTIN`], then the weather); missions keep their clear sky.
     fn default() -> Self {
         Self {
             cover: 0.0,
@@ -216,9 +205,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn builtin_parses() {
+    fn builtin_is_valid() {
         let p = SkyParams::builtin();
-        assert!(p.base_m > 0.0);
+        for v in [p.cover, p.opacity, p.shadow, p.density] {
+            assert!((0.0..=1.0).contains(&v));
+        }
+        assert!(p.base_m > 0.0 && p.scale_m > 0.0);
+        assert!(p.drift >= 0.0 && p.stars >= 0.0);
     }
 
     #[test]

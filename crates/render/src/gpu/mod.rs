@@ -1152,7 +1152,7 @@ impl Renderer {
     }
 
     /// Sets the cloud cover (FATE-128 sky), 0 clear to 1 overcast: the open
-    /// world sets `data/sky.ron`'s cover (the weather state's once it
+    /// world sets `SkyParams::BUILTIN`'s cover (the weather state's once it
     /// lands); without a call the sky stays clear. Read when a frame
     /// renders.
     pub fn set_cloud_cover(&mut self, cover: f32) {
