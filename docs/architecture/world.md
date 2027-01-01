@@ -1428,7 +1428,7 @@ Generation and edits use only `+ − × ÷`, `floor` and `sqrt`, all exact in IE
 | `mesher.rs` | `MeshInput`, `surface_nets`, skirts, blend data |
 | `mesh_queue.rs` | `MeshQueue`: meshing jobs on the job pool |
 | `benches/mesh.rs` | the meshing benchmark behind the `[world]` perf budgets |
-| `client-web/src/terrain_view.rs` | the clients' `terrain.*` scenes and `GameTerrainView`: residency, queue, mesh swaps, collider tint |
+| `client/src/terrain_view.rs` | the clients' `terrain.*` scenes and `GameTerrainView`: residency, queue, mesh swaps, collider tint |
 | `colliders.rs` | `ColliderManager`, `SwapMode`, `SwapRecord` |
 | `tuning.rs` | `EditTuning` from `data/terrain_edits.ron` |
 | `game/src/terrain.rs` | the `Terrain` resource and systems: edits, colliders, clumps, replay events |
