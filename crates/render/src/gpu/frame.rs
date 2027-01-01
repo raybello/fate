@@ -571,6 +571,7 @@ impl Renderer {
             press: press.circles,
             press_box: press.bounds,
             press_params: press.params,
+            sky: self.sky.raw(cam.eye.y),
         };
         self.queue
             .write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));

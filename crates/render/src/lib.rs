@@ -35,6 +35,7 @@ pub mod lod;
 pub mod particles;
 pub mod post;
 pub mod press;
+pub mod sky;
 pub mod text;
 pub mod textures;
 pub mod trails;

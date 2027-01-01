@@ -98,6 +98,8 @@ struct Globals {
     press: [[f32; 4]; crate::press::MAX_PRESS],
     press_box: [f32; 4],
     press_params: [f32; 4],
+    /// The sky (FATE-128): [`crate::sky::SkyState::raw`].
+    sky: [[f32; 4]; 3],
 }
 
 #[repr(C)]
@@ -432,6 +434,8 @@ pub struct Renderer {
     wind: crate::wind::WindState,
     /// Foliage pressed by vehicles (FATE-128 motion).
     press: crate::press::PressState,
+    /// The sky's clouds (FATE-128).
+    sky: crate::sky::SkyState,
     stats: RenderStats,
     /// Scene lighting, read every frame.
     pub lighting: Lighting,
@@ -823,6 +827,7 @@ impl Renderer {
             time: 0.0,
             wind: crate::wind::WindState::default(),
             press: crate::press::PressState::default(),
+            sky: crate::sky::SkyState::default(),
             stats: RenderStats::default(),
             lighting: Lighting::default(),
             post: PostConfig::for_preset(cfg.preset, eff.bloom),
@@ -1004,6 +1009,14 @@ impl Renderer {
     pub fn update(&mut self, dt: f32) {
         self.time += dt.max(0.0);
         self.wind.advance(dt);
+        let w = self.wind.wind;
+        self.sky.advance(w.dir(), w.speed_mps, dt);
+    }
+
+    /// Sets the cloud cover (FATE-128 sky), 0 clear to 1 overcast, from the
+    /// weather state; until then `data/sky.ron`'s cover.
+    pub fn set_cloud_cover(&mut self, cover: f32) {
+        self.sky.cover = cover;
     }
 
     /// Sets the wind the foliage moves in (FATE-128 motion), from the

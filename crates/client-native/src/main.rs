@@ -67,6 +67,7 @@ mod postfx_capture;
 mod pumps_capture;
 mod quarry_capture;
 mod replay_viewer;
+mod sky_capture;
 mod structures_capture;
 mod terrain_capture;
 mod tread_capture;
@@ -200,6 +201,10 @@ struct Args {
     /// into this folder, then exit (FATE-128).
     #[arg(long, value_name = "DIR")]
     world_capture: Option<PathBuf>,
+    /// Capture the sky at dawn, noon, dusk and night, the clouds drifting
+    /// (GIF) and their cost headless into this folder, then exit (FATE-128).
+    #[arg(long, value_name = "DIR")]
+    sky_capture: Option<PathBuf>,
     /// Capture the open world's trees and grass in no wind, a breeze and a
     /// gale (GIFs and stills) headless into this folder, then exit
     /// (FATE-128 motion).
@@ -1637,6 +1642,9 @@ fn main() -> Result<()> {
             .and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?)))
             .context("--size must be WIDTHxHEIGHT")?;
         return water_capture::gpu(p, size, args.frames.unwrap_or(60));
+    }
+    if let Some(dir) = &args.sky_capture {
+        return sky_capture::run(dir);
     }
     if let Some(dir) = &args.wind_capture {
         return wind_capture::run(dir);
