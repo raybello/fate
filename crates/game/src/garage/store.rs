@@ -130,6 +130,16 @@ impl Keys {
         self.perks.get(&id).cloned()
     }
 
+    /// The data key of vehicle class `id`, if known.
+    pub fn class_key(&self, id: VehicleClass) -> Option<&str> {
+        self.classes.get(&id).map(String::as_str)
+    }
+
+    /// The data key of item archetype `id`, if known.
+    pub fn archetype_key(&self, id: ArchetypeId) -> Option<&str> {
+        self.archetypes.get(&id).map(String::as_str)
+    }
+
     /// Whether the store knows material `key`.
     pub fn knows_material(&self, key: &str) -> bool {
         self.materials.contains_key(&MaterialId::of(key))
