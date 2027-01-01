@@ -27,8 +27,14 @@ fn kinds(c: &CueConfig) -> String {
         s,
         "\nColours: the theme's `{}` (objective) and `{}` (confirm), glowing at {} × their linear value. \
          A place of radius up to {} m is a parking spot (`Park`), a bigger one an area to reach (`GoTo`). \
-         The camp's stations show within {} m when no objective is in hand.",
-        c.objective_color, c.confirm_color, c.glow, c.park_max_radius_m, c.station_range_m
+         The camp's stations show within {} m when no objective is in hand, \
+         and the nearest world cache not yet emptied within {} m (`Loot`).",
+        c.objective_color,
+        c.confirm_color,
+        c.glow,
+        c.park_max_radius_m,
+        c.station_range_m,
+        c.loot_range_m
     );
     s
 }
