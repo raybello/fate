@@ -179,8 +179,86 @@ branch. Brawl is still under 14 ms at p99.
 | night | 16.7 ms | 16.7 ms | 7.7 ms | 8, all in the first 46 frames |
 | brawl | 16.7 ms | 16.7 ms | 7.0 ms | 4, all in the first 6 frames |
 
+## 5c: the Brawl yard's shadow casters
+
+The target was Brawl back under 11 ms GPU p99 with no visible shadow loss. The yard's own props
+set its shadow triangles. There are about 38 containers at 3,600 to 11,200 triangles, and shell
+stacks, fence sheets and the large pile carry 2,000 to 6,000 each at LOD 1 and 2. They cast at the
+view's LOD into every cascade. The far cascade's refresh (290 k caster and 495 k terrain
+triangles, half of it on two frames in four) set the shadow pass's p99.
+
+Two changes, both in `data/graphics.ron`:
+
+- **The far refresh takes four frames, not two** (`shadow_far_parts: 4`; `cascades::far_step`
+  and `FarPart::Slice`, unit-tested). The next far map is drawn a quarter of its casters a frame
+  over all four frames of `shadow_far_every`, so no frame draws more than a quarter. The map is
+  sampled from the frame its last quarter lands, as before. In Brawl the view outran the map 11
+  times in 1,800 frames, and each of those frames drew it whole.
+- **Shadow casters draw the coarsest LOD level within one texel** (`shadow_lod_texels: 1.0`;
+  `lod::shadow_level`, unit-tested). Each level's deviation from the full mesh is measured when
+  the level is built. A shadow map cannot show a difference smaller than its texel, so a caster
+  takes the coarsest level whose deviation, at the instance's scale, is at most one texel of its
+  cascade. It is never finer than the view's level and never a structure's far version. The
+  first two cascades' texels are 1.3 and 3.5 cm, so this mostly helps the far cascade.
+
+Measured on `main` at `0945547`, after PR 360's rocks and post stack, against the same commit
+with these changes. M1, Metal, 1080p Medium, three runs of each alternated (5,400 frames per
+scene), load average about 2:
+
+| Scene | GPU p50 | GPU p90 | GPU p99 | Max | Shadow triangles | Shadow pass p50 / p99 |
+| --- | --- | --- | --- | --- | --- | --- |
+| brawl, main | 8.75 ms | 10.70 ms | 11.97 ms | 15.5 ms | 0.43 M | 1.37 / 2.80 ms |
+| **brawl, 5c** | 8.96 ms | **10.48 ms** | **11.82 ms** | 13.7 ms | 0.66 M | 1.71 / **2.02 ms** |
+| sandbox noon, main | 8.18 ms | 9.73 ms | 11.53 ms | 13.2 ms | 0.26 M | 0.87 / 2.38 ms |
+| **sandbox noon, 5c** | 8.17 ms | **9.66 ms** | **11.39 ms** | 12.6 ms | 0.49 M | 1.37 / **1.71 ms** |
+| sandbox night, main | 7.30 ms | 8.82 ms | 10.36 ms | 18.1 ms | 0 | (no sun) |
+| sandbox night, 5c | 7.29 ms | 8.90 ms | 10.30 ms | 43.4 ms | 0 | (no sun) |
+
+The shadow pass's p99 falls by 0.7 to 0.8 ms. The frame's p99 falls by only about 0.15 ms
+(0.3 ms on `d8cb165`, before PR 360), and Brawl's p50 rises 0.2 ms, because every frame now
+draws a quarter. The median shadow triangle count rises for the same reason. Brawl stays above
+11 ms.
+
+**Why the casters cannot reach 11 ms.** Switching one thing off at a time on Brawl (`d8cb165`,
+two runs each, p50 / p99):
+
+| Switched off | GPU p50 | GPU p99 |
+| --- | --- | --- |
+| nothing | 8.6 ms | 12.0 to 12.2 ms |
+| all sun shadows (no passes, no sampling) | 7.6 ms | 10.2 ms |
+| every shadow draw (the passes clear, the scene samples) | 8.8 ms | 11.3 ms |
+| the scene's shadow sampling (the passes draw) | 8.1 ms | 11.4 ms |
+| the far cascade | 8.8 ms | 11.7 ms |
+| casters in the shadow passes (terrain stays) | 8.7 ms | 11.5 ms |
+| terrain in the shadow passes (casters stay) | 8.7 ms | 11.45 ms |
+| bloom | 8.7 ms | 11.8 ms (11.9 alongside) |
+
+Not drawing a single cascade at all moves the frame by 0.1 to 0.4 ms. The scene pass takes up
+the time, because the M1 overlaps the passes and the frame is bound by the GPU's total work.
+Dropping every shadow draw (casters and terrain) gains at most 0.8 ms at p99, short of the
+1.0 ms needed, and even with no sun shadows at all Brawl's p99 is 10.2 ms. About half of the
+shadows' whole cost is the scene's sampling, not the casters.
+These made no measurable difference:
+- one compare tap instead of four in the outer cascades;
+- 16-bit shadow depth;
+- skipping the lookup on faces turned from the sun;
+- no fragment stage in the shadow pass.
+
+Bloom is not the cost: switching it off moves p99 by about 0.1 ms.
+
+No visible shadow loss. The same frames from `main` and 5c, tick 901 of the sandbox and 1,501
+of Brawl: 0.02 to 0.16 % of the pixels differ by more than 8 levels in 255, against 0.01 to
+0.03 % between two runs of `main`. The changed pixels are the leaf dapple of trees 30 to 60 m
+away and a Brawl barrier's self-shadow speckle, which is there on `main` too (main on the left,
+5c on the right, twice size):
+
+![A tree shadow, main and 5c](../assets/img/fate-128-noon/shadow-lod-tree.jpg)
+![A Brawl barrier's self-shadow, main and 5c](../assets/img/fate-128-noon/shadow-lod-barrier.jpg)
+![Brawl at tick 1,501: the pixels that differ from main by more than 8 levels, in red](../assets/img/fate-128-noon/shadow-lod-diff-brawl.jpg)
+
 ## What is next
 
-- **Bloom**: a dozen passes at 1080p, worth one merged downsample.
-- **Brawl**: its 0.43 M shadow triangles are now more than the sandbox's; the small-caster cull
-  and the far cascade cache may be worth checking on the yard.
+- **Bloom**: a dozen passes at 1080p, worth one merged downsample (the post stack's lane).
+- **Brawl's last ms is in the scene**: 0.72 M triangles in view, with the yard props at
+  3,600 to 14,000 triangles each (containers, piles, shell stacks). The yard's asset budgets and
+  LOD chains, or cheaper shadow sampling in the terrain shader, are the levers left.
