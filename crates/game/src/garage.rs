@@ -550,11 +550,11 @@ pub fn rebuild(
         .get::<crate::possess::Possessable>(old_entity)
         .is_some();
     let at = at.unwrap_or_else(|| iso_mul(&frame_world, &iso_inv(&frame_vs)));
-    // Assemble and spawn the replacement before tearing down the old vehicle,
-    // so a failed assembly (such as a missing sim model) leaves the existing
-    // vehicle and `Vehicles` entry intact instead of despawning its parts and
-    // leaving stale entity ids behind.
-    let new_entity = crate::vehicle::spawn_vehicle_in(world, def, lib, at)
+    // Validate the replacement before tearing down the old vehicle so a failed
+    // assembly (such as a missing sim model) leaves the existing vehicle and
+    // `Vehicles` entry intact, while still removing old bodies/entities before
+    // spawning new ones so physics handle order stays bit-identical.
+    crate::vehicle::validate_vehicle(def, lib, at)
         .map_err(|e| CraftError::Incompatible(e.to_string()))?;
     {
         let mut p = world.resource_mut::<Physics>();
@@ -570,6 +570,8 @@ pub fn rebuild(
         }
     }
     world.despawn(old_entity);
+    let new_entity = crate::vehicle::spawn_vehicle_in(world, def, lib, at)
+        .map_err(|e| CraftError::Incompatible(e.to_string()))?;
     let (new_root, new_wheels) = {
         let mut vehicles = world.resource_mut::<Vehicles>();
         // spawn_vehicle appended the new vehicle; put it in the old one's place.
