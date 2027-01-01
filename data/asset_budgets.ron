@@ -37,4 +37,21 @@
         min_base_albedo: 0.18,
         max_albedo_lift: 2.5,
     ),
+    // FATE-128 5d: the Brawl yard's props, each with a budget of its own
+    // under the prop class's. Over it, `mesh-opt` simplifies the full mesh
+    // with the LOD simplifier, never farther than `error_m` from the
+    // imported one: 12 mm is a pixel at 11 m (1080 pixels, 60 degrees).
+    // Each budget is what that distance allows, rounded up; the scrap piles'
+    // triangles are real shape and barely move.
+    models: {
+        "yard_barrier": (max_triangles: 2700, error_m: 0.012),
+        "yard_container": (max_triangles: 9400, error_m: 0.012),
+        "yard_fence_sheet": (max_triangles: 5700, error_m: 0.012),
+        "yard_gantry": (max_triangles: 7300, error_m: 0.012),
+        "yard_pile_large": (max_triangles: 13900, error_m: 0.012),
+        "yard_pile_medium": (max_triangles: 9900, error_m: 0.012),
+        "yard_pile_small": (max_triangles: 5700, error_m: 0.012),
+        "yard_shell_single": (max_triangles: 4800, error_m: 0.012),
+        "yard_shell_stack2": (max_triangles: 8600, error_m: 0.012),
+    },
 )

@@ -89,6 +89,27 @@ pub struct PostEffectId(pub u32);
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct PartGroupId(pub u32);
 
+/// Handle to a GPU-retained group of static lit instances (foliage, scatter,
+/// roadside props, landmark parts), culled and LOD-selected on the GPU.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub struct InstanceGroupId(pub u32);
+
+/// One static lit instance for [`Renderer::upload_instance_group`].
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct StaticInstance {
+    /// Mesh handle (must be a lit mesh from [`Renderer::upload_mesh`] or
+    /// [`Renderer::upload_mesh_double_sided`]).
+    pub mesh: MeshId,
+    /// Material handle.
+    pub material: MaterialId,
+    /// World/local transform.
+    pub transform: Mat4,
+    /// Wind sway amplitude in metres at 10 m height (`0.0` = rigid).
+    pub sway_m: f32,
+    /// Per-instance linear RGB albedo multiplier (`[1.0; 3]` for untinted).
+    pub tint: [f32; 3],
+}
+
 /// A metallic/roughness material.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct MaterialDesc {
@@ -370,6 +391,8 @@ pub struct Frame {
     /// Per part group: root, part transforms, and each part's dent slot + 1
     /// (0 = none; may be shorter than the parts).
     groups: Vec<GroupDraw>,
+    /// Retained GPU static instance groups active this frame.
+    instance_groups: Vec<InstanceGroupId>,
     /// Dent slots for this frame: each 8 dents of world position and depth.
     dents: Vec<[[f32; 4]; DENT_SLOTS]>,
     rects: Vec<RectRaw>,
@@ -396,6 +419,7 @@ impl Frame {
             terrain: Vec::new(),
             water: Vec::new(),
             groups: Vec::new(),
+            instance_groups: Vec::new(),
             dents: Vec::new(),
             rects: Vec::new(),
             materials,
@@ -547,6 +571,16 @@ impl Frame {
         for t in transforms {
             self.draw(mesh, material, *t);
         }
+    }
+
+    /// Activates a GPU-retained static instance group for this frame.
+    ///
+    /// On GPU-culled backends (Metal, Vulkan, DX12, WebGPU), the instances
+    /// remain resident in GPU memory with zero per-frame CPU upload or culling.
+    /// On WebGL2 (or when GPU culling is disabled), the renderer falls back to
+    /// CPU culling transparently.
+    pub fn draw_instance_group(&mut self, id: InstanceGroupId) {
+        self.instance_groups.push(id);
     }
 
     /// Draws a terrain chunk mesh (from [`Renderer::upload_terrain_mesh`]).
@@ -846,5 +880,265 @@ mod shader_tests {
                     let c = textureSampleLevel(src, samp, uv, 0.0);\n\
                     return vec4<f32>(vec3<f32>(1.0) - c.rgb, 1.0) * post.p[0].x;\n}";
         check("post", &crate::gpu::post_source(user));
+    }
+
+    #[test]
+    fn gpu_cull_compute_shader_validates() {
+        for (label, src, entry) in [
+            ("cull.wgsl", crate::gpu::CULL_SHADER, "cs_cull"),
+            (
+                "hiz.wgsl",
+                crate::gpu::HIZ_1X_SHADER,
+                "cs_hiz_from_depth_1x",
+            ),
+            (
+                "hiz_ms.wgsl",
+                crate::gpu::HIZ_MS_SHADER,
+                "cs_hiz_from_depth_ms",
+            ),
+            ("hiz_down.wgsl", crate::gpu::HIZ_DOWN_SHADER, "cs_hiz_down"),
+        ] {
+            let module = naga::front::wgsl::parse_str(src)
+                .unwrap_or_else(|e| panic!("{label}: {}", e.emit_to_string(src)));
+            naga::valid::Validator::new(
+                naga::valid::ValidationFlags::all(),
+                naga::valid::Capabilities::empty(),
+            )
+            .validate(&module)
+            .unwrap_or_else(|e| panic!("{label} validation: {e:?}"));
+            assert!(
+                module
+                    .entry_points
+                    .iter()
+                    .any(|ep| ep.name == entry && ep.stage == naga::ShaderStage::Compute),
+                "{label} missing compute entry point {entry}"
+            );
+        }
+    }
+
+    #[test]
+    fn gpu_hiz_occlusion_matches_cpu_headless() {
+        let cfg = crate::RenderConfig::new(256, 256);
+        let Ok(mut r) = pollster::block_on(crate::Renderer::headless(cfg)) else {
+            return;
+        };
+        if !r.gpu_culling() {
+            return;
+        }
+        let wall_mesh = r.upload_mesh(&crate::MeshData::cuboid(crate::Vec3::new(10.0, 10.0, 0.5)));
+        let cube = r.upload_mesh(&crate::MeshData::cuboid(crate::Vec3::ONE));
+        let wall_mat = r.upload_material(&crate::MaterialDesc::solid([0.3, 0.35, 0.4]));
+        let hidden_mat = r.upload_material(&crate::MaterialDesc::solid([0.95, 0.1, 0.1]));
+        let front_mat = r.upload_material(&crate::MaterialDesc::solid([0.1, 0.9, 0.2]));
+        let cam = crate::Camera::look_at(
+            crate::Vec3::new(0.0, 0.0, 10.0),
+            crate::Vec3::new(0.0, 0.0, 0.0),
+        );
+        let group = r.upload_instance_group(&[
+            // Large occluder wall in front of the hidden cubes.
+            crate::StaticInstance {
+                mesh: wall_mesh,
+                material: wall_mat,
+                transform: crate::Mat4::from_translation(crate::Vec3::new(0.0, 0.0, 2.0)),
+                sway_m: 0.0,
+                tint: [1.0; 3],
+            },
+            // Completely hidden behind the wall.
+            crate::StaticInstance {
+                mesh: cube,
+                material: hidden_mat,
+                transform: crate::Mat4::from_translation(crate::Vec3::new(0.0, 0.0, -5.0)),
+                sway_m: 0.0,
+                tint: [1.0; 3],
+            },
+            // Visible in front of the wall.
+            crate::StaticInstance {
+                mesh: cube,
+                material: front_mat,
+                transform: crate::Mat4::from_translation(crate::Vec3::new(0.0, 0.0, 5.0)),
+                sway_m: 0.0,
+                tint: [1.0; 3],
+            },
+        ]);
+
+        let render_frame = |r: &mut crate::Renderer| {
+            let mut f = r.begin_frame(&cam);
+            f.draw_instance_group(group);
+            r.capture(f)
+        };
+
+        r.set_gpu_culling(false);
+        let img_cpu = render_frame(&mut r);
+
+        // Render two frames with GPU + Hi-Z enabled: frame 1 builds Hi-Z,
+        // frame 2 occlusion-culls using frame 1's depth pyramid.
+        r.set_gpu_culling(true);
+        r.set_hiz_culling(true);
+        let _frame1 = render_frame(&mut r);
+        let img_hiz = render_frame(&mut r);
+
+        let max_diff = img_cpu
+            .rgba
+            .iter()
+            .zip(&img_hiz.rgba)
+            .map(|(&a, &b)| a.abs_diff(b))
+            .max()
+            .unwrap_or(0);
+        assert!(
+            max_diff <= 2,
+            "Hi-Z occlusion render diverged from CPU (max channel diff = {max_diff})"
+        );
+    }
+
+    #[test]
+    fn gpu_cull_matches_cpu_cull_headless() {
+        let cfg = crate::RenderConfig::new(128, 128);
+        let Ok(mut r) = pollster::block_on(crate::Renderer::headless(cfg)) else {
+            return;
+        };
+        if !r.gpu_culling() {
+            return;
+        }
+        let cube = r.upload_mesh(&crate::MeshData::cuboid(crate::Vec3::ONE));
+        let red = r.upload_material(&crate::MaterialDesc::solid([0.9, 0.2, 0.15]));
+        let green = r.upload_material(&crate::MaterialDesc::solid([0.2, 0.8, 0.25]));
+        let cam = crate::Camera::look_at(
+            crate::Vec3::new(0.0, 2.0, 8.0),
+            crate::Vec3::new(0.0, 0.0, 0.0),
+        );
+        // Upload static group with some visible and some behind-camera instances.
+        let group = r.upload_instance_group(&[
+            crate::StaticInstance {
+                mesh: cube,
+                material: green,
+                transform: crate::Mat4::from_translation(crate::Vec3::new(-1.5, 0.0, 0.0)),
+                sway_m: 0.0,
+                tint: [1.0; 3],
+            },
+            crate::StaticInstance {
+                mesh: cube,
+                material: green,
+                transform: crate::Mat4::from_translation(crate::Vec3::new(0.0, 0.0, 50.0)),
+                sway_m: 0.0,
+                tint: [1.0; 3],
+            },
+        ]);
+
+        let render = |r: &mut crate::Renderer, gpu: bool| {
+            r.set_gpu_culling(gpu);
+            let mut f = r.begin_frame(&cam);
+            f.draw(
+                cube,
+                red,
+                crate::Mat4::from_translation(crate::Vec3::new(1.5, 0.0, 0.0)),
+            );
+            f.draw_instance_group(group);
+            r.capture(f)
+        };
+
+        let img_cpu = render(&mut r, false);
+        let img_gpu = render(&mut r, true);
+        assert_eq!(img_cpu.rgba.len(), img_gpu.rgba.len());
+        let max_diff = img_cpu
+            .rgba
+            .iter()
+            .zip(&img_gpu.rgba)
+            .map(|(&a, &b)| a.abs_diff(b))
+            .max()
+            .unwrap_or(0);
+        assert!(
+            max_diff <= 2,
+            "GPU culling output diverged from CPU culling (max channel diff = {max_diff})"
+        );
+    }
+
+    #[test]
+    fn gpu_hiz_fast_90deg_turn_culls_nothing_visible() {
+        let cfg = crate::RenderConfig::new(256, 256);
+        let Ok(mut r) = pollster::block_on(crate::Renderer::headless(cfg)) else {
+            return;
+        };
+        if !r.gpu_culling() {
+            return;
+        }
+        // Disable temporal post-processing (auto-exposure / volumetric history)
+        // so Frame 1's dark wall does not shift Frame 2's exposure relative to
+        // the single-frame CPU reference.
+        r.post_mut().enabled = false;
+        let wall_mesh = r.upload_mesh(&crate::MeshData::cuboid(crate::Vec3::new(16.0, 12.0, 0.5)));
+        let cube = r.upload_mesh(&crate::MeshData::cuboid(crate::Vec3::splat(1.2)));
+        let wall_mat = r.upload_material(&crate::MaterialDesc::solid([0.3, 0.35, 0.4]));
+        let bright_mat = r.upload_material(&crate::MaterialDesc::solid([0.95, 0.2, 0.15]));
+        let green_mat = r.upload_material(&crate::MaterialDesc::solid([0.15, 0.9, 0.25]));
+
+        // Frame 1 looks along -Z straight at a close full-screen occluder wall
+        // (fills Hi-Z with near depth). Frame 2 snaps 90 degrees to look along +X
+        // at a grid of clearly visible cubes that were outside Frame 1's view.
+        let mut instances = vec![crate::StaticInstance {
+            mesh: wall_mesh,
+            material: wall_mat,
+            transform: crate::Mat4::from_translation(crate::Vec3::new(0.0, 0.0, -3.0)),
+            sway_m: 0.0,
+            tint: [1.0; 3],
+        }];
+        for iy in -2..=2 {
+            for iz in -3..=3 {
+                instances.push(crate::StaticInstance {
+                    mesh: cube,
+                    material: if (iy + iz) % 2 == 0 {
+                        bright_mat
+                    } else {
+                        green_mat
+                    },
+                    transform: crate::Mat4::from_translation(crate::Vec3::new(
+                        12.0,
+                        iy as f32 * 3.0,
+                        iz as f32 * 3.0,
+                    )),
+                    sway_m: 0.0,
+                    tint: [1.0; 3],
+                });
+            }
+        }
+        let group = r.upload_instance_group(&instances);
+
+        let cam_frame1 = crate::Camera::look_at(
+            crate::Vec3::new(0.0, 0.0, 0.0),
+            crate::Vec3::new(0.0, 0.0, -10.0),
+        );
+        let cam_frame2 = crate::Camera::look_at(
+            crate::Vec3::new(0.0, 0.0, 0.0),
+            crate::Vec3::new(10.0, 0.0, 0.0),
+        );
+
+        // Reference: Frame 2 rendered with CPU culling.
+        r.set_gpu_culling(false);
+        let mut f_ref = r.begin_frame(&cam_frame2);
+        f_ref.draw_instance_group(group);
+        let img_cpu = r.capture(f_ref);
+
+        // Test: Frame 1 populates Hi-Z looking at the close wall (-Z),
+        // then Frame 2 snaps 90 degrees (+X) in one frame with Hi-Z enabled.
+        r.set_gpu_culling(true);
+        r.set_hiz_culling(true);
+        let mut f1 = r.begin_frame(&cam_frame1);
+        f1.draw_instance_group(group);
+        let _ = r.capture(f1);
+
+        let mut f2 = r.begin_frame(&cam_frame2);
+        f2.draw_instance_group(group);
+        let img_hiz = r.capture(f2);
+
+        let max_diff = img_cpu
+            .rgba
+            .iter()
+            .zip(&img_hiz.rgba)
+            .map(|(&a, &b)| a.abs_diff(b))
+            .max()
+            .unwrap_or(0);
+        assert!(
+            max_diff <= 2,
+            "90-degree 1-frame camera turn dropped visible geometry under Hi-Z (max channel diff = {max_diff})"
+        );
     }
 }

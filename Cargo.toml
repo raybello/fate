@@ -187,7 +187,7 @@ opt-level = "z"
 # budget at opt-level 3). The simulation and renderer stay at the profile
 # default.
 [profile.wasm-release.package.fate-client-web]
-opt-level = "s"
+opt-level = "z"
 
 # The shared client (FATE-157): the code `fate-client-web` compiled as its own
 # `demo` module until it moved here, so the same size-over-speed setting.
@@ -206,6 +206,15 @@ opt-level = "z"
 # opt-level 3: "z" on them saved 2.7 KB gzip and made start-up slower.
 
 [profile.wasm-release.package.naga]
+opt-level = "z"
+
+[profile.wasm-release.package.naga-types]
+opt-level = "z"
+
+[profile.wasm-release.package.wgpu-naga-bridge]
+opt-level = "z"
+
+[profile.wasm-release.package.codespan-reporting]
 opt-level = "z"
 
 [profile.wasm-release.package.gltf]
@@ -327,17 +336,33 @@ opt-level = "z"
 [profile.wasm-release.package.kurbo]
 opt-level = "z"
 
-# UI layout, widgets and accessibility tree, plus load-only asset pack reading
-# and trace formatting: size over speed in the web build so post-processing and
-# photo mode stay under the 7.2 MB gzip budget without touching simulation or
-# renderer optimisation levels.
+# UI layout, widgets and accessibility tree, plus load-only asset pack reading,
+# shader translation support, JS interop glue, network codecs and trace
+# formatting: size over speed in the web build so post-processing, photo mode
+# and GPU culling stay under the 7.2 MB gzip budget without touching simulation
+# or renderer optimisation levels.
 [profile.wasm-release.package.fate-ui]
-opt-level = "s"
+opt-level = "z"
 
 [profile.wasm-release.package.egui]
 opt-level = "z"
 
 [profile.wasm-release.package.epaint]
+opt-level = "z"
+
+[profile.wasm-release.package.emath]
+opt-level = "z"
+
+[profile.wasm-release.package.ecolor]
+opt-level = "z"
+
+[profile.wasm-release.package.font-types]
+opt-level = "z"
+
+[profile.wasm-release.package.peniko]
+opt-level = "z"
+
+[profile.wasm-release.package.color]
 opt-level = "z"
 
 [profile.wasm-release.package.accesskit]
@@ -347,6 +372,33 @@ opt-level = "z"
 opt-level = "z"
 
 [profile.wasm-release.package.tracing-subscriber]
+opt-level = "z"
+
+[profile.wasm-release.package.tracing-core]
+opt-level = "z"
+
+[profile.wasm-release.package.tracing-wasm]
+opt-level = "z"
+
+[profile.wasm-release.package.sharded-slab]
+opt-level = "z"
+
+[profile.wasm-release.package.bincode]
+opt-level = "z"
+
+[profile.wasm-release.package.fate-net]
+opt-level = "z"
+
+[profile.wasm-release.package.web-sys]
+opt-level = "z"
+
+[profile.wasm-release.package.js-sys]
+opt-level = "z"
+
+[profile.wasm-release.package.wasm-bindgen]
+opt-level = "z"
+
+[profile.wasm-release.package.wasm-bindgen-futures]
 opt-level = "z"
 
 # rapier3d 0.36.1, vendored with one patch (FATE-131 round 2b, ADR 0005
