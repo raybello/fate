@@ -5,7 +5,7 @@
 use fate_core::TICK_HZ;
 use fate_net::activity::{ActivityPhase, ActivityState};
 use fate_ui::activity::{
-    ActivityHud, BoardRow, KillLine, MatchPhase, RoleLine, TeamLine, WaveLine,
+    ActivityHud, BoardRow, KillLine, MatchPhase, RoleLine, TeamLine, WaveLine, ZoneState,
 };
 
 /// A player's name on the HUD. The record carries slots only, so a slot
@@ -102,6 +102,20 @@ pub fn activity_hud(
         }
         _ => None,
     };
+    let brawl = def.as_ref().and_then(|d| d.brawl.as_ref());
+    let over = result.is_some();
+    // What each player's contribution earns, by the activity's loot table.
+    // The store rolls the drops themselves from the match report.
+    let results = def.as_ref().and_then(|d| d.results.as_ref());
+    let earns = results.filter(|_| over).and_then(|r| {
+        let library = fate_game::meta_bridge::solo_library();
+        Some((r, library.table(&r.loot)?.file.drops.clone()))
+    });
+    let drops = |p: &fate_net::activity::PlayerLine| {
+        let (r, d) = earns.as_ref().filter(|_| p.connected)?;
+        let c = (p.contribution.max(0) as f32 * r.contribution_per_point).round() as u32;
+        Some(d.count(c))
+    };
     ActivityHud {
         title,
         phase: match state.phase {
@@ -131,7 +145,35 @@ pub fn activity_hud(
             alive: w.alive,
             enemy: enemy.into(),
         }),
-        my_score: (!roles.is_empty())
+        zone: brawl.and_then(|b| b.hold).map(|zone| {
+            match (state.field("hold_team"), state.field("hold_at")) {
+                _ if state.field("hold_contested").is_some() => ZoneState::Contested,
+                (Some(team), Some(at)) => {
+                    let next_in_s = secs(at.max(0) as u32);
+                    ZoneState::Held {
+                        mine: my_team.is_some_and(|t| i32::from(t) == team),
+                        next_in_s,
+                        done: 1.0 - next_in_s / zone.hold_s,
+                    }
+                }
+                _ => ZoneState::Open,
+            }
+        }),
+        scoring: brawl.map_or_else(Vec::new, |b| {
+            let c = &b.contribution;
+            vec![
+                ("Wreck".into(), c.per_kill.to_string()),
+                ("Assist".into(), c.per_assist.to_string()),
+                (format!("{} damage", c.damage_per_point), "1".into()),
+                ("Zone hold".into(), c.per_hold.to_string()),
+            ]
+        }),
+        ended_for_s: def
+            .as_ref()
+            .filter(|_| over)
+            .zip(state.phase_until)
+            .map(|(d, until)| d.results_s - secs(until)),
+        my_score: (!roles.is_empty() || brawl.is_some())
             .then_some(mine.map(|p| p.contribution))
             .flatten(),
         roles,
@@ -157,6 +199,7 @@ pub fn activity_hud(
                 kills: p.kills,
                 deaths: p.deaths,
                 score: p.contribution,
+                drops: drops(p),
                 me: Some(p.slot) == me,
                 connected: p.connected,
             })
@@ -216,6 +259,51 @@ mod tests {
         assert_eq!(names, ["Player 3", "Player 1", "Player 4", "Player 2"]);
         assert!(h.board[1].me);
         assert!(h.roles.is_empty() && h.my_score.is_none() && h.result.is_none());
+    }
+
+    #[test]
+    fn scrapyard_brawl_shows_the_zone_the_weights_and_the_drops() {
+        let mut s = brawl();
+        s.activity = "activity.scrapyard_brawl".into();
+        s.players[0].contribution = 500;
+        s.players[1].contribution = 100;
+        s.players[2].connected = false;
+        let show = |s: &ActivityState| activity_hud(s, Some(0), 1800.0, 0.0, false);
+        let h = show(&s);
+        assert_eq!(h.zone, Some(ZoneState::Open));
+        assert_eq!(h.my_score, Some(500));
+        assert_eq!(h.scoring[0], ("Wreck".to_string(), "30".to_string()));
+        assert_eq!(h.scoring[2], ("150 damage".to_string(), "1".to_string()));
+        assert!(
+            h.board.iter().all(|r| r.drops.is_none()),
+            "not before the end"
+        );
+        s.set_field("hold_team", 1);
+        s.set_field("hold_at", 1800 + 450);
+        let Some(ZoneState::Held {
+            mine,
+            next_in_s,
+            done,
+        }) = show(&s).zone
+        else {
+            panic!("held")
+        };
+        assert!(!mine && next_in_s == 7.5 && (done - 0.5).abs() < 1e-5);
+        s.set_field("hold_contested", 1);
+        assert_eq!(show(&s).zone, Some(ZoneState::Contested));
+        // The end: the banner, then the end screen, with the drops.
+        s.phase = ActivityPhase::Ended;
+        s.winner_team = Some(0);
+        s.phase_until = Some(1800 + 15 * 60);
+        assert!(!show(&s).end_screen());
+        s.phase_until = Some(1800 + 10 * 60);
+        let h = show(&s);
+        assert!(h.end_screen());
+        let of = |n: &str| h.board.iter().find(|r| r.name == n).unwrap().drops;
+        assert_eq!(
+            [of("Player 1"), of("Player 2"), of("Player 3")],
+            [Some(3), Some(1), None]
+        );
     }
 
     #[test]
