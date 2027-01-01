@@ -124,7 +124,8 @@ fn write_index(volumes: &Vec<Volume>, entries: &[Entry]) -> Result<Vec<u8>> {
 /// repo yet:
 ///
 /// - every glb a file under `data/` references (`"assets/….glb"`), so a new
-///   feature's models need no line here (FATE-134);
+///   feature's models need no line here (FATE-134), and the impostor atlas
+///   beside one (`<id>.impostor.ron` and its colour image, FATE-128);
 /// - every UI image marked `stream: true` in `data/icons.ron`;
 /// - the HUD's damage-silhouette masks (FATE-138);
 /// - the meteor strike's baked textures (FATE-37) and every ported effect's
@@ -136,6 +137,32 @@ pub fn streamed(root: &Path) -> Result<(Vec<String>, Vec<String>)> {
     let (mut files, missing): (Vec<_>, Vec<_>) =
         models.into_iter().partition(|p| root.join(p).is_file());
     ensure!(!files.is_empty(), "no models referenced under data/");
+    // A model's impostor atlas beside it (FATE-128 noon perf): the
+    // description and its colour image (the normal atlas is not drawn).
+    let mut impostors = Vec::new();
+    for glb in &files {
+        let Some(stem) = glb.strip_suffix(".glb") else {
+            continue;
+        };
+        let ron = format!("{stem}.impostor.ron");
+        let Ok(text) = std::fs::read_to_string(root.join(&ron)) else {
+            continue;
+        };
+        let colour = text
+            .lines()
+            .map(|l| l.split("//").next().unwrap_or(l).trim())
+            .find_map(|l| {
+                l.strip_prefix("colour:")?
+                    .split('"')
+                    .nth(1)
+                    .map(str::to_owned)
+            })
+            .with_context(|| format!("{ron}: no colour"))?;
+        let dir = stem.rsplit_once('/').map_or("", |(d, _)| d);
+        impostors.push(format!("{dir}/{colour}"));
+        impostors.push(ron);
+    }
+    files.extend(impostors);
 
     let icons = std::fs::read_to_string(root.join("data/icons.ron")).context("data/icons.ron")?;
     let code = icons.lines().map(|l| l.split("//").next().unwrap_or(l));

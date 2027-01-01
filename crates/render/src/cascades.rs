@@ -30,6 +30,21 @@ pub struct Cascade {
     pub far: f32,
     /// World size of one shadow texel, metres.
     pub texel: f32,
+    /// Centre of the bounding sphere of its slice of the view, world.
+    pub centre: Vec3,
+    /// That sphere's radius, metres.
+    pub radius: f32,
+}
+
+impl Cascade {
+    /// Whether the shadow map drawn for `self` still covers `now`'s slice
+    /// of the view (FATE-128 noon perf: the farthest cascade is reused for
+    /// a few frames): the same sphere size and light, and the centre moved
+    /// by under `share` of the radius, so the slice stays inside the drawn
+    /// square but for a sliver at its edge.
+    pub fn covers(&self, now: &Cascade, share: f32) -> bool {
+        self.radius == now.radius && self.centre.distance(now.centre) <= share * self.radius
+    }
 }
 
 /// `n + 1` split depths from `near` to `far` for `n` cascades.
@@ -101,6 +116,8 @@ pub fn fit(
                 view_proj: proj * rot,
                 far: d1,
                 texel,
+                centre,
+                radius,
             }
         })
         .collect()
@@ -154,6 +171,20 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_cascade_covers_small_moves_of_the_view_only() {
+        let sun = Vec3::new(0.4, 0.8, 0.3);
+        let a = Camera::look_at(Vec3::new(0.0, 5.0, 0.0), Vec3::new(0.0, 0.0, -30.0));
+        let far = |c: &Camera| fit(c, 1.5, sun, 150.0, 3, 0.8, 2048)[2];
+        let mut b = a;
+        b.eye.x += 0.5;
+        b.target.x += 0.5;
+        assert!(far(&a).covers(&far(&b), 0.05));
+        // Turned round: the slice is elsewhere.
+        let c = Camera::look_at(a.eye, Vec3::new(30.0, 0.0, 0.0));
+        assert!(!far(&a).covers(&far(&c), 0.05));
     }
 
     #[test]
