@@ -117,6 +117,10 @@ pub(super) fn art_vehicles(r: &mut Renderer, app: &mut App) {
     let mut plans = Vec::new();
     if let Some(vs) = app.world.get_resource::<Vehicles>() {
         for v in &vs.0 {
+            // Skip vehicles whose entity is no longer alive.
+            if app.world.get_entity(v.entity).is_err() {
+                continue;
+            }
             // Already drawn as a group (a garage swap or respawn makes a new
             // vehicle entity, which needs its own).
             if app.world.get::<VehicleGroup>(v.entity).is_some() {
@@ -130,6 +134,7 @@ pub(super) fn art_vehicles(r: &mut Renderer, app: &mut App) {
                 .parts
                 .iter()
                 .zip(&v.parts)
+                .filter(|(_, e)| app.world.get_entity(**e).is_ok())
                 .filter_map(|(p, e)| {
                     let (path, node) = p.visual.clone()?;
                     let own_glb = p.visual_frame != p.pose_vs;
@@ -152,7 +157,11 @@ pub(super) fn art_vehicles(r: &mut Renderer, app: &mut App) {
                 .parts
                 .iter()
                 .zip(&v.parts)
-                .filter(|(p, _)| p.visual.is_none() && !p.kind.collides_attached())
+                .filter(|(p, e)| {
+                    p.visual.is_none()
+                        && !p.kind.collides_attached()
+                        && app.world.get_entity(**e).is_ok()
+                })
                 .map(|(_, e)| *e)
                 .collect();
             // Weapon mounts with no glb node: a modelled base instead of the
@@ -162,8 +171,10 @@ pub(super) fn art_vehicles(r: &mut Renderer, app: &mut App) {
                 .parts
                 .iter()
                 .zip(&v.parts)
-                .filter(|(p, _)| {
-                    p.visual.is_none() && p.kind == fate_sim::vehicle::PartKind::WeaponMount
+                .filter(|(p, e)| {
+                    p.visual.is_none()
+                        && p.kind == fate_sim::vehicle::PartKind::WeaponMount
+                        && app.world.get_entity(**e).is_ok()
                 })
                 .filter_map(|(p, e)| match p.render_shapes.first() {
                     Some((Shape::Cuboid(h), iso)) => Some((*e, *h, *iso)),
@@ -260,17 +271,21 @@ pub(super) fn art_vehicles(r: &mut Renderer, app: &mut App) {
                     group_parts.push((*mesh, data.clone(), mat, vs));
                 }
             }
-            app.world.entity_mut(*e).insert(GroupMember);
+            if let Ok(mut ent) = app.world.get_entity_mut(*e) {
+                ent.insert(GroupMember);
+            }
         }
         for e in &hidden {
-            app.world.entity_mut(*e).insert(HiddenWhileAttached);
+            if let Ok(mut ent) = app.world.get_entity_mut(*e) {
+                ent.insert(HiddenWhileAttached);
+            }
         }
         if let Some(mat) = gunmetal {
             for (e, half, iso) in &mounts {
-                let mesh = r.upload_mesh(&mount_base_mesh(*half));
-                app.world
-                    .entity_mut(*e)
-                    .insert(Visual(vec![(mesh, mat, iso_mat(iso))]));
+                if let Ok(mut ent) = app.world.get_entity_mut(*e) {
+                    let mesh = r.upload_mesh(&mount_base_mesh(*half));
+                    ent.insert(Visual(vec![(mesh, mat, iso_mat(iso))]));
+                }
             }
         }
         if members.is_empty() {
@@ -281,14 +296,16 @@ pub(super) fn art_vehicles(r: &mut Renderer, app: &mut App) {
             .map(|(a, b, c, d)| (*a, b, *c, *d))
             .collect();
         let group = r.register_part_group(&refs);
-        app.world.entity_mut(vehicle).insert(VehicleGroup {
-            group,
-            fade: 0.0,
-            members,
-            frame,
-            frame_inv: iso_mat(&frame_pose).inverse(),
-            turrets,
-        });
+        if let Ok(mut ent) = app.world.get_entity_mut(vehicle) {
+            ent.insert(VehicleGroup {
+                group,
+                fade: 0.0,
+                members,
+                frame,
+                frame_inv: iso_mat(&frame_pose).inverse(),
+                turrets,
+            });
+        }
     }
 }
 
