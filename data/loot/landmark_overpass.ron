@@ -1,0 +1,15 @@
+// Stripping a car crushed under a collapsed overpass (FATE-128 landmark,
+// data/landmarks.ron): one of its charges, 2 picks. Steel and rebar, rubber,
+// wire, now and then an armour panel. Weighted picks only (no fixed lines, no
+// empty picks), so every pick is one drop and the 100k-roll odds check reads
+// it. Solo claims are capped at Uncommon (07a §6). Every number is tunable.
+(
+    version: 1,
+    source: "salvage.landmark.overpass",
+    drops: (base: 2, per_drop: 0, max: 2),
+    entries: [
+        (weight: 55, pool: ["mat.scrap_steel", "mat.rubber"], amount: Some((16, 24))),
+        (weight: 30, pool: ["mat.copper_wire", "mat.polymer"], amount: Some((10, 16))),
+        (weight: 15, pool: ["panel.armour_*", "tire.all_terrain"], rarity: Some(Generic)),
+    ],
+)

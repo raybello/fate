@@ -479,7 +479,12 @@ pub fn run_landmarks(out: &Path) -> Result<()> {
             car,
             heading,
             target: Vec3::new(site.centre.x, ground + 3.0, site.centre.y),
-            from: -heading,
+            // A road-side landmark faces its road: film it from there.
+            from: if k.near_road_m > 0.0 {
+                heading
+            } else {
+                -heading
+            },
             distance: k.radius_m * 2.1,
             pitch: 0.38,
         };
