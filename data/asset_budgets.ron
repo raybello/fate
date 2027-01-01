@@ -31,5 +31,10 @@
         // into the scalar factors the engine reads, its metal at most this
         // (TRELLIS.2 paints metal onto rust, stone and wood).
         max_texture_metallic: 0.15,
+        // ... and a base colour image darker than this mean luminance
+        // (linear light) is lifted to it, by at most max_albedo_lift
+        // (TRELLIS.2 albedos are about half as bright as stone and rust).
+        min_base_albedo: 0.18,
+        max_albedo_lift: 2.5,
     ),
 )

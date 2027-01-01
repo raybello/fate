@@ -61,6 +61,8 @@ pollster = "0.4"
 png = "0.18"
 # JPEG textures in glb models (FATE-52: the GenCraft + TRELLIS.2 pipeline
 # exports JPEG). Pure Rust, so wasm needs no C toolchain.
+# fate-tools only (the import flow's albedo lift, FATE-128): the JPEG encoder.
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
 zune-jpeg = { version = "0.5", default-features = false, features = ["std", "x86", "neon"] }
 # Animated GIF captures of VFX (FATE-105).
 gif = "0.14"
