@@ -1219,7 +1219,7 @@ where $\rho$ is `per_ha`, $A$ the cell's area in hectares (0.1024), $f$ the spec
 **Tests.** `crates/world/tests/foliage.rs`: every instance in 1.2 km follows its rules (biome, dry land, on the ground, clear of roads, its scale range) and all three kinds appear; trees gather into woods (the variance of trees per 128 m block is over three times the mean); a crater at a tree's foot removes it, a shovel beside it and a fill do not. Unit tests: mission worlds have no foliage, and cells are pure. `crates/game/tests/world_sandbox.rs`: the trees and rocks around the pickup have colliders.
 
 ??? warning "Differences from Plane (FATE-128)"
-    - **No impostors yet.** Far trees use their coarsest LOD level (288 to 2,292 triangles) out to the tier's distance, and the frame time holds (above). Billboard impostors would let High draw farther; they are a follow-up if the owner wants the draw distance raised.
+    - **Impostors past the shadow distance.** A tree species with a baked atlas (`<id>.impostor.ron`, every tree today) draws as one camera-facing card past the preset's `impostor_m` (Low 60 m, Medium 150 m, High 220 m), dithered across the switch on the same screen-door pixels as a model LOD switch. See [the noon perf round](../perf/round-5.md#far-trees-as-impostor-cards). The draw distance is unchanged.
     - **Roadside props** (signs, fences, wrecks) come with grass. The tunnel portals are already in.
 
 ### Roadside props and ambient life (FATE-128)

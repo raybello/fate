@@ -45,6 +45,9 @@ struct Globals {
     cut1: vec4<f32>,
     // The wind field (FATE-128 motion), as `wind.wgsl` reads it.
     wind: array<vec4<f32>, 3>,
+    // Per cascade, the share of the shadow map's side it draws into
+    // (FATE-128 noon perf: the farthest may use less).
+    shadow_scale: vec4<f32>,
 };
 
 struct DecalRaw {
@@ -143,22 +146,27 @@ fn shadow_factor(world: vec3<f32>, n: vec3<f32>) -> f32 {
     }
     // Normal offset grows with the cascade's texel size.
     let ndl = clamp(dot(n, g.sun_dir.xyz), 0.0, 1.0);
-    let texel_world = 2.0 * g.splits[c] * g.shadow.y * 1.2;
+    let scale = g.shadow_scale[c];
+    let texel_world = 2.0 * g.splits[c] * g.shadow.y * 1.2 / scale;
     let offset = n * texel_world * (1.0 - 0.5 * ndl) + g.sun_dir.xyz * texel_world * 0.5;
     let p = g.cascade_vp[c] * vec4<f32>(world + offset, 1.0);
-    let uv = p.xy * vec2<f32>(0.5, -0.5) + vec2<f32>(0.5, 0.5);
-    if any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0)) || p.z > 1.0 {
+    let uv01 = p.xy * vec2<f32>(0.5, -0.5) + vec2<f32>(0.5, 0.5);
+    if any(uv01 < vec2<f32>(0.0)) || any(uv01 > vec2<f32>(1.0)) || p.z > 1.0 {
         return 1.0;
     }
+    // Kept a texel inside the cascade's square, so no tap reads past it.
+    let uv = clamp(uv01 * scale, vec2<f32>(g.shadow.y), vec2<f32>(scale - g.shadow.y));
+    // Four bilinear compares half a texel and more apart: each filters
+    // 2 × 2 texels, so the four cover about the 3 × 3 the nine point taps
+    // did, in under half the samples (FATE-128 noon perf).
     let ts = g.shadow.y;
-    var lit = 0.0;
-    for (var y = -1; y <= 1; y = y + 1) {
-        for (var x = -1; x <= 1; x = x + 1) {
-            let o = vec2<f32>(f32(x), f32(y)) * ts * 1.25;
-            lit = lit + textureSampleCompareLevel(shadow_map, shadow_samp, uv + o, c, p.z - 0.0005);
-        }
-    }
-    lit = lit / 9.0;
+    let o = ts * 0.75;
+    let z = p.z - 0.0005;
+    var lit = textureSampleCompareLevel(shadow_map, shadow_samp, uv + vec2<f32>(-o, -o), c, z);
+    lit += textureSampleCompareLevel(shadow_map, shadow_samp, uv + vec2<f32>(o, -o), c, z);
+    lit += textureSampleCompareLevel(shadow_map, shadow_samp, uv + vec2<f32>(-o, o), c, z);
+    lit += textureSampleCompareLevel(shadow_map, shadow_samp, uv + vec2<f32>(o, o), c, z);
+    lit = lit * 0.25;
     // Fade out over the last 10% of the shadow distance.
     let fade = smoothstep(g.shadow.z * 0.9, g.shadow.z, depth);
     return mix(lit, 1.0, fade);
