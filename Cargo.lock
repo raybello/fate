@@ -2045,6 +2045,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "fate-client"
+version = "0.1.0"
+dependencies = [
+ "bevy_ecs",
+ "egui",
+ "fate-audio",
+ "fate-core",
+ "fate-game",
+ "fate-meta",
+ "fate-meta-memory",
+ "fate-net",
+ "fate-pak",
+ "fate-render",
+ "fate-sim",
+ "fate-transport",
+ "fate-ui",
+ "fate-world",
+ "js-sys",
+ "pollster",
+ "ron",
+ "serde",
+ "tracing",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "xxhash-rust",
+]
+
+[[package]]
 name = "fate-client-native"
 version = "0.1.0"
 dependencies = [
@@ -2054,6 +2083,7 @@ dependencies = [
  "cpal",
  "egui",
  "fate-audio",
+ "fate-client",
  "fate-core",
  "fate-game",
  "fate-meta",
@@ -2092,6 +2122,7 @@ dependencies = [
  "console_error_panic_hook",
  "egui",
  "fate-audio",
+ "fate-client",
  "fate-core",
  "fate-game",
  "fate-meta",

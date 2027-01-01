@@ -139,7 +139,7 @@ In the tables below, PK is the primary key and IDX an index. "Private" means the
     - **Multi-column keys are auto-increment ids plus an index** (for example `perk_roll` keyed by `id`, indexed on `item`).
     - **The module adds tables:** `config`, `request_result` (results for idempotent repeats), `match_queue` for the run lock, and `activity_pity`, plus a `my_tuning` view.
     - **Signatures are ed25519 over the `fate_meta::signing` bytes**, not over `blake3(match_id || payload)`. The match id is inside the signed report, and a context string stops one call's signature being replayed as another.
-    - **The starter kit is Mission 1's start** (FATE-136): the pickup on four Common street tyres at 450 per mille, 50 scrap steel and the all-terrain tyre pattern, with no spare items.
+    - **The starter kit is Mission 1's start** (FATE-136): the pickup on four Common street tyres at 450 per mille, 50 scrap steel and the all-terrain tyre pattern, with no spare items. Since FATE-62 the pickup also has a Common light machine gun on its hood mount; older accounts get it on their next sign-in.
     - **It is one database for now**; ADR 0010 plans three.
     - **The rate limit** (§6) is applied by the engine.
 
