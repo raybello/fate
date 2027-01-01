@@ -153,7 +153,34 @@ The same frame (tick 901) differs from 5a in 0.1 % of its pixels by more than 8 
 mostly the overlay's GPU time. The draw count rises (1,207 to about 1,700), because coarse and
 full chunks no longer share batches and the far cascade can draw while it is reused.
 
+## Re-measured on main, with landmarks and stray items
+
+`main` at `d8cb165`, with the landmarks (PR 352), 5b (PR 358) and the stray items (PR 350). M1,
+Metal, 1080p Medium, three runs (5,400 frames per scene), load average about 2:
+
+| Scene | GPU p50 | GPU p90 | GPU p99 | Max | Over 16.7 ms | Triangles | Shadow triangles | Draws |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| sandbox noon | 7.90 ms | 9.51 ms | 11.19 ms | 12.6 ms | 0 | 1.36 M | 0.26 M | 1,264 |
+| sandbox night | 7.03 ms | 8.51 ms | 9.58 ms | 15.8 ms | 0 | 1.36 M | 0 | 1,074 |
+| brawl | 8.44 ms | 10.50 ms | 11.88 ms | 14.6 ms | 0 | 0.72 M | 0.43 M | 906 |
+
+Noon and night match 5b (11.32 and 9.71 ms p99) and stay under the 14 ms target: the landmarks
+and the stray items add about 0.01 M triangles in the sandbox's view. Brawl is heavier than in the
+first table (p50 4.31 to 8.44 ms, 0.11 M to 0.72 M triangles), but not because of the stray
+items: `ca1eebb`, just before PR 350, measures the same (p50 8.43 ms, p99 12.03 ms, 0.72 M
+triangles). That table was taken before the Brawl's yard and drops (PRs 329 and 355) were on the
+branch. Brawl is still under 14 ms at p99.
+
+**Web** on the same `main` (`scripts/perf-web.mjs`, WebGPU, 30 s per scene):
+
+| Scene | Interval p50 | Interval p99 | CPU p95 | Frames over 33 ms |
+| --- | --- | --- | --- | --- |
+| sandbox | 16.7 ms | 16.7 ms | 7.8 ms | 5, all in the first 38 frames (loading) |
+| night | 16.7 ms | 16.7 ms | 7.7 ms | 8, all in the first 46 frames |
+| brawl | 16.7 ms | 16.7 ms | 7.0 ms | 4, all in the first 6 frames |
+
 ## What is next
 
 - **Bloom**: a dozen passes at 1080p, worth one merged downsample.
-- **Re-measure** once the landmarks (PR 352) and stray items (PR 350) are on main.
+- **Brawl**: its 0.43 M shadow triangles are now more than the sandbox's; the small-caster cull
+  and the far cascade cache may be worth checking on the yard.

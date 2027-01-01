@@ -32,6 +32,7 @@ pub mod glb;
 mod gpu;
 pub mod irradiance;
 pub mod lod;
+pub mod optics;
 pub mod particles;
 pub mod post;
 pub mod press;
@@ -51,10 +52,14 @@ pub use fate_core::visual::{GraphicsPreset, GraphicsTable, LightingTable, Preset
 pub use fate_world::{MeshData, MeshLod};
 pub use glb::{GlbModel, GlbPrep};
 pub use gpu::{Image, Renderer};
+pub use optics::{
+    OpticsController, OpticsMode, OpticsPreset, PhotoMode, Sensor, coc_mm, signed_coc_px,
+};
 pub use particles::{Blend, FeedMode, ParticleBurst, ParticleShape};
 pub use post::{
-    BloomSettings, DESKTOP_POST_BUDGET_MS, PostConfig, PostQuality, PostStage, QualityGovernor,
-    WEB_POST_BUDGET_MS,
+    AutoExposureSettings, BloomSettings, ChromaticAberrationSettings, DESKTOP_POST_BUDGET_MS,
+    FilmGrainSettings, PostConfig, PostQuality, PostStage, QualityGovernor, VignetteSettings,
+    VolumetricSettings, WEB_POST_BUDGET_MS,
 };
 pub use textures::TextureData;
 pub use wgpu::SurfaceTarget;
