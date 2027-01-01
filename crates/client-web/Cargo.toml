@@ -18,6 +18,7 @@ workspace = true
 default = ["render"]
 # The game client: renderer, demo scene and `start(canvas_id)`.
 render = [
+    "dep:fate-client",
     "dep:fate-render",
     "dep:bevy_ecs",
     "dep:console_error_panic_hook",
@@ -29,11 +30,11 @@ render = [
 # scripts/web-build-bench.sh (+atomics, -Z build-std); see ADR 0003.
 threads = ["dep:wasm-bindgen-rayon"]
 # Detailed network diagnostics for browser development and captures.
-net-diagnostics = []
+net-diagnostics = ["fate-client?/net-diagnostics"]
 # The frame profiler (FATE-131): profiling spans and bevy_ecs's per-system
 # spans, which the page's tracing layer turns into `performance.measure`
 # entries for `scripts/perf-web.mjs --profile`. Never in a shipping build.
-perf = ["fate-core/perf", "bevy_ecs?/trace", "bevy_ecs?/debug"]
+perf = ["fate-client?/perf", "fate-core/perf", "bevy_ecs?/trace", "bevy_ecs?/debug"]
 
 [dependencies]
 fate-meta.workspace = true
@@ -46,6 +47,7 @@ fate-world.workspace = true
 fate-game.workspace = true
 fate-net = { workspace = true, features = ["game"] }
 fate-transport.workspace = true
+fate-client = { workspace = true, optional = true }
 fate-render = { workspace = true, optional = true }
 fate-audio.workspace = true
 fate-pak.workspace = true
