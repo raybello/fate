@@ -122,11 +122,38 @@ The pak streams each tree's `<id>.impostor.ron` and colour atlas beside its mode
 atlas is not drawn). Sandbox draws about 70 k fewer triangles at noon. The win grows with the
 number of far trees: it is small at the sandbox's start and large in the woods.
 
+## 5b: the far refresh over two frames, and coarser far terrain
+
+After 5a, two things set the p99: the far cascade's refresh frame (3.8 to 4.3 ms of shadows, one
+frame in four) and the LOD 0 terrain out to 256 m (most of the 1.74 M triangles).
+
+- **The far cascade refreshes over two frames** (`cascades::far_step`, unit-tested). The shadow
+  array has a spare layer. While one far map is sampled, the next is drawn into the other layer,
+  even casters on one frame and odd ones (over them) on the next, and then the layers swap
+  (`Globals::shadow_layers`, a light buffer of its own for the map being drawn). A view or sun
+  that outruns the map still gets a whole map at once.
+- **Terrain past 128 m draws a coarser level** (`terrain_coarse_m` in `data/graphics.ron`). The
+  mesh job adds one more index list over the same vertices (`mesh_queue::coarse_level`,
+  unit-tested). The vertices in each cell of twice the voxel size that carry the same material
+  pair collapse to the first of them. Vertices within a voxel of the chunk's faces stay put, so
+  every edge where chunks meet is kept and nothing cracks. On full chunks this keeps about 40 % of
+  the indices. The level is drawn in the view and in the shadow passes. The simulation's chunks,
+  residency and colliders are unchanged, so the goldens are too.
+
+Sandbox, M1, Metal, 1080p Medium, two runs of each alternated (load average about 2):
+
+| Scene | GPU p50 | GPU p90 | GPU p99 | Max | Triangles | Worst shadow pass |
+| --- | --- | --- | --- | --- | --- | --- |
+| noon, 5a | 8.43 ms | 10.58 ms | 12.72 ms | 48.7 ms | 1.74 M | 4.3 ms |
+| **noon, 5b** | **7.96 ms** | **9.61 ms** | **11.32 ms** | 12.6 ms | 1.35 M | 2.4 ms |
+| night, 5a | 7.44 ms | 9.12 ms | 10.67 ms | 14.8 ms | 1.74 M | (no sun) |
+| **night, 5b** | **7.05 ms** | **8.57 ms** | **9.71 ms** | 11.2 ms | 1.35 M | (no sun) |
+
+The same frame (tick 901) differs from 5a in 0.1 % of its pixels by more than 8 levels in 255,
+mostly the overlay's GPU time. The draw count rises (1,207 to about 1,700), because coarse and
+full chunks no longer share batches and the far cascade can draw while it is reused.
+
 ## What is next
 
-- **Spread the far cascade's refresh.** Drawing it over two frames into a second layer would
-  take the 3.8 ms refresh frame down to about half.
-- **Coarser terrain past 128 m in the main view.** LOD 0 chunks out to 256 m are most of the
-  frame's triangles. A draw-only coarser ring (the meshopt simplifier with locked borders) would
-  leave the simulation's chunks, and so the goldens, alone.
 - **Bloom**: a dozen passes at 1080p, worth one merged downsample.
+- **Re-measure** once the landmarks (PR 352) and stray items (PR 350) are on main.

@@ -69,6 +69,8 @@ pub mod garage_roster;
 pub mod garage_view;
 #[path = "impostor_view.rs"]
 pub mod impostor_view;
+#[path = "look_view.rs"]
+pub mod look_view;
 #[path = "map_view.rs"]
 pub mod map_view;
 #[path = "online.rs"]
@@ -196,6 +198,9 @@ pub struct Demo {
     /// The open world's ground decals (FATE-161): road paint, cracks,
     /// potholes, oil, skid marks and scorch.
     pub decals: decal_view::DecalView,
+    /// The open world's look (FATE-128): grade, sky and fog by biome and
+    /// time of day.
+    pub look: look_view::LookView,
     /// Last frame's camera eye, local (foliage gathers around it).
     last_eye: fate_core::Vec3,
     /// The open world's grass (FATE-128).

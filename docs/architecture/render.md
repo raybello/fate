@@ -218,7 +218,10 @@ distance), so it is cheaper three ways, set in `data/graphics.ron`:
   coordinates by the cascade's share (`Globals::shadow_scale`);
 - it is reused for up to `shadow_far_every` (4) frames, while the sun has not
   moved (dot over 0.99999) and the refitted cascade still has the same radius
-  and a centre within 4 % of it (`Cascade::covers`);
+  and a centre within 4 % of it (`Cascade::covers`). Meanwhile the next map is
+  drawn into a spare layer of the shadow array, half its casters a frame over
+  the last two frames, and then the two layers swap (`cascades::far_step`,
+  `Globals::shadow_layers`), so no one frame pays for the whole map;
 - casters smaller than `shadow_small_m` (0.6 m bounding radius: grass,
   small bushes and stones) cast into the first cascade only, and a draw
   marked as casting none (`params.z` below 0, an impostor card) into none.
@@ -264,7 +267,11 @@ material whose blend share is 0 is not sampled. The derivatives are taken
 once, outside those branches, and the samples use them
 (`textureSampleGrad`). The blend band narrows with distance,
 \(k = 0.29\,\operatorname{smoothstep}(64, 128, d)\), so past 128 m nearly every
-fragment samples one material. Chunks are drawn front to back, so the depth
+fragment samples one material. Past `terrain_coarse_m` (128 m) a LOD 0 chunk
+draws a coarser level of its own mesh, in the view and the shadows: its
+vertices clustered on twice the voxel size, per material pair, with those
+within a voxel of the chunk's faces kept so neighbours still meet
+(`mesh_queue::coarse_level`); the simulation's chunks do not change. Chunks are drawn front to back, so the depth
 test rejects hidden ground before it is shaded. Tile sizes and roughness come per material (asphalt 3 m,
 grass 4 m, rock 6 m). Each layer is generated from the material's colour
 with tone noise, grain, and a per-material detail: pebbles, grass streaks,

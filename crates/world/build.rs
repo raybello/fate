@@ -56,6 +56,7 @@ enum Kind {
     Rock,
     Bush,
     Prop,
+    Litter,
 }
 
 #[derive(Deserialize, Debug)]
@@ -132,7 +133,22 @@ fn roadside_type(path: &str) -> &'static str {
         "wrecks" => "WreckParams",
         "fences" => "FenceParams",
         "outposts" => "OutpostParams",
+        "strays" => "StrayParams",
+        "strays.items" => "StrayItem",
+        "strays.camps" => "CampParams",
         other => panic!("data/roadside.ron: no type for `{other}`"),
+    }
+}
+
+/// The struct type at each path of `data/world_look.ron`.
+fn look_type(path: &str) -> &'static str {
+    match path {
+        "" => "LookParams",
+        "times" => "TimeLooks",
+        "times.dawn" | "times.noon" | "times.dusk" | "times.night" => "TimeLook",
+        "biomes" => "BiomeLooks",
+        "biomes.plains" | "biomes.hills" | "biomes.mesa" => "BiomeLook",
+        other => panic!("data/world_look.ron: no type for `{other}`"),
     }
 }
 
@@ -283,6 +299,7 @@ fn main() {
     generic("ambient", ambient_type);
     generic("weather", weather_type);
     generic("ground_decals", ground_decals_type);
+    generic("world_look", look_type);
     generic("landmarks", landmarks_type);
     let path = "../../data/foliage.ron";
     println!("cargo:rerun-if-changed={path}");

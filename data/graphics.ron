@@ -48,6 +48,10 @@
     shadow_far_every: 4,
     shadow_far_scale: 0.5,
     shadow_small_m: 0.6,
+    // Terrain chunks past 128 m draw a coarser level, their vertices
+    // clustered on twice the voxel size with the chunk edges kept, in the
+    // view and the shadows; the simulation keeps its own chunks.
+    terrain_coarse_m: 128.0,
     webgl2_max_cascades: 2,
     webgl2_max_particles: 4096,
     // Physically-based bloom: threshold-free (`threshold: 0.0`) on HDR with

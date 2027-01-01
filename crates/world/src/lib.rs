@@ -29,6 +29,7 @@ pub mod foliage;
 pub mod ground_decals;
 pub mod islands;
 pub mod landmarks;
+pub mod look;
 pub mod materials;
 pub mod mesh;
 pub mod mesh_queue;
