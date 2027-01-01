@@ -397,10 +397,11 @@ fn mesh_opt_cmd(args: Vec<String>) -> Result<ExitCode> {
     println!("| --- | --- | --- | --- | --- | --- | --- |");
     // Each model on its own, a few at a time, reported in order.
     let run = |(glb, class): &(PathBuf, &str)| {
-        let budget = b.class(class).max_triangles as u64;
+        let budget = b.for_model(glb, class).max_triangles as u64;
+        let fit = b.model(glb).map(|m| m.error_m);
         // The class's levels, and a structure's far version (FATE-128).
         let steps = lods.steps(&glb.to_string_lossy());
-        fate_tools::mesh_opt::optimise_file(glb, Some(budget), &b.mesh_opt, &steps, lods)
+        fate_tools::mesh_opt::optimise_file(glb, Some(budget), fit, &b.mesh_opt, &steps, lods)
     };
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
     let next = std::sync::atomic::AtomicUsize::new(0);
@@ -470,7 +471,9 @@ fn print_mesh_totals(
                 "{} {n} ({:.0} %)",
                 match i {
                     0 => "full".to_string(),
-                    i if i > 3 => format!("LOD{i} (far versions)"),
+                    // Past the class's three: far versions, and the
+                    // models with levels of their own (the yard's six).
+                    i if i > 3 => format!("LOD{i} (far versions and own levels)"),
                     i => format!("LOD{i}"),
                 },
                 *n as f64 / t.levels[0].max(1) as f64 * 100.0
