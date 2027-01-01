@@ -65,6 +65,10 @@ pub mod game_ui;
 pub mod garage_roster;
 #[path = "garage_view.rs"]
 pub mod garage_view;
+#[path = "impostor_view.rs"]
+pub mod impostor_view;
+#[path = "look_view.rs"]
+pub mod look_view;
 #[path = "map_view.rs"]
 pub mod map_view;
 #[path = "online.rs"]
@@ -182,6 +186,9 @@ pub struct Demo {
     /// The open world's ambient life (FATE-128): dust, leaves, birds and
     /// night glow, the client's alone.
     pub ambient: ambient_view::AmbientView,
+    /// The open world's look (FATE-128): grade, sky and fog by biome and
+    /// time of day.
+    pub look: look_view::LookView,
     /// Last frame's camera eye, local (foliage gathers around it).
     last_eye: fate_core::Vec3,
     /// The open world's grass (FATE-128).

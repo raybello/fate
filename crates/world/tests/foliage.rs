@@ -39,7 +39,7 @@ fn foliage_follows_its_rules() {
     for f in &all {
         let s = &p.species[f.species as usize];
         // Roadside props follow their own rules (tests/roadside.rs).
-        if s.kind == FoliageKind::Prop {
+        if matches!(s.kind, FoliageKind::Prop | FoliageKind::Litter) {
             continue;
         }
         let at = abs(f.pos);
@@ -60,7 +60,7 @@ fn foliage_follows_its_rules() {
             FoliageKind::Tree => 0,
             FoliageKind::Rock => 1,
             FoliageKind::Bush => 2,
-            FoliageKind::Prop => unreachable!(),
+            FoliageKind::Prop | FoliageKind::Litter => unreachable!(),
         }] += 1;
     }
     assert!(

@@ -203,9 +203,34 @@ of its slice of the camera frustum. The sphere does not depend on the
 camera's rotation, and its centre snaps to whole texels in light space. A
 unit test checks this, so the shadow edges do not shimmer as the camera
 moves. The light frustum extends 120 m towards the sun so that tall casters
-outside the view still cast shadows. The lookup does 3×3 PCF with hardware
-comparison and a normal offset that grows with the cascade's texel size. It
-fades out over the last 10% of the shadow distance.
+outside the view still cast shadows. The lookup does four bilinear hardware
+comparisons 0.75 texel apart (each filters 2 × 2 texels, so together about
+the 3 × 3 that nine point taps covered), with a normal offset that grows with
+the cascade's texel size. It fades out over the last 10% of the shadow
+distance.
+
+**The far cascade (FATE-128 noon perf).** With two or more cascades, the
+farthest holds about 90 % of the shadow triangles (terrain out to the shadow
+distance), so it is cheaper three ways, set in `data/graphics.ron`:
+
+- it draws into `shadow_far_scale` (0.5) of the map's side, a viewport in
+  its layer, with texels snapped to its own larger size; the lookup scales its
+  coordinates by the cascade's share (`Globals::shadow_scale`);
+- it is reused for up to `shadow_far_every` (4) frames, while the sun has not
+  moved (dot over 0.99999) and the refitted cascade still has the same radius
+  and a centre within 4 % of it (`Cascade::covers`). Meanwhile the next map is
+  drawn into a spare layer of the shadow array, half its casters a frame over
+  the last two frames, and then the two layers swap (`cascades::far_step`,
+  `Globals::shadow_layers`), so no one frame pays for the whole map;
+- casters smaller than `shadow_small_m` (0.6 m bounding radius: grass,
+  small bushes and stones) cast into the first cascade only, and a draw
+  marked as casting none (`params.z` below 0, an impostor card) into none.
+
+![World sandbox at noon, every cascade drawn every frame](../assets/img/fate-128-noon/sandbox-noon-shadows-every-frame.jpg)
+![The same frame with the far cascade at half size and cached](../assets/img/fate-128-noon/sandbox-noon-shadows-far-cached.jpg)
+
+The two frames differ only in the far tree's shadow, a little softer. The
+cost per frame: [round 5](../perf/round-5.md).
 
 ## Shading
 
@@ -232,9 +257,22 @@ Terrain chunks are uploaded with `upload_terrain_mesh`. Each vertex carries
 FATE-27's blend entry `[a, b, w, 0]`: the triangle's two dominant materials
 and the weight of `b`. The fragment shader samples layers `a` and `b` of the
 terrain texture array with triplanar projection, using weights
-\(w_{x,y,z} \propto |n_{x,y,z}|^4\), so six fetches in all. It blends the
-two materials by \(\operatorname{smoothstep}(0.2, 0.8, w)\), which keeps the
-patches crisp. Tile sizes and roughness come per material (asphalt 3 m,
+\(w_{x,y,z} \propto |n_{x,y,z}|^4\), at most six fetches. It blends the
+two materials by \(\operatorname{smoothstep}(0.2 + k, 0.8 - k, w)\), which
+keeps the patches crisp.
+
+**Fewer fetches (FATE-128 noon perf).** A plane whose weight is under 2 % of
+the sum is not sampled (on open ground that leaves one of three), and a
+material whose blend share is 0 is not sampled. The derivatives are taken
+once, outside those branches, and the samples use them
+(`textureSampleGrad`). The blend band narrows with distance,
+\(k = 0.29\,\operatorname{smoothstep}(64, 128, d)\), so past 128 m nearly every
+fragment samples one material. Past `terrain_coarse_m` (128 m) a LOD 0 chunk
+draws a coarser level of its own mesh, in the view and the shadows: its
+vertices clustered on twice the voxel size, per material pair, with those
+within a voxel of the chunk's faces kept so neighbours still meet
+(`mesh_queue::coarse_level`); the simulation's chunks do not change. Chunks are drawn front to back, so the depth
+test rejects hidden ground before it is shaded. Tile sizes and roughness come per material (asphalt 3 m,
 grass 4 m, rock 6 m). Each layer is generated from the material's colour
 with tone noise, grain, and a per-material detail: pebbles, grass streaks,
 speckle, strata or ripples. The layers tile seamlessly, and a unit test
