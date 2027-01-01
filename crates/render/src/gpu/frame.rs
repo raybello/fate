@@ -819,22 +819,31 @@ impl Renderer {
                 bytemuck::cast_slice(&decals[..n_decals]),
             );
         }
+        let wind = self.wind.raw(self.time);
         let mut cascade_vp = [[[0f32; 4]; 4]; 4];
         let mut splits = [0f32; 4];
         for (i, c) in casc.iter().take(4).enumerate() {
             cascade_vp[i] = c.view_proj.to_cols_array_2d();
             splits[i] = c.far;
+            // The light uniform: this cascade's view-projection, then the wind
+            // (112 bytes, one staged copy).
+            let mut light = [0u8; 112];
+            light[..64].copy_from_slice(bytemuck::bytes_of(&cascade_vp[i]));
+            light[64..].copy_from_slice(bytemuck::bytes_of(&wind));
             push_stage(
                 &mut self.staging_cpu,
                 &mut stage_copies,
                 StageDst::Light(i),
-                bytemuck::bytes_of(&cascade_vp[i]),
+                &light,
             );
         }
         if let Some(d) = far_draw {
             let vp = d.cascade.view_proj.to_cols_array_2d();
+            let mut light = [0u8; 112];
+            light[..64].copy_from_slice(bytemuck::bytes_of(&vp));
+            light[64..].copy_from_slice(bytemuck::bytes_of(&wind));
             self.queue
-                .write_buffer(&self.light_bufs[FAR_LIGHT], 0, bytemuck::bytes_of(&vp));
+                .write_buffer(&self.light_bufs[FAR_LIGHT], 0, &light);
         }
         let (irradiance_min, irradiance_params) =
             f.irradiance
@@ -884,6 +893,7 @@ impl Renderer {
                 f32::from(u8::from(self.manual_srgb)),
             ],
             cut: f.cuts,
+            wind,
             weather: self.weather.shader_params(),
             shadow_scale,
             shadow_layers,

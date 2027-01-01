@@ -7,6 +7,8 @@ use crate::particles::ParticleRaw;
 use crate::{InstanceRaw, RectRaw, TerrainInstanceRaw, TreadInstanceRaw};
 
 pub(super) const COMMON: &str = shader!("common.wgsl");
+/// The wind field (FATE-128 motion), for the lit and shadow shaders.
+pub(super) const WIND: &str = shader!("wind.wgsl");
 pub(super) const FULLSCREEN: &str = shader!("fullscreen.wgsl");
 pub(super) const POST_PRELUDE: &str = shader!("post_prelude.wgsl");
 
@@ -15,14 +17,14 @@ pub(crate) fn sources() -> Vec<(&'static str, String)> {
     let scene = |s: &str| format!("{COMMON}\n{s}");
     let full = |s: &str| format!("{FULLSCREEN}\n{s}");
     vec![
-        ("lit", scene(shader!("lit.wgsl"))),
+        ("lit", scene(&format!("{WIND}\n{}", shader!("lit.wgsl")))),
         ("terrain", scene(shader!("terrain.wgsl"))),
         ("sky", scene(shader!("sky.wgsl"))),
         ("water", scene(shader!("water.wgsl"))),
         ("ground_decals", scene(shader!("ground_decals.wgsl"))),
         ("particles", scene(shader!("particles.wgsl"))),
         ("overlay", scene(shader!("overlay.wgsl"))),
-        ("shadow", shader!("shadow.wgsl").to_string()),
+        ("shadow", format!("{WIND}\n{}", shader!("shadow.wgsl"))),
         ("bloom", full(shader!("bloom.wgsl"))),
         ("dof", full(shader!("dof.wgsl"))),
         ("volumetric", scene(shader!("volumetric.wgsl"))),

@@ -1154,7 +1154,7 @@ where $\rho$ is `per_ha`, $A$ the cell's area in hectares (0.1024), $f$ the spec
 
 **Digging removes the plants it reaches.** A removing edit that reaches a plant's base (`root_m`, 0.4 m under it) removes it, on every machine, because every machine applies the same edits in the same order. Filling does not. A removed plant stays removed when its cell leaves and comes back.
 
-**Drawing.** The client places the cells within the preset's distance with the same function, leaves out the dug ones, and draws each species instanced (`Frame::draw_foliage`), with the model's LOD chain choosing the level by distance. The trees and bushes sway in the vertex shader: a vertex $y$ m above the base moves sideways by about $s\,(y/10)^2$, with $s$ the species' `sway_m`, phased by where the plant stands, so a wood does not sway in step. Nothing is split into moving parts.
+**Drawing.** The client places the cells within the preset's distance with the same function, leaves out the dug ones, and draws each species instanced (`Frame::draw_foliage`), with the model's LOD chain choosing the level by distance. The trees, bushes and grass bend and flutter in one global wind in the vertex shader (gusts, lean, flutter and the parameters in [The world in motion](../design/world-motion.md)): a vertex $y$ m above the base bends by about $s\,(y/10)^2$ in the reference wind, with $s$ the species' `sway_m`, phased by where the plant stands, so a wood does not sway in step. Nothing is split into moving parts.
 
 | Tier | Trees and rocks drawn to | Bushes drawn to | Share of bushes | Grass drawn to | Share of grass |
 | --- | --- | --- | --- | --- | --- |

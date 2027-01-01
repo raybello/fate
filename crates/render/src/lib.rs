@@ -39,6 +39,7 @@ pub mod text;
 pub mod textures;
 pub mod vfx;
 pub mod weather;
+pub mod wind;
 
 use fate_core::visual::LightingPreset;
 use fate_core::{Mat4, Vec3};

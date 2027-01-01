@@ -78,6 +78,7 @@ mod vfx_capture;
 mod visual_smoke;
 mod water_capture;
 mod weather_capture;
+mod wind_capture;
 mod workbench_capture;
 mod world_capture;
 
@@ -236,6 +237,11 @@ struct Args {
     /// fallen trees, rock clusters) before and after instead of the look.
     #[arg(long)]
     dressing_cover: bool,
+    /// Capture the open world's trees and grass in no wind, a breeze and a
+    /// gale (GIFs and stills) headless into this folder, then exit
+    /// (FATE-128 motion).
+    #[arg(long, value_name = "DIR")]
+    wind_capture: Option<PathBuf>,
     /// With `--dressing-capture`: the import flow's material step, the same
     /// in-world models at noon and dusk, labelled (`before`, `after`).
     #[arg(long, value_name = "LABEL")]
@@ -1713,6 +1719,9 @@ fn main() -> Result<()> {
             .and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?)))
             .context("--size must be WIDTHxHEIGHT")?;
         return water_capture::gpu(p, size, args.frames.unwrap_or(60));
+    }
+    if let Some(dir) = &args.wind_capture {
+        return wind_capture::run(dir);
     }
     if let Some(p) = &args.cull_gpu {
         let size = args

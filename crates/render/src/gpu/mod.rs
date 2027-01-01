@@ -105,6 +105,8 @@ struct Globals {
     viewport: [f32; 4],
     /// See-through circles (FATE-158): centre px, radius px, strength.
     cut: [[f32; 4]; 2],
+    /// The wind field (FATE-128 motion): [`crate::wind::WindState::raw`].
+    wind: [[f32; 4]; 3],
     /// Weather (FATE-160): wetness, puddle share, rain, unused.
     weather: [f32; 4],
     /// Per cascade, the share of the shadow map's side it draws into
@@ -469,6 +471,8 @@ pub struct Renderer {
     impact: Option<vfx::ImpactGpu>,
     ui: Option<ui::UiPainter>,
     time: f32,
+    /// The wind (FATE-128 motion).
+    wind: crate::wind::WindState,
     last_dt: f32,
     exposure_idx: usize,
     exposure_ready: bool,
@@ -723,8 +727,10 @@ impl Renderer {
             "decals",
             std::mem::size_of::<DecalRaw>() * MAX_DECALS as usize,
         );
-        // One per cascade, and one for a far cascade map being drawn.
-        let light_bufs: Vec<wgpu::Buffer> = (0..5).map(|_| uniform("light", 64)).collect();
+        // One per cascade, and one for a far cascade map being drawn: its
+        // light matrix, then the wind (FATE-128) so foliage shadows sway with
+        // the foliage.
+        let light_bufs: Vec<wgpu::Buffer> = (0..5).map(|_| uniform("light", 112)).collect();
         let water_buf = uniform("water", std::mem::size_of::<WaterParamsRaw>());
         queue.write_buffer(
             &water_buf,
@@ -893,6 +899,7 @@ impl Renderer {
             impact: None,
             ui: None,
             time: 0.0,
+            wind: crate::wind::WindState::default(),
             last_dt: 0.0,
             exposure_idx: 0,
             exposure_ready: false,
@@ -1124,6 +1131,18 @@ impl Renderer {
         self.last_dt = dt;
         self.post.update(dt);
         self.optics.update(dt);
+        self.wind.advance(dt);
+    }
+
+    /// Sets the wind the foliage moves in (FATE-128 motion), from the
+    /// weather state; until then `WindParams::BUILTIN`'s default blows.
+    pub fn set_wind(&mut self, wind: crate::wind::Wind) {
+        self.wind.wind = wind;
+    }
+
+    /// The wind the foliage moves in.
+    pub fn wind(&self) -> crate::wind::Wind {
+        self.wind.wind
     }
 
     /// Emits a burst of particles now.
