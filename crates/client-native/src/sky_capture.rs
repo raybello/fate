@@ -118,8 +118,9 @@ pub fn run(out: &Path) -> Result<()> {
         let (mut on, mut off) = (Vec::new(), Vec::new());
         for k in 0..640u32 {
             let shown = (k / 20) % 2 == 0;
-            r.set_cloud_cover(if shown { cover } else { 0.0 });
             let f = d.frame(&mut r, fate_core::DT_F64, "");
+            // After the frame, which sets the open world's cover.
+            r.set_cloud_cover(if shown { cover } else { 0.0 });
             r.render_offscreen(f);
             r.wait_idle();
             if k % 20 >= 5

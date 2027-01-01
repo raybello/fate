@@ -509,6 +509,7 @@ impl Renderer {
         }
         let wind = self.wind.raw(self.time);
         let press = self.press.raw(cam.eye, self.time);
+        let clouds = self.sky.shadow_grid(cam.eye, sun);
         let mut cascade_vp = [[[0f32; 4]; 4]; 4];
         let mut splits = [0f32; 4];
         for (i, c) in casc.iter().take(4).enumerate() {
@@ -572,6 +573,8 @@ impl Renderer {
             press_box: press.bounds,
             press_params: press.params,
             sky: self.sky.raw(cam.eye.y),
+            cloud_grid: clouds.cells,
+            cloud_grid_at: clouds.at,
         };
         self.queue
             .write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));

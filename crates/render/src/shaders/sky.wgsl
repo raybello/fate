@@ -45,7 +45,7 @@ fn stars(dir: vec3<f32>, t: f32) -> vec3<f32> {
     let tint = mix(vec3<f32>(0.75, 0.85, 1.0), vec3<f32>(1.0, 0.9, 0.75), hash21(cell + 9.9));
     // Stars thin out into the horizon haze.
     let haze = smoothstep(-0.02, 0.25, dir.y);
-    return tint * (0.4 + 4.0 * mag) * core * twinkle * bright * haze;
+    return tint * (0.25 + 3.0 * mag) * core * twinkle * bright * haze;
 }
 
 // The moon's disc lit by the sun: the phase follows the angle between them.
@@ -79,17 +79,17 @@ fn clouds(dir: vec3<f32>) -> vec4<f32> {
     let h = g.sky[0].y - g.eye.y;
     let t = h / dir.y;
     let p = g.eye.xz + dir.xz * t;
-    let d = cloud_density(p, 5);
+    let d = cloud_density(p, 3);
     if d <= 0.001 {
         return vec4<f32>(0.0);
     }
     let day = smoothstep(-0.12, 0.08, g.sun_dir.y);
     let light_dir = normalize(mix(g.moon_dir.xyz, g.sun_dir.xyz, day));
-    let light = mix(g.moon_color.rgb * 3.0, g.sun_color.rgb, day);
+    let light = mix(g.moon_color.rgb * 1.6, g.sun_color.rgb, day);
     // Towards the light along the layer: thinner there means lit here.
     let step_m = 0.35 / g.sky[0].z;
     let toward = light_dir.xz / max(length(light_dir.xz), 1e-3);
-    let ahead = cloud_density(p + toward * step_m, 3);
+    let ahead = cloud_density(p + toward * step_m, 2);
     let lit = clamp(1.0 - (ahead - d * 0.6) * 1.4, 0.15, 1.0);
     // A silver edge where thin cloud lies in front of the light.
     let silver = pow(max(dot(dir, light_dir), 0.0), 8.0) * (1.0 - d) * 1.5;
@@ -108,7 +108,9 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let far = g.inv_view_proj * vec4<f32>(in.ndc, 1.0, 1.0);
     let dir = normalize(far.xyz / far.w - g.eye.xyz);
     var c = sky_color(dir);
-    c = c + stars(dir, g.eye.w);
+    // Stars only where the sky has gone dark, so dusk shows none.
+    let luma = dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
+    c = c + stars(dir, g.eye.w) * smoothstep(0.06, 0.015, luma);
     // A sun disc about 0.6 degrees across, bright enough to bloom.
     let s = dot(dir, g.sun_dir.xyz);
     c = c + g.sun_color.rgb * 12.0 * smoothstep(0.99990, 0.99996, s);

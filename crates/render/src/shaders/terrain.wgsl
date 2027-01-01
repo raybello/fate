@@ -32,7 +32,8 @@ struct VsOut {
     @location(0) world: vec3<f32>,
     @location(1) normal: vec3<f32>,
     @location(2) @interpolate(flat) ids: vec2<u32>,
-    @location(3) weight: f32,
+    // x: weight of b; y: sunlight past the clouds (FATE-128 sky), per vertex.
+    @location(3) weight: vec2<f32>,
     @location(4) tint: vec4<f32>,
 };
 
@@ -45,7 +46,7 @@ fn vs_main(v: Vertex, i: Instance) -> VsOut {
     out.world = world.xyz;
     out.normal = (model * vec4<f32>(v.normal, 0.0)).xyz;
     out.ids = vec2<u32>(u32(round(v.blend.x * 255.0)), u32(round(v.blend.y * 255.0)));
-    out.weight = v.blend.z;
+    out.weight = vec2<f32>(v.blend.z, cloud_shadow(world.xyz));
     out.tint = i.tint;
     return out;
 }
@@ -68,12 +69,12 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let ca = triplanar(a, in.world, w);
     let cb = triplanar(b, in.world, w);
     // Sharpen the blend a little so the two materials read as patches.
-    let t = smoothstep(0.2, 0.8, in.weight);
+    let t = smoothstep(0.2, 0.8, in.weight.x);
     var albedo = mix(ca, cb, t);
     albedo = mix(albedo, in.tint.rgb, in.tint.a);
     let rough = mix(tp.layers[a].y, tp.layers[b].y, t);
     var s = Surface(albedo, rough, 0.0);
     s = apply_decals(in.world, n, s);
-    let color = shade(s, n, in.world, vec3<f32>(0.0));
+    let color = shade(s, n, in.world, vec3<f32>(0.0), in.weight.y);
     return vec4<f32>(color, 1.0);
 }

@@ -100,6 +100,9 @@ struct Globals {
     press_params: [f32; 4],
     /// The sky (FATE-128): [`crate::sky::SkyState::raw`].
     sky: [[f32; 4]; 3],
+    /// Cloud shadows (FATE-128): [`crate::sky::SkyState::shadow_grid`].
+    cloud_grid: [[f32; 4]; crate::sky::GRID * crate::sky::GRID / 4],
+    cloud_grid_at: [f32; 4],
 }
 
 #[repr(C)]
@@ -1013,8 +1016,10 @@ impl Renderer {
         self.sky.advance(w.dir(), w.speed_mps, dt);
     }
 
-    /// Sets the cloud cover (FATE-128 sky), 0 clear to 1 overcast, from the
-    /// weather state; until then `data/sky.ron`'s cover.
+    /// Sets the cloud cover (FATE-128 sky), 0 clear to 1 overcast: the open
+    /// world sets `data/sky.ron`'s cover (the weather state's once it
+    /// lands); without a call the sky stays clear. Read when a frame
+    /// renders.
     pub fn set_cloud_cover(&mut self, cover: f32) {
         self.sky.cover = cover;
     }

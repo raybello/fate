@@ -5,8 +5,8 @@
 // data/world_look.ron); this file only adds to them. Source of truth for
 // docs/design/world-motion.md "Sky".
 //
-// - cover: how much of the sky the clouds cover (0 clear, 1 overcast) until
-//   the weather state sets it.
+// - cover: how much of the open world's sky the clouds cover (0 clear, 1
+//   overcast) until the weather state sets it. Missions keep a clear sky.
 // - base_m: the cloud layer's height above the camera's ground, m.
 // - scale_m: the size of the largest cloud features, m.
 // - drift: clouds drift along the wind (data/wind.ron) at its speed times
@@ -26,5 +26,5 @@
     opacity: 0.95,
     shadow: 0.6,
     stars: 1.0,
-    density: 0.08,
+    density: 0.035,
 )

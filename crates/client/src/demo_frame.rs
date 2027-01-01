@@ -136,6 +136,9 @@ impl Demo {
             .contains_resource::<fate_game::foliage::Foliage>()
         {
             let eye = self.last_eye;
+            // The open world's clouds (FATE-128 sky; the weather's cover
+            // once it lands).
+            r.set_cloud_cover(fate_render::sky::SkyParams::builtin().cover);
             {
                 let _p = fate_core::prof::span("foliage gather");
                 self.foliage.frame(r, &self.app, eye);
