@@ -2,12 +2,21 @@
 //! graph (shadow cascades, the HDR scene pass, bloom, tone mapping, the post
 //! slot, presentation and the overlay).
 
+/// `src/shaders/<name>` as built by `build.rs`: without comments on wasm32.
+macro_rules! shader {
+    ($name:literal) => {
+        include_str!(concat!(env!("OUT_DIR"), "/shaders/", $name))
+    };
+}
+
 mod cull;
 mod frame;
 mod pipelines;
 mod timer;
 mod ui;
 mod vfx;
+#[cfg(test)]
+pub(crate) mod wgsl_strip;
 
 /// The dent uniform: one header vec4, then every dent slot's vec4s.
 /// The frame uniform at group 2: two header rows (dent settings, the
@@ -98,6 +107,8 @@ struct Globals {
     cut: [[f32; 4]; 2],
     /// The wind field (FATE-128 motion): [`crate::wind::WindState::raw`].
     wind: [[f32; 4]; 3],
+    /// Weather (FATE-160): wetness, puddle share, rain, unused.
+    weather: [f32; 4],
     /// Per cascade, the share of the shadow map's side it draws into
     /// (FATE-128 noon perf: the farthest one may use less).
     shadow_scale: [f32; 4],
@@ -433,6 +444,8 @@ pub struct Renderer {
     tread_instances: Stream,
     terrain_instances: Stream,
     water_instances: Stream,
+    /// Ground decal instances (FATE-161).
+    ground_decal_instances: Stream,
     /// Reusable staging buffer for batched per-frame uniform and instance uploads.
     frame_staging: Stream,
     staging_cpu: Vec<u8>,
@@ -468,6 +481,9 @@ pub struct Renderer {
     stats: RenderStats,
     /// Scene lighting, read every frame.
     pub lighting: Lighting,
+    /// The weather over the lighting (FATE-160), read every frame; clear
+    /// by default.
+    pub weather: crate::WeatherLook,
     /// Post-processing frame graph configuration (bloom, quality tier, etc.).
     pub post: PostConfig,
     /// Cinema camera optics controller (mode presets, thin-lens CoC, focus spring).
@@ -807,6 +823,7 @@ impl Renderer {
             tread_instances: Stream::new(&device, "tread instances", vertex),
             terrain_instances: Stream::new(&device, "terrain instances", vertex),
             water_instances: Stream::new(&device, "water instances", vertex),
+            ground_decal_instances: Stream::new(&device, "ground decal instances", vertex),
             frame_staging: Stream::new(&device, "frame staging", wgpu::BufferUsages::COPY_SRC),
             staging_cpu: Vec::new(),
             dent_scratch: Vec::new(),
@@ -890,6 +907,7 @@ impl Renderer {
             volumetric_ready: false,
             stats: RenderStats::default(),
             lighting: Lighting::default(),
+            weather: crate::WeatherLook::default(),
             post: PostConfig::for_preset(cfg.preset, eff.bloom),
             optics: OpticsController::default(),
             governor: QualityGovernor::new(cfg!(target_arch = "wasm32")),
@@ -985,6 +1003,12 @@ impl Renderer {
     /// Shadow cascades in force (the preset, capped on WebGL2).
     pub fn cascades(&self) -> u32 {
         self.eff.cascades
+    }
+
+    /// Slots in each particle pool (additive and alpha), after the
+    /// backend's cap.
+    pub fn particle_pool_size(&self) -> u32 {
+        self.eff.particles / 2
     }
 
     /// How particles reach the GPU on this backend.
@@ -1300,16 +1324,19 @@ impl Renderer {
                 written: None,
             });
         }
-        // Tile sizes and roughness per material.
+        // Tile sizes and roughness per material, and how it takes rain
+        // (FATE-160): how readily puddles pool on it, and how much darker
+        // it turns wet.
         let mut params = [[0f32; 4]; TERRAIN_LAYERS as usize];
         for (i, p) in params.iter_mut().enumerate() {
             let m = Material::ALL.get(i).copied().unwrap_or(Material::Dirt);
             *p = match m {
-                Material::Asphalt | Material::Concrete => [3.0, 0.75, 0.0, 0.0],
-                Material::Rock | Material::OreIron | Material::OreCopper => [6.0, 0.8, 0.0, 0.0],
-                Material::Grass => [4.0, 0.95, 0.0, 0.0],
-                Material::Mud | Material::LithiumBrine => [4.0, 0.55, 0.0, 0.0],
-                _ => [5.0, 0.92, 0.0, 0.0],
+                Material::Asphalt | Material::Concrete => [3.0, 0.75, 1.0, 0.45],
+                Material::Rock | Material::OreIron | Material::OreCopper => [6.0, 0.8, 0.35, 0.3],
+                Material::Grass => [4.0, 0.95, 0.0, 0.25],
+                Material::Mud | Material::LithiumBrine => [4.0, 0.55, 0.8, 0.35],
+                Material::Sand | Material::SilicaSand => [5.0, 0.92, 0.05, 0.4],
+                _ => [5.0, 0.92, 0.5, 0.4],
             };
         }
         self.queue

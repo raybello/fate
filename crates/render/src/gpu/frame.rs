@@ -220,7 +220,7 @@ impl Renderer {
         let fwd = (cam.target - cam.eye).normalize_or(Vec3::NEG_Z);
         let right = fwd.cross(cam.up).normalize_or(Vec3::X);
         let up = right.cross(fwd);
-        let l = self.lighting;
+        let l = self.lighting.weathered(&self.weather);
         let sun = l.sun_dir.normalize_or(Vec3::Y);
         let eff = self.eff;
         // No shadows from a sun at or below the horizon.
@@ -286,6 +286,7 @@ impl Renderer {
             TreadInstances,
             TerrainInstances,
             WaterInstances,
+            GroundDecalInstances,
             Rects,
             Decals,
             Light(usize),
@@ -751,6 +752,18 @@ impl Renderer {
             StageDst::WaterInstances,
             winst_bytes,
         );
+        // Ground decals (FATE-161): the client gathers them by distance, so
+        // they go to the GPU without frustum culling, all in one draw.
+        let n_ground_decals = f.ground_decals.len() as u32;
+        let decal_bytes: &[u8] = bytemuck::cast_slice(&f.ground_decals);
+        self.ground_decal_instances
+            .reserve(&self.device, decal_bytes.len() as u64);
+        push_stage(
+            &mut self.staging_cpu,
+            &mut stage_copies,
+            StageDst::GroundDecalInstances,
+            decal_bytes,
+        );
         let rects_bytes: &[u8] = bytemuck::cast_slice(&f.rects);
         self.rects.reserve(&self.device, rects_bytes.len() as u64);
         push_stage(
@@ -881,6 +894,7 @@ impl Renderer {
             ],
             cut: f.cuts,
             wind,
+            weather: self.weather.shader_params(),
             shadow_scale,
             shadow_layers,
         };
@@ -907,6 +921,7 @@ impl Renderer {
                 StageDst::TreadInstances => &self.tread_instances.buf,
                 StageDst::TerrainInstances => &self.terrain_instances.buf,
                 StageDst::WaterInstances => &self.water_instances.buf,
+                StageDst::GroundDecalInstances => &self.ground_decal_instances.buf,
                 StageDst::Rects => &self.rects.buf,
                 StageDst::Decals => &self.decals_buf,
                 StageDst::Light(i) => &self.light_bufs[i],
@@ -1199,6 +1214,15 @@ impl Renderer {
                     draw_calls += 1;
                     triangles += (gm.range(bt.lod).len() as u64 / 3) * u64::from(bt.count);
                 }
+            }
+            // Ground decals over the opaque scene, under the sky: the sky
+            // draws only where nothing did, and decals lie on the ground.
+            if n_ground_decals > 0 {
+                pass.set_pipeline(&self.pipes.ground_decals);
+                pass.set_vertex_buffer(0, self.ground_decal_instances.buf.slice(..));
+                pass.draw(0..6, 0..n_ground_decals);
+                draw_calls += 1;
+                triangles += 2 * u64::from(n_ground_decals);
             }
             pass.set_pipeline(&self.pipes.sky);
             pass.draw(0..3, 0..1);
@@ -1739,6 +1763,7 @@ impl Renderer {
             decals: n_decals as u32,
             vfx_draws: vfx_calls,
             water_draws,
+            ground_decals: n_ground_decals,
             gpu_ms: std::mem::take(&mut self.stats.gpu_ms),
             gpu_frame_ms: self.stats.gpu_frame_ms,
             gpu_post_ms: self.stats.gpu_post_ms,

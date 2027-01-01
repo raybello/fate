@@ -45,6 +45,8 @@ struct Globals {
     cut1: vec4<f32>,
     // The wind field (FATE-128 motion), as `wind.wgsl` reads it.
     wind: array<vec4<f32>, 3>,
+    // Weather (FATE-160): x wetness, y puddle share, z rain, w unused.
+    weather: vec4<f32>,
     // Per cascade, the share of the shadow map's side it draws into
     // (FATE-128 noon perf: the farthest may use less).
     shadow_scale: vec4<f32>,
@@ -229,6 +231,40 @@ fn apply_decals(world: vec3<f32>, n: vec3<f32>, s: Surface) -> Surface {
             o.rough = mix(o.rough, 0.3, m);
             o.metal = mix(o.metal, 1.0, m);
         }
+    }
+    return o;
+}
+
+// Weather on a surface (FATE-160). Wetness (g.weather.x) darkens a surface
+// open to the sky by `soak` and makes it glossy; undersides stay dry. On
+// flat ground, puddles pool where a slow noise field passes the puddle share
+// (g.weather.y) times `pool`, how readily the material holds water: dark,
+// nearly mirror-smooth patches that the sky ambient reflects, flecked by
+// raindrops while it rains (g.weather.z).
+fn apply_weather(world: vec3<f32>, n: vec3<f32>, s: Surface, pool: f32, soak: f32) -> Surface {
+    let wet = g.weather.x;
+    if wet <= 0.0 {
+        return s;
+    }
+    var o = s;
+    let w = wet * smoothstep(-0.2, 0.6, n.y);
+    o.albedo = o.albedo * (1.0 - soak * w);
+    o.rough = mix(o.rough, o.rough * 0.35, w);
+    let share = g.weather.y * pool * smoothstep(0.93, 0.985, n.y);
+    if share > 0.0 {
+        let nz = fbm2(world.xz * 0.22) * 0.75 + noise2(world.xz * 1.3 + 7.0) * 0.25;
+        let t = 0.76 - share * 0.5;
+        let m = smoothstep(t - 0.025, t + 0.025, nz);
+        var still = 0.05;
+        if g.weather.z > 0.0 {
+            // Drops: cells that flick rough for a moment, re-drawn 10 times
+            // a second.
+            let frame = floor(g.eye.w * 10.0);
+            let drop = step(1.0 - 0.03 * g.weather.z, hash21(floor(world.xz * 14.0) + frame * 0.731));
+            still = mix(0.05, 0.14, drop);
+        }
+        o.albedo = mix(o.albedo, o.albedo * 0.45, m);
+        o.rough = mix(o.rough, still, m);
     }
     return o;
 }

@@ -87,4 +87,35 @@
         "yard_shell_stack2",
         "yard_shell_stack3",
     ],
+    // FATE-128 5d: the Brawl yard's props stand by the dozen at every
+    // distance in one view, and the prop class's three levels leave each
+    // drawing the level before for most of a band (a container at 90 m drew
+    // its 50 m level). These keep the class's three stops (20, 50 and 120 m)
+    // and add one between each and one at 200 m, each still a pixel at its
+    // distance, so in no band does a prop draw more than before. The far
+    // version follows at `structure_far_m`, as before.
+    own: [
+        (
+            models: [
+                "yard_barrier",
+                "yard_container",
+                "yard_crane",
+                "yard_fence_sheet",
+                "yard_pile_large",
+                "yard_pile_medium",
+                "yard_pile_small",
+                "yard_shell_single",
+                "yard_shell_stack2",
+                "yard_shell_stack3",
+            ],
+            levels: [
+                (triangles: 0.5,  error_m: 0.02, distance_m: 20.0),
+                (triangles: 0.32, error_m: 0.035, distance_m: 35.0),
+                (triangles: 0.2,  error_m: 0.05, distance_m: 50.0),
+                (triangles: 0.12, error_m: 0.08, distance_m: 80.0),
+                (triangles: 0.06, error_m: 0.12, distance_m: 120.0),
+                (triangles: 0.03, error_m: 0.2, distance_m: 200.0),
+            ],
+        ),
+    ],
 )
