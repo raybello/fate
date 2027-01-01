@@ -36,7 +36,7 @@ Each frame the client:
 3. Runs the demo: the frame goes into the `LiveInput` resource, which a `FixedPreUpdate` system copies into the sim's `CurrentInputs`.
 4. Calls `GameUi::end(renderer, frame, demo)`. It builds the `HudState` from the game, runs one egui pass for the HUD and menus, applies the menu events, tessellates, and puts the primitives in the `Frame`.
 
-The UI code shared by the clients (`crates/client-web/src/game_ui.rs`) is compiled into both, like `demo.rs`. Each client only translates its own events (`main.rs`, `web.rs`).
+The UI code shared by the clients (`crates/client/src/game_ui.rs`) lives in the shared `fate-client` crate with `demo.rs`. Each client only translates its own events (`main.rs`, `web.rs`).
 
 Input sampled in `begin` drives the sim ticks of the same frame, so input latency is under one frame, as the spec asks.
 
@@ -320,7 +320,7 @@ flowchart LR
   assets --> dg["fate-tools docs-gen"]
   list --> dg
   dg --> sheets["docs/assets/icons/<kind>.png<br/>contact sheets"]
-  dg --> table["crates/client-web/src/icons.rs<br/>include_bytes table"]
+  dg --> table["crates/client/src/icons.rs<br/>include_bytes table"]
   dg --> ref["reference/icons.md table"]
 ```
 

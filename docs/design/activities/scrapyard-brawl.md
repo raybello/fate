@@ -11,7 +11,8 @@ and the activity server plays it with `BrawlRules` (`crates/server-activity/src/
     - **The respawn vehicle is a stock armed pickup, not a copy of yours in Common parts.** You
       start in [your own vehicle](../../architecture/matchmaking.md#the-vehicle-a-player-brings).
       Without a weapon on it you start in the stock pickup too, are told why, and cannot lose
-      yours: the pickup every account starts with has no gun.
+      yours. The pickup every account starts with has a light machine gun on its hood, so it
+      plays as it is (owner-approved 2026-12-31).
     - **The report does not say how damaged each part is,** only that the vehicle was wrecked. Breaking the wreck down then uses the store's smallest wreck damage.
     - **The yard is fixed ground, not voxel terrain**: asphalt with a wall, two lines of breakable
       wreck shells (`prop.wreck_shell`) with three gaps each, and four ramps. Nothing in it is

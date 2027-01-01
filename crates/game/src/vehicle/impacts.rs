@@ -215,7 +215,7 @@ pub fn impact_boost(
                     pt.attached && (pt.colliders.contains(&ca) || pt.colliders.contains(&cb))
                 })
         });
-        let set = |world: &mut fate_sim::RapierWorld, n: u32| {
+        let set = |world: &mut dyn PhysicsWorld, n: u32| {
             for pt in a.parts.iter().filter(|pt| pt.attached) {
                 if world.body_exists(pt.body) {
                     world.set_extra_solver_iterations(pt.body, n);
@@ -275,7 +275,7 @@ pub fn detach_broken_parts(
 /// could not be detached.
 pub fn detach_part(
     commands: &mut Commands,
-    world: &mut fate_sim::RapierWorld,
+    world: &mut impl PhysicsWorld,
     entry: &mut VehicleEntry,
     idx: usize,
     q: &mut Query<(&mut SimBody, &mut BodyShapes)>,
