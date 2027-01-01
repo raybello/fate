@@ -200,6 +200,10 @@ struct Args {
     /// into this folder, then exit (FATE-128).
     #[arg(long, value_name = "DIR")]
     world_capture: Option<PathBuf>,
+    /// Capture each of the open world's landmarks by day and night and an
+    /// orbit of each headless into this folder, then exit (FATE-128).
+    #[arg(long, value_name = "DIR")]
+    landmark_capture: Option<PathBuf>,
     /// Capture placed structures at range from a height in the world
     /// sandbox and Mission 1, near and far versions, with their cost, into
     /// this folder, then exit (FATE-128).
@@ -1659,6 +1663,9 @@ fn main() -> Result<()> {
     }
     if let Some(dir) = &args.world_capture {
         return world_capture::run(dir);
+    }
+    if let Some(dir) = &args.landmark_capture {
+        return world_capture::run_landmarks(dir);
     }
     if let Some(dir) = &args.structures_capture {
         return structures_capture::run(dir, args.frames.unwrap_or(60));
