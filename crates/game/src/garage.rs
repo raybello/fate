@@ -545,6 +545,17 @@ pub fn rebuild(
     // Which garage vehicle it is, and its finish (FATE-98), stay with it.
     let garage_id = world.get::<GarageId>(old_entity).copied();
     let finish = world.get::<Finish>(old_entity).copied();
+    let parked = world.get::<crate::possess::Parked>(old_entity).is_some();
+    let possessable = world
+        .get::<crate::possess::Possessable>(old_entity)
+        .is_some();
+    let at = at.unwrap_or_else(|| iso_mul(&frame_world, &iso_inv(&frame_vs)));
+    // Validate the replacement before tearing down the old vehicle so a failed
+    // assembly (such as a missing sim model) leaves the existing vehicle and
+    // `Vehicles` entry intact, while still removing old bodies/entities before
+    // spawning new ones so physics handle order stays bit-identical.
+    crate::vehicle::validate_vehicle(def, lib, at)
+        .map_err(|e| CraftError::Incompatible(e.to_string()))?;
     {
         let mut p = world.resource_mut::<Physics>();
         for b in bodies {
@@ -558,12 +569,7 @@ pub fn rebuild(
             world.despawn(e);
         }
     }
-    let parked = world.get::<crate::possess::Parked>(old_entity).is_some();
-    let possessable = world
-        .get::<crate::possess::Possessable>(old_entity)
-        .is_some();
     world.despawn(old_entity);
-    let at = at.unwrap_or_else(|| iso_mul(&frame_world, &iso_inv(&frame_vs)));
     let new_entity = crate::vehicle::spawn_vehicle_in(world, def, lib, at)
         .map_err(|e| CraftError::Incompatible(e.to_string()))?;
     let (new_root, new_wheels) = {

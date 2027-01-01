@@ -10,7 +10,7 @@ use std::sync::Arc;
 use fate_core::{Mat4, Quat, Vec3, WorldOrigin};
 use fate_game::foliage::Foliage;
 use fate_render::lod::Dither;
-use fate_render::{Frame, GraphicsTable, Renderer};
+use fate_render::{Frame, GraphicsTable, InstanceGroupId, Renderer, StaticInstance};
 use fate_world::foliage::{FoliageCell, FoliageKind, FoliageParams, cell_of, scatter_cell};
 
 use super::impostor_view::{Impostor, Impostors};
@@ -26,7 +26,10 @@ struct CellDraw {
     scattered: Arc<Vec<fate_world::foliage::FoliageInstance>>,
     origin: fate_core::IVec3,
     removed: usize,
+    density: u32,
     items: Vec<Item>,
+    /// Retained GPU instance group for zero-copy interior cell submission.
+    gpu_group: Option<InstanceGroupId>,
 }
 
 /// A standing instance: its species, transform (local), tint, place (world
@@ -66,8 +69,12 @@ pub struct FoliageView {
     cells: BTreeMap<FoliageCell, CellDraw>,
     /// Each tree species' impostor card (FATE-128 noon perf).
     impostors: Impostors,
-    /// This frame's draws: per species, transforms, tints and dithers.
+    /// This frame's boundary-cell draws: per species, transforms, tints and dithers.
     batch: Vec<Vec<(Mat4, [f32; 3], Dither)>>,
+    /// This frame's interior-cell retained GPU instance groups.
+    active_groups: Vec<InstanceGroupId>,
+    /// Presentation-only scatter density multiplier (1 = normal, 5 = stress scene).
+    pub density_scale: u32,
     /// This frame's far trees as cards, and the camera they face.
     cards: Vec<Card>,
     eye: Vec3,
@@ -89,6 +96,8 @@ impl Default for FoliageView {
             cells: BTreeMap::new(),
             impostors: Impostors::new(n),
             batch: vec![Vec::new(); n],
+            active_groups: Vec::new(),
+            density_scale: 1,
             cards: Vec::new(),
             eye: Vec3::ZERO,
             order: Vec::new(),
@@ -116,9 +125,21 @@ impl FoliageView {
         };
         let origin = *app.world.resource::<WorldOrigin>();
         let params = FoliageParams::builtin();
+        let mut models_loaded = false;
         for (i, s) in params.species.iter().enumerate() {
             if self.models[i].is_none() {
                 self.models[i] = UploadedModel::load(r, &s.model.0);
+                if self.models[i].is_some() {
+                    models_loaded = true;
+                }
+            }
+        }
+        if models_loaded {
+            // Re-upload retained GPU groups so newly loaded species appear.
+            for c in self.cells.values_mut() {
+                if let Some(id) = c.gpu_group.take() {
+                    r.remove_instance_group(id);
+                }
             }
         }
         let table = GraphicsTable::builtin();
@@ -151,14 +172,21 @@ impl FoliageView {
             cell_of(params, at.x + prop_far, at.z + prop_far),
         );
         if self.cells.len() > CELL_CACHE {
+            for c in self.cells.values() {
+                if let Some(id) = c.gpu_group {
+                    r.remove_instance_group(id);
+                }
+            }
             self.cells.clear();
         }
         for v in &mut self.batch {
             v.clear();
         }
+        self.active_groups.clear();
         self.cards.clear();
         self.eye = eye;
         self.drawn = 0;
+        let density = self.density_scale.max(1);
         let half = params.cell_m * 0.5;
         let reach = half * core::f32::consts::SQRT_2;
         self.order.clear();
@@ -182,7 +210,11 @@ impl FoliageView {
                 }
                 let removed = foliage.removed.get(&cell).map_or(0, |r| r.len());
                 let scattered = match self.cells.get(&cell) {
-                    Some(c) if c.origin == origin.0 && c.removed == removed => None,
+                    Some(c)
+                        if c.origin == origin.0 && c.removed == removed && c.density == density =>
+                    {
+                        None
+                    }
                     Some(c) => Some(c.scattered.clone()),
                     None if built < FOLIAGE_CELLS_PER_FRAME => {
                         built += 1;
@@ -191,67 +223,132 @@ impl FoliageView {
                     None => continue,
                 };
                 if let Some(list) = scattered {
-                    let items = list
-                        .iter()
-                        .enumerate()
-                        .filter(|(i, _)| !foliage.is_removed(cell, *i))
-                        .filter(|(i, f)| {
-                            params.species[f.species as usize].kind != FoliageKind::Bush
-                                || keep_value(cell, *i) <= bush_keep
-                        })
-                        .map(|(i, f)| {
-                            let p = f.pos.chunk.as_vec3() * fate_core::CHUNK_SIZE + f.pos.local;
-                            // A stable tint per plant: brightness ±12 %, a
-                            // little towards yellow or green.
-                            let (k1, k2) =
-                                (keep_value(cell, i + 7919), keep_value(cell, i + 104_729));
-                            let br = 0.88 + 0.24 * k1;
-                            let tint = if matches!(
-                                params.species[f.species as usize].kind,
-                                FoliageKind::Prop | FoliageKind::Litter
-                            ) {
-                                [1.0; 3]
-                            } else {
-                                [br * (0.97 + 0.06 * k2), br, br * (1.03 - 0.06 * k2)]
-                            };
-                            let m = Mat4::from_scale_rotation_translation(
-                                Vec3::splat(f.scale),
-                                Quat::from_rotation_y(f.yaw),
-                                origin.to_local(f.pos),
+                    if let Some(old) = self.cells.remove(&cell)
+                        && let Some(id) = old.gpu_group
+                    {
+                        r.remove_instance_group(id);
+                    }
+                    let mut items = Vec::with_capacity(list.len() * density as usize);
+                    for (i, f) in list.iter().enumerate() {
+                        if foliage.is_removed(cell, i) {
+                            continue;
+                        }
+                        if params.species[f.species as usize].kind == FoliageKind::Bush
+                            && keep_value(cell, i) > bush_keep
+                        {
+                            continue;
+                        }
+                        let p = f.pos.chunk.as_vec3() * fate_core::CHUNK_SIZE + f.pos.local;
+                        // A stable tint per plant: brightness ±12 %, a
+                        // little towards yellow or green.
+                        let (k1, k2) = (keep_value(cell, i + 7919), keep_value(cell, i + 104_729));
+                        let br = 0.88 + 0.24 * k1;
+                        let tint = if matches!(
+                            params.species[f.species as usize].kind,
+                            FoliageKind::Prop | FoliageKind::Litter
+                        ) {
+                            [1.0; 3]
+                        } else {
+                            [br * (0.97 + 0.06 * k2), br, br * (1.03 - 0.06 * k2)]
+                        };
+                        let base_local = origin.to_local(f.pos);
+                        let m = Mat4::from_scale_rotation_translation(
+                            Vec3::splat(f.scale),
+                            Quat::from_rotation_y(f.yaw),
+                            base_local,
+                        );
+                        items.push(Item {
+                            species: f.species,
+                            m,
+                            tint,
+                            p,
+                            yaw: f.yaw,
+                            scale: f.scale,
+                        });
+                        // Presentation-only extra scatter copies when density_scale > 1.
+                        for copy in 1..density {
+                            let h_idx = i.wrapping_mul(31).wrapping_add(copy as usize * 1_000_003);
+                            let angle = keep_value(cell, h_idx) * core::f32::consts::TAU;
+                            let radius = 1.5 + keep_value(cell, h_idx + 17) * 5.5;
+                            let off = Vec3::new(angle.cos() * radius, 0.0, angle.sin() * radius);
+                            let yaw = f.yaw + keep_value(cell, h_idx + 53) * core::f32::consts::TAU;
+                            let sc = f.scale * (0.85 + 0.3 * keep_value(cell, h_idx + 97));
+                            let cm = Mat4::from_scale_rotation_translation(
+                                Vec3::splat(sc),
+                                Quat::from_rotation_y(yaw),
+                                base_local + off,
                             );
-                            Item {
+                            items.push(Item {
                                 species: f.species,
-                                m,
+                                m: cm,
                                 tint,
-                                p,
-                                yaw: f.yaw,
-                                scale: f.scale,
-                            }
-                        })
-                        .collect();
+                                p: p + off,
+                                yaw,
+                                scale: sc,
+                            });
+                        }
+                    }
                     self.cells.insert(
                         cell,
                         CellDraw {
                             scattered: list,
                             origin: origin.0,
                             removed,
+                            density,
                             items,
+                            gpu_group: None,
                         },
                     );
                 }
-                let inside = dc + reach < bush_far.min(far).min(imp_from);
-                let c = &self.cells[&cell];
-                for it in &c.items {
-                    let si = it.species as usize;
-                    let s = &params.species[si];
-                    let kind = s.kind;
-                    if (self.hide_litter && kind == FoliageKind::Litter)
-                        || (!self.hidden.is_empty() && self.hidden.contains(&s.id))
-                    {
-                        continue;
+                let inside_lim = if imp_m > 0.0 {
+                    bush_far.min(far).min(imp_from).min(litter_far)
+                } else {
+                    bush_far.min(far).min(litter_far)
+                };
+                let inside = !self.hide_litter && self.hidden.is_empty() && dc + reach < inside_lim;
+                if inside {
+                    let c = self.cells.get_mut(&cell).expect("cell inserted");
+                    if c.gpu_group.is_none() && !c.items.is_empty() {
+                        let mut statics = Vec::with_capacity(c.items.len());
+                        for it in &c.items {
+                            let si = it.species as usize;
+                            let Some(model) = &self.models[si] else {
+                                continue;
+                            };
+                            let s = &params.species[si];
+                            let Some(draws) = model.draws.get(&s.model.1) else {
+                                continue;
+                            };
+                            for &(mesh, mat) in draws {
+                                statics.push(StaticInstance {
+                                    mesh,
+                                    material: mat,
+                                    transform: it.m,
+                                    sway_m: s.sway_m,
+                                    tint: it.tint,
+                                });
+                            }
+                        }
+                        if !statics.is_empty() {
+                            c.gpu_group = Some(r.upload_instance_group(&statics));
+                        }
                     }
-                    let mut dither = Dither::Solid;
-                    if !inside {
+                    if let Some(id) = c.gpu_group {
+                        self.active_groups.push(id);
+                        self.drawn += c.items.len();
+                    }
+                } else {
+                    let c = &self.cells[&cell];
+                    for it in &c.items {
+                        let si = it.species as usize;
+                        let s = &params.species[si];
+                        let kind = s.kind;
+                        if (self.hide_litter && kind == FoliageKind::Litter)
+                            || (!self.hidden.is_empty() && self.hidden.contains(&s.id))
+                        {
+                            continue;
+                        }
+                        let mut dither = Dither::Solid;
                         let d = ((it.p.x - at.x).powi(2) + (it.p.z - at.z).powi(2)).sqrt();
                         // Beyond the plants' distance only props are drawn.
                         let lim = match kind {
@@ -285,9 +382,9 @@ impl FoliageView {
                                 dither = Dither::Out(t);
                             }
                         }
+                        self.batch[si].push((it.m, it.tint, dither));
+                        self.drawn += 1;
                     }
-                    self.batch[si].push((it.m, it.tint, dither));
-                    self.drawn += 1;
                 }
             }
         }
@@ -295,6 +392,9 @@ impl FoliageView {
 
     /// Draws this frame's instances.
     pub fn draw(&self, f: &mut Frame) {
+        for &id in &self.active_groups {
+            f.draw_instance_group(id);
+        }
         let params = FoliageParams::builtin();
         for (si, transforms) in self.batch.iter().enumerate() {
             let Some(model) = &self.models[si] else {
