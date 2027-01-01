@@ -72,6 +72,10 @@
     // The camp's stations get a cue when the player is this close and no
     // objective is in hand.
     station_range_m: 30.0,
+    // The nearest world cache with something left in it (a crate, a car
+    // trunk, a locker, luggage) gets a cue when the player is this close
+    // and no objective is in hand.
+    loot_range_m: 25.0,
     // Which cues each kind of target shows, and the HUD hint line it adds
     // when the objective has none of its own.
     kinds: [
@@ -85,5 +89,7 @@
         (kind: Station,  cues: [Ring, Marker],              hint: None),
         // Another player's vehicle in a match (FATE-60).
         (kind: Opponent, cues: [Marker, Arrow, Hint],       hint: Some("Wreck the other vehicle before time runs out")),
+        // A world cache not yet emptied, the nearest in range.
+        (kind: Loot,     cues: [Ring, Marker, Hint],        hint: Some("Stop by it and hold E to open it")),
     ],
 )
