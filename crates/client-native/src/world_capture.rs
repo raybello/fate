@@ -455,6 +455,9 @@ pub fn run_landmarks(out: &Path) -> Result<()> {
     let mut r = pollster::block_on(Renderer::headless(cfg))?;
     let mut d = Demo::with_mode(&mut r, "world.sandbox", 1, true).map_err(anyhow::Error::msg)?;
     d.show_overlay = false;
+    // Clear skies so every landmark is seen the same way: the seeded
+    // weather schedule (FATE-160) can put a view inside a dust storm.
+    d.weather.set_option("clear");
     for _ in 0..60 {
         d.app
             .world

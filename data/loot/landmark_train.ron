@@ -1,0 +1,16 @@
+// A loot cache in the spilled cargo of a derailed freight train (FATE-128
+// landmark, data/landmarks.ron): one charge of 2 picks. Whatever the train was
+// hauling: polymer, cloth, wire and steel, now and then a tyre or an armour
+// panel. Weighted picks only (no fixed lines, no empty picks), so every pick is
+// one drop and the 100k-roll odds check reads it. Solo claims are capped at
+// Uncommon (07a §6). Every number is tunable.
+(
+    version: 1,
+    source: "salvage.landmark.train",
+    drops: (base: 2, per_drop: 0, max: 2),
+    entries: [
+        (weight: 40, pool: ["mat.polymer", "mat.cloth", "mat.copper_wire"], amount: Some((14, 20))),
+        (weight: 40, pool: ["mat.scrap_steel", "mat.glass"], amount: Some((14, 20))),
+        (weight: 20, pool: ["tire.all_terrain", "panel.armour_*"], rarity: Some(Generic)),
+    ],
+)
