@@ -3,7 +3,7 @@
 //! (keyboard on the window; mouse, wheel and pointer lock on the canvas;
 //! gamepads polled through the Gamepad API each frame).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell, RefMut};
 use std::rc::Rc;
 
 use fate_render::{BackendPreference, PresetId, RenderConfig, Renderer, SurfaceTarget};
@@ -21,6 +21,47 @@ const SETTINGS_KEY: &str = "fate.settings";
 thread_local! {
     /// The player's lobby, once its connection is open (FATE-60).
     static LOBBY: RefCell<Option<crate::web_lobby::ModuleLobby>> = const { RefCell::new(None) };
+    /// Set by the panic hook on the first panic so later rAF, input and async
+    /// callbacks stop cleanly instead of hitting `RefCell already borrowed`.
+    static PANICKED: Cell<bool> = const { Cell::new(false) };
+}
+
+fn panicked() -> bool {
+    PANICKED.with(Cell::get)
+}
+
+/// Mutably borrows the frame loop state, returning `None` if a panic already
+/// occurred or the cell is already borrowed.
+fn try_borrow_loop(state: &Rc<RefCell<Loop>>) -> Option<RefMut<'_, Loop>> {
+    if panicked() {
+        return None;
+    }
+    state.try_borrow_mut().ok()
+}
+
+/// Installs a panic hook that logs the first panic once and shows `#error`
+/// instead of letting later frames cascade on a poisoned `RefCell`.
+fn install_panic_hook() {
+    static INSTALLED: std::sync::Once = std::sync::Once::new();
+    INSTALLED.call_once(|| {
+        std::panic::set_hook(Box::new(|info| {
+            let first = !PANICKED.with(|p| p.replace(true));
+            if !first {
+                return;
+            }
+            console_error_panic_hook::hook(info);
+            if let Some(el) = web_sys::window()
+                .and_then(|w| w.document())
+                .and_then(|d| d.get_element_by_id("error"))
+            {
+                let msg = format!(
+                    "Fate encountered an error and stopped:\n{info}\n\nReload the page to retry."
+                );
+                el.set_text_content(Some(&msg));
+                let _ = el.set_attribute("style", "display: block");
+            }
+        }));
+    });
 }
 
 /// The URL keys of a match from the queue: dropped on the way in and out.
@@ -60,7 +101,7 @@ struct Loop {
     cpu_ms: f64,
     /// Per frame, newest last: `(interval_ms, cpu_ms, triangles)` tuples, at most
     /// `FRAME_LOG` frames (FATE-37: the frame-interval chart of the VFX prewarm).
-    frame_log: std::collections::VecDeque<(f32, f32, u64)>,
+    frame_log: std::collections::VecDeque<(f32, f32, u64, f32, u32)>,
     /// Reusable buffer for joining `frame_log` into `data-frame-log`.
     frame_log_buf: String,
     /// Frames drawn.
@@ -71,6 +112,7 @@ struct Loop {
     frame_ms_arr: Option<js_sys::Array>,
     /// Cached DOM attribute states so we never poll or rewrite unchanged values.
     last_audio: Option<bool>,
+    last_menu: Option<&'static str>,
     last_inventory_g: Option<u64>,
     first_frame_logged: bool,
     vfx_warm_logged: bool,
@@ -138,7 +180,7 @@ const SAVES_OFF: &str =
 /// `data-backend` (`WebGPU` or `WebGL2`) for tests and screenshots.
 #[wasm_bindgen]
 pub async fn start(canvas_id: String) -> Result<(), JsValue> {
-    console_error_panic_hook::set_once();
+    install_panic_hook();
     // Logs go to the console at INFO and up, and not into the page's
     // performance timeline: tracing-wasm's default (TRACE, every event a
     // `performance.measure`) kept an entry per log line for the session
@@ -182,6 +224,12 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
         .await
         .map_err(err)?;
     renderer.set_model_lods(!opts.lods_off);
+    if let Some(on) = opts.gpu_cull {
+        renderer.set_gpu_culling(on);
+    }
+    if let Some(on) = opts.hiz {
+        renderer.set_hiz_culling(on);
+    }
     renderer.post_mut().enabled = !opts.post_off;
     let time = fate_render::day_night::TimeOption::parse(&opts.time);
     if let Some(fate_render::day_night::TimeOption::Preset(lighting)) = &time {
@@ -192,6 +240,18 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
     canvas.set_attribute(
         "data-gpu-timing",
         if renderer.gpu_timing() { "1" } else { "0" },
+    )?;
+    canvas.set_attribute(
+        "data-gpu-cull",
+        if renderer.gpu_culling() { "1" } else { "0" },
+    )?;
+    canvas.set_attribute(
+        "data-mdi",
+        if renderer.multi_draw_indirect() {
+            "1"
+        } else {
+            "0"
+        },
     )?;
     // Sound (FATE-39): the mixer runs now; Web Audio starts on the first gesture.
     let audio = crate::web_audio::WebAudio::new(&window)?;
@@ -244,6 +304,7 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
         perf: window.performance(),
         frame_ms_arr: None,
         last_audio: None,
+        last_menu: None,
         last_inventory_g: None,
         first_frame_logged: false,
         vfx_warm_logged: false,
@@ -348,6 +409,7 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
     if let Some(time) = time {
         demo.set_time(time);
     }
+    demo.foliage.density_scale = opts.scatter.max(1);
     if let Some(tier) = opts
         .gi
         .as_deref()
@@ -453,41 +515,76 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
             } else {
                 crate::idb::IdbStore::open_slots(&[&snap, &journal]).await
             };
-            // Too late: the scene already started without saves.
-            if state.borrow().save != SaveState::Pending {
-                return;
+            // Too late: the scene already started without saves, or the loop panicked.
+            {
+                let Some(mut s) = try_borrow_loop(&state) else {
+                    return;
+                };
+                if s.save != SaveState::Pending {
+                    return;
+                }
+                // Attaching takes tens of ms in all, so each part gets a frame
+                // that streams nothing else (FATE-65).
+                s.save = SaveState::Attaching;
             }
-            // Attaching takes tens of ms in all, so each part gets a frame
-            // that streams nothing else (FATE-65).
-            state.borrow_mut().save = SaveState::Attaching;
             if let Ok(m) = meta {
                 crate::demo::next_frame().await;
                 let storage = crate::demo::solo_meta::SlotStorage::new(Box::new(m), "profile-0");
-                let open = crate::demo::solo_meta::SoloMeta::open(Box::new(storage), "profile-0");
+                let mut open =
+                    crate::demo::solo_meta::SoloMeta::open(Box::new(storage), "profile-0");
+                // Fetch sim models for vehicles and items in the solo store
+                // (e.g. the starter pickup's gun) before attaching and
+                // binding the player vehicle (FATE-132, FATE-136).
+                if let Ok(meta_store) = open.as_mut() {
+                    let paths = crate::sim_models::for_meta(meta_store);
+                    if !paths.is_empty() {
+                        crate::sim_models::fetch(&paths).await;
+                    }
+                }
                 crate::demo::next_frame().await;
-                let attached = open.and_then(|m| state.borrow_mut().demo.attach_opened_meta(m));
+                let attached = open.and_then(|m| {
+                    let Some(mut s) = try_borrow_loop(&state) else {
+                        return Ok(());
+                    };
+                    s.demo.attach_opened_meta(m)
+                });
                 if let Err(e) = attached {
                     web_sys::console::warn_1(&e.into());
                 }
             }
             crate::demo::next_frame().await;
+            if panicked() {
+                return;
+            }
             let found = match opened {
-                Ok(store) => match state.borrow_mut().demo.attach_save(Box::new(store)) {
-                    Ok(found) => Some(found),
-                    Err(e) => {
-                        web_sys::console::warn_1(&e.into());
-                        None
+                Ok(store) => {
+                    let Some(mut s) = try_borrow_loop(&state) else {
+                        return;
+                    };
+                    match s.demo.attach_save(Box::new(store)) {
+                        Ok(found) => Some(found),
+                        Err(e) => {
+                            web_sys::console::warn_1(&e.into());
+                            None
+                        }
                     }
-                },
+                }
                 Err(e) => {
                     web_sys::console::warn_1(&e);
                     None
                 }
             };
             crate::demo::next_frame().await;
-            state.borrow_mut().demo.prepare();
+            {
+                let Some(mut s) = try_borrow_loop(&state) else {
+                    return;
+                };
+                s.demo.prepare();
+            }
             crate::demo::next_frame().await;
-            let mut s = state.borrow_mut();
+            let Some(mut s) = try_borrow_loop(&state) else {
+                return;
+            };
             match found {
                 Some(found) => {
                     s.save = SaveState::Ready;
@@ -537,8 +634,14 @@ fn run_frames(
     let next = cb.clone();
     let (win, canvas, state) = (window.clone(), canvas.clone(), state.clone());
     *cb.borrow_mut() = Some(Closure::new(move |now_ms: f64| {
-        frame(&win, &canvas, &mut state.borrow_mut(), now_ms);
-        if let Some(f) = next.borrow().as_ref() {
+        let Some(mut s) = try_borrow_loop(&state) else {
+            return;
+        };
+        frame(&win, &canvas, &mut s, now_ms);
+        drop(s);
+        if !panicked()
+            && let Some(f) = next.borrow().as_ref()
+        {
             let _ = win.request_animation_frame(f.as_ref().unchecked_ref());
         }
     }));
@@ -589,6 +692,15 @@ fn frame(win: &web_sys::Window, canvas: &web_sys::HtmlCanvasElement, s: &mut Loo
     if s.last_audio != Some(running) {
         s.last_audio = Some(running);
         let _ = canvas.set_attribute("data-audio", if running { "running" } else { "waiting" });
+    }
+    let menu = match s.ui.menu.screen() {
+        Some(fate_ui::menu::Screen::Title) => "title",
+        Some(_) => "open",
+        None => "closed",
+    };
+    if s.last_menu != Some(menu) {
+        s.last_menu = Some(menu);
+        let _ = canvas.set_attribute("data-menu", menu);
     }
     // A store that has not opened in time: play without saves.
     if s.save == SaveState::Pending && perf_now(s) - s.save_wait_from > SAVE_WAIT_MS {
@@ -712,8 +824,9 @@ fn frame(win: &web_sys::Window, canvas: &web_sys::HtmlCanvasElement, s: &mut Loo
     }
     let st = s.renderer.stats();
     let tris = st.triangles + st.shadow_triangles;
+    let gpu_ms = st.gpu_total_ms().unwrap_or(0.0);
     s.frame_log
-        .push_back(((dt * 1e3) as f32, spent as f32, tris));
+        .push_back(((dt * 1e3) as f32, spent as f32, tris, gpu_ms, st.draw_calls));
     s.frames += 1;
     s.cpu_ms = if s.cpu_ms == 0.0 {
         spent
@@ -723,16 +836,20 @@ fn frame(win: &web_sys::Window, canvas: &web_sys::HtmlCanvasElement, s: &mut Loo
     if s.frames.is_multiple_of(60) {
         use std::fmt::Write as _;
         s.frame_log_buf.clear();
-        for (idx, &(interval, cpu, t)) in s.frame_log.iter().enumerate() {
+        for (idx, &(interval, cpu, t, gpu, draws)) in s.frame_log.iter().enumerate() {
             if idx > 0 {
                 s.frame_log_buf.push(',');
             }
-            let _ = write!(s.frame_log_buf, "{interval:.1}/{cpu:.1}/{t}");
+            let _ = write!(
+                s.frame_log_buf,
+                "{interval:.1}/{cpu:.1}/{t}/{gpu:.2}/{draws}"
+            );
         }
         let _ = canvas.set_attribute("data-frame-log", &s.frame_log_buf);
         // FATE-131: frames so far, so a profiler polling the log can stitch
         // a run longer than the log.
         let _ = canvas.set_attribute("data-frames", &s.frames.to_string());
+        let _ = canvas.set_attribute("data-instances", &st.instances.to_string());
         if let Some(post_ms) = st.post_ms() {
             let _ = canvas.set_attribute("data-post-gpu-ms", &format!("{post_ms:.3}"));
         }
@@ -985,8 +1102,9 @@ fn listen(
             ) {
                 e.prevent_default();
             }
-            if !(down && e.repeat()) {
-                let mut s = st.borrow_mut();
+            if !(down && e.repeat())
+                && let Some(mut s) = try_borrow_loop(&st)
+            {
                 s.ui.key(&key, down);
                 // Printable keys also type into the feedback note.
                 if down && key.chars().count() == 1 {
@@ -997,7 +1115,9 @@ fn listen(
     }
     let st = state.clone();
     on(window, "blur", move |_: web_sys::Event| {
-        let mut s = st.borrow_mut();
+        let Some(mut s) = try_borrow_loop(&st) else {
+            return;
+        };
         s.ui.input.release_all();
         if s.demo.playing() {
             s.ui.pause();
@@ -1006,7 +1126,9 @@ fn listen(
     let st = state.clone();
     let win = window.clone();
     on(canvas, "mousemove", move |e: web_sys::MouseEvent| {
-        let mut s = st.borrow_mut();
+        let Some(mut s) = try_borrow_loop(&st) else {
+            return;
+        };
         if s.locked {
             s.ui.input
                 .mouse_motion(e.movement_x() as f32, e.movement_y() as f32);
@@ -1018,7 +1140,9 @@ fn listen(
     let st = state.clone();
     let c = canvas.clone();
     on(canvas, "mousedown", move |e: web_sys::MouseEvent| {
-        let mut s = st.borrow_mut();
+        let Some(mut s) = try_borrow_loop(&st) else {
+            return;
+        };
         s.ui.pointer_button(e.button() as u8, true);
         // A click while playing takes the pointer lock.
         if s.ui.playing() && s.demo.playing() && !s.locked {
@@ -1027,7 +1151,9 @@ fn listen(
     })?;
     let st = state.clone();
     on(window, "mouseup", move |e: web_sys::MouseEvent| {
-        st.borrow_mut().ui.pointer_button(e.button() as u8, false);
+        if let Some(mut s) = try_borrow_loop(&st) {
+            s.ui.pointer_button(e.button() as u8, false);
+        }
     })?;
     on(canvas, "contextmenu", |e: web_sys::MouseEvent| {
         e.prevent_default()
@@ -1035,7 +1161,9 @@ fn listen(
     let st = state.clone();
     on(canvas, "wheel", move |e: web_sys::WheelEvent| {
         e.prevent_default();
-        let mut s = st.borrow_mut();
+        let Some(mut s) = try_borrow_loop(&st) else {
+            return;
+        };
         let dy = e.delta_y();
         if dy != 0.0 {
             s.ui.input
@@ -1049,7 +1177,9 @@ fn listen(
     let c: web_sys::Element = canvas.clone().into();
     let doc = document.clone();
     on(document, "pointerlockchange", move |_: web_sys::Event| {
-        let mut s = st.borrow_mut();
+        let Some(mut s) = try_borrow_loop(&st) else {
+            return;
+        };
         let locked = doc.pointer_lock_element().is_some_and(|el| el == c);
         // Esc releases the lock before the page sees the key: pause.
         if s.locked && !locked && s.ui.playing() {

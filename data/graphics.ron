@@ -48,6 +48,12 @@
     shadow_far_every: 4,
     shadow_far_scale: 0.5,
     shadow_small_m: 0.6,
+    // FATE-128 Brawl shadows: the next far map is drawn over all 4 of
+    // those frames, a quarter of its casters each, so no frame draws more
+    // than a quarter; and each caster draws the coarsest LOD level that
+    // strays from its full mesh by at most one texel of its cascade.
+    shadow_far_parts: 4,
+    shadow_lod_texels: 1.0,
     // Terrain chunks past 128 m draw a coarser level, their vertices
     // clustered on twice the voxel size with the chunk edges kept, in the
     // view and the shadows; the simulation keeps its own chunks.

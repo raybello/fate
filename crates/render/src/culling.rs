@@ -29,6 +29,11 @@ impl Frustum {
             .iter()
             .all(|p| p.truncate().dot(centre) + p.w >= -radius)
     }
+
+    /// The six inward-pointing plane equations `[nx, ny, nz, d]` for GPU upload.
+    pub fn planes_raw(&self) -> [[f32; 4]; 6] {
+        self.planes.map(|p| p.to_array())
+    }
 }
 
 /// A bounding sphere for `positions`: the centre of their box and the

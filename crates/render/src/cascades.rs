@@ -124,15 +124,20 @@ pub fn fit(
 }
 
 /// Which of the far cascade's casters a pass draws (FATE-128 noon perf):
-/// a refresh is spread over two frames, every other caster each.
+/// a refresh is spread over several frames, every `of`-th caster each.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum FarPart {
     /// Every caster, the layer cleared first.
     All,
-    /// The even ones, into a cleared layer nothing samples yet.
-    First,
-    /// The odd ones, on top of the first; the layer is sampled from now.
-    Second,
+    /// Casters `k`, `k + of`, `k + 2 of` and so on. Part 0 clears the
+    /// layer nothing samples yet; the others draw over it, and the layer
+    /// is sampled from the frame of the last part (`of - 1`).
+    Slice {
+        /// Which part, from 0.
+        k: u8,
+        /// How many parts.
+        of: u8,
+    },
 }
 
 impl FarPart {
@@ -140,14 +145,13 @@ impl FarPart {
     pub fn has(self, i: usize) -> bool {
         match self {
             FarPart::All => true,
-            FarPart::First => i.is_multiple_of(2),
-            FarPart::Second => i % 2 == 1,
+            FarPart::Slice { k, of } => i % usize::from(of.max(1)) == usize::from(k),
         }
     }
 
     /// Whether the pass clears its layer first.
     pub fn clears(self) -> bool {
-        self != FarPart::Second
+        matches!(self, FarPart::All | FarPart::Slice { k: 0, .. })
     }
 }
 
@@ -174,16 +178,19 @@ pub struct FarCache {
     age: u32,
     cascades: u32,
     size: u32,
-    next: Option<(Cascade, Vec3)>,
+    /// The map being drawn into the spare layer, its sun and the parts
+    /// drawn so far.
+    next: Option<(Cascade, Vec3, u8)>,
 }
 
 /// One frame of the far cascade with the view's fit `fit`: the cascade and
 /// layer to sample, and the pass to draw, if any. A map is kept while the
 /// sun holds (dot over 0.99999) and it covers `fit` (centre within 4 % of
-/// its radius). After `every - 1` frames of reuse the next map is drawn
-/// into the spare layer over two frames (half the casters each, `every`
-/// 2 or more) and then sampled; when the view or sun outruns it, or the
-/// cascade count or map size change, it is drawn whole at once.
+/// its radius). Every `every` frames the next map is drawn into the spare
+/// layer over the last `parts` of them (one part of the casters each;
+/// `parts` is clamped to 1..=`every`, and 1 draws it whole) and then
+/// sampled; when the view or sun outruns it, or the cascade count or map
+/// size change, it is drawn whole at once.
 pub fn far_step(
     cache: &mut Option<FarCache>,
     fit: Cascade,
@@ -191,7 +198,9 @@ pub fn far_step(
     cascades: u32,
     size: u32,
     every: u32,
+    parts: u32,
 ) -> (Cascade, u32, Option<FarDraw>) {
+    let of = parts.clamp(1, every.max(1)).min(u32::from(u8::MAX)) as u8;
     let fi = cascades.saturating_sub(1);
     let spare = |l: u32| if l == fi { cascades } else { fi };
     let holds = |c: &Cascade, s: Vec3| s.dot(sun) > 0.999_99 && c.covers(&fit, 0.04);
@@ -202,9 +211,20 @@ pub fn far_step(
     {
         layer = k.layer;
         if holds(&k.shown, k.sun) {
-            if let Some((c, s)) = k.next.take() {
+            if let Some((c, s, done)) = k.next.take() {
                 if holds(&c, s) {
                     let to = spare(k.layer);
+                    let part = FarPart::Slice { k: done, of };
+                    let draw = FarDraw {
+                        cascade: c,
+                        layer: to,
+                        part,
+                    };
+                    if done + 1 < of {
+                        k.age += 1;
+                        k.next = Some((c, s, done + 1));
+                        return (k.shown, k.layer, Some(draw));
+                    }
                     *k = FarCache {
                         shown: c,
                         sun: s,
@@ -213,22 +233,17 @@ pub fn far_step(
                         next: None,
                         ..*k
                     };
-                    let draw = FarDraw {
-                        cascade: c,
-                        layer: to,
-                        part: FarPart::Second,
-                    };
                     return (c, to, Some(draw));
                 }
             } else if k.age + 1 < every {
                 k.age += 1;
                 let mut draw = None;
-                if every >= 2 && k.age + 1 == every {
-                    k.next = Some((fit, sun));
+                if of >= 2 && k.age + u32::from(of) == every + 1 {
+                    k.next = Some((fit, sun, 1));
                     draw = Some(FarDraw {
                         cascade: fit,
                         layer: spare(k.layer),
-                        part: FarPart::First,
+                        part: FarPart::Slice { k: 0, of },
                     });
                 }
                 return (k.shown, k.layer, draw);
@@ -272,37 +287,76 @@ mod tests {
         let sun = Vec3::Y;
         let parts: Vec<_> = (0..9)
             .map(|_| {
-                let (_, layer, d) = far_step(&mut cache, far(0.0), sun, 3, 2048, 4);
+                let (_, layer, d) = far_step(&mut cache, far(0.0), sun, 3, 2048, 4, 2);
                 (layer, d.map(|d| (d.layer, d.part)))
             })
             .collect();
         use FarPart::*;
+        let half = |k| Slice { k, of: 2 };
         assert_eq!(
             parts,
             vec![
                 (2, Some((2, All))),
                 (2, None),
                 (2, None),
-                (2, Some((3, First))),
-                (3, Some((3, Second))),
+                (2, Some((3, half(0)))),
+                (3, Some((3, half(1)))),
                 (3, None),
                 (3, None),
-                (3, Some((2, First))),
-                (2, Some((2, Second))),
+                (3, Some((2, half(0)))),
+                (2, Some((2, half(1)))),
             ]
         );
+    }
+
+    #[test]
+    fn the_far_cascade_can_refresh_a_quarter_each_frame() {
+        let mut cache = None;
+        let sun = Vec3::Y;
+        let parts: Vec<_> = (0..9)
+            .map(|_| {
+                let (_, layer, d) = far_step(&mut cache, far(0.0), sun, 3, 2048, 4, 4);
+                (layer, d.map(|d| (d.layer, d.part)))
+            })
+            .collect();
+        use FarPart::*;
+        let q = |k| Slice { k, of: 4 };
+        assert_eq!(
+            parts,
+            vec![
+                (2, Some((2, All))),
+                (2, Some((3, q(0)))),
+                (2, Some((3, q(1)))),
+                (2, Some((3, q(2)))),
+                (3, Some((3, q(3)))),
+                (3, Some((2, q(0)))),
+                (3, Some((2, q(1)))),
+                (3, Some((2, q(2)))),
+                (2, Some((2, q(3)))),
+            ]
+        );
+        // One part (or more parts than frames) draws each map whole.
+        let mut cache = None;
+        let whole: Vec<_> = (0..5)
+            .map(|_| {
+                far_step(&mut cache, far(0.0), sun, 3, 2048, 4, 1)
+                    .2
+                    .map(|d| d.part)
+            })
+            .collect();
+        assert_eq!(whole, vec![Some(All), None, None, None, Some(All)]);
     }
 
     #[test]
     fn a_far_map_the_view_outran_is_drawn_whole_at_once() {
         let mut cache = None;
         let sun = Vec3::Y;
-        far_step(&mut cache, far(0.0), sun, 3, 2048, 4);
+        far_step(&mut cache, far(0.0), sun, 3, 2048, 4, 2);
         for _ in 0..3 {
-            far_step(&mut cache, far(0.0), sun, 3, 2048, 4);
+            far_step(&mut cache, far(0.0), sun, 3, 2048, 4, 2);
         }
         // Half drawn into layer 3; the view jumps 10 m (over 4 % of 100 m).
-        let (c, layer, d) = far_step(&mut cache, far(10.0), sun, 3, 2048, 4);
+        let (c, layer, d) = far_step(&mut cache, far(10.0), sun, 3, 2048, 4, 2);
         let d = d.unwrap();
         assert_eq!((layer, d.layer, d.part), (2, 2, FarPart::All));
         assert_eq!(c.centre.x, 10.0);
@@ -314,16 +368,26 @@ mod tests {
             3,
             2048,
             4,
+            2,
         );
         assert_eq!(d.unwrap().part, FarPart::All);
     }
 
     #[test]
-    fn a_far_part_takes_every_other_caster() {
-        let first: Vec<_> = (0..5).filter(|i| FarPart::First.has(*i)).collect();
-        let second: Vec<_> = (0..5).filter(|i| FarPart::Second.has(*i)).collect();
+    fn a_far_part_takes_every_of_th_caster() {
+        let first: Vec<_> = (0..5)
+            .filter(|i| FarPart::Slice { k: 0, of: 2 }.has(*i))
+            .collect();
+        let second: Vec<_> = (0..5)
+            .filter(|i| FarPart::Slice { k: 1, of: 2 }.has(*i))
+            .collect();
         assert_eq!((first, second), (vec![0, 2, 4], vec![1, 3]));
-        assert!(FarPart::All.clears() && FarPart::First.clears() && !FarPart::Second.clears());
+        let third: Vec<_> = (0..9)
+            .filter(|i| FarPart::Slice { k: 2, of: 4 }.has(*i))
+            .collect();
+        assert_eq!(third, vec![2, 6]);
+        assert!(FarPart::All.clears() && FarPart::Slice { k: 0, of: 4 }.clears());
+        assert!(!FarPart::Slice { k: 1, of: 2 }.clears());
     }
 
     #[test]

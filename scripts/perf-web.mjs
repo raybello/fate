@@ -103,7 +103,7 @@ function defaultChrome() {
 const browser = await pw.chromium.launch({
   executablePath: opt("--chrome", defaultChrome()),
   headless: true,
-  args: ["--enable-unsafe-webgpu", "--enable-features=WebGPU,Vulkan", "--use-angle=metal", "--enable-gpu", "--disable-software-rasterizer", "--ignore-gpu-blocklist", "--disable-background-timer-throttling", "--disable-renderer-backgrounding"],
+  args: ["--enable-unsafe-webgpu", "--enable-dawn-features=allow_unsafe_apis", "--enable-features=WebGPU,Vulkan", "--use-angle=metal", "--enable-gpu", "--disable-software-rasterizer", "--ignore-gpu-blocklist", "--disable-background-timer-throttling", "--disable-renderer-backgrounding"],
 });
 mkdirSync(out, { recursive: true });
 if (args.includes("--startup")) {
@@ -183,7 +183,7 @@ for (const [name, scene, sceneSeconds, sceneQuery] of activeScenes) {
     await page.waitForTimeout(Math.min(15000, end - Date.now()));
     await poll();
   }
-  const rows = pairs.map(([interval, cpu, triangles = 0], frame) => JSON.stringify({ frame, tick: 0, cpu_ms: cpu, demo_ms: cpu, gpu_wait_ms: 0, gpu_ms: 0, interval_ms: interval, draws: 0, triangles, spans: {} }));
+  const rows = pairs.map(([interval, cpu, triangles = 0, gpu = 0, draws = 0], frame) => JSON.stringify({ frame, tick: 0, cpu_ms: cpu, demo_ms: cpu, gpu_wait_ms: 0, gpu_ms: gpu, interval_ms: interval, draws, triangles, spans: {} }));
   writeFileSync(join(out, `${name}.json`), rows.join("\n") + "\n");
   if (measures) {
     const top = Object.entries(spans).sort((a, b) => b[1].max - a[1].max).slice(0, 40);

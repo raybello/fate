@@ -86,6 +86,23 @@ impl GpuTimer {
         })
     }
 
+    /// Timestamp writes for a compute pass labelled `label`, if this frame is timed.
+    pub fn compute_pass(
+        &mut self,
+        label: &'static str,
+    ) -> Option<wgpu::ComputePassTimestampWrites<'_>> {
+        let i = self.labels.len() as u32 * 2;
+        if !self.active || i + 2 > MAX_QUERIES {
+            return None;
+        }
+        self.labels.push(label);
+        Some(wgpu::ComputePassTimestampWrites {
+            query_set: &self.set,
+            beginning_of_pass_write_index: Some(i),
+            end_of_pass_write_index: Some(i + 1),
+        })
+    }
+
     /// Records the resolve and copy at the end of the frame.
     pub fn resolve(&mut self, enc: &mut wgpu::CommandEncoder) {
         if !self.active || self.labels.is_empty() {

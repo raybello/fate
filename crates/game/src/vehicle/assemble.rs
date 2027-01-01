@@ -12,17 +12,26 @@ pub fn spawn_vehicle(
     spawn_vehicle_in(&mut app.world, def, lib, at)
 }
 
-/// [`spawn_vehicle`] on a bare world (exclusive systems, the garage).
-pub fn spawn_vehicle_in(
-    world: &mut World,
+/// Checks that `def` can be assembled and spawned from `lib` without mutating
+/// the physics world or ECS. Used by [`crate::garage::rebuild`] so a failed
+/// rebuild leaves the existing vehicle intact while preserving teardown-before-
+/// spawn physics handle order.
+pub fn validate_vehicle(
     def: &VehicleDef,
     lib: &PartLibrary,
     at: Isometry,
-) -> Result<Entity, VehicleError> {
-    let assembly = {
-        let mut p = world.resource_mut::<Physics>();
-        vehicle::assemble(&mut p.world, def, lib, at)?
-    };
+) -> Result<(), VehicleError> {
+    let mut dry = DryRunWorld::default();
+    let assembly = vehicle::assemble(&mut dry, def, lib, at)?;
+    check_anti_roll(&assembly, def)?;
+    walking_beam_corners(&assembly, def)?;
+    Ok(())
+}
+
+fn check_anti_roll(
+    assembly: &VehicleAssembly,
+    def: &VehicleDef,
+) -> Result<Vec<(usize, usize, f32)>, VehicleError> {
     let mut anti_roll = Vec::new();
     for bar in &def.anti_roll {
         let find = |a: &str| {
@@ -35,6 +44,150 @@ pub fn spawn_vehicle_in(
         };
         anti_roll.push((find(&bar.left)?, find(&bar.right)?, bar.stiffness_nm_rad));
     }
+    Ok(anti_roll)
+}
+
+struct WalkingBeamCorners {
+    wf: usize,
+    af: usize,
+    wr: usize,
+    ar: usize,
+    share: f32,
+}
+
+fn walking_beam_corners(
+    assembly: &VehicleAssembly,
+    def: &VehicleDef,
+) -> Result<Vec<WalkingBeamCorners>, VehicleError> {
+    let arm = |corner: &str| -> Option<(usize, usize)> {
+        let i = assembly.wheels.iter().position(|w| {
+            let mut ch = corner.chars();
+            Some(w.axle) == ch.next() && Some(w.left) == ch.next().map(|c| c == 'l')
+        })?;
+        let part = assembly.parts[assembly.wheels[i].part].parent?;
+        Some((i, assembly.parts[part].parent?))
+    };
+    let mut out = Vec::with_capacity(def.walking_beams.len());
+    for beam in &def.walking_beams {
+        let (Some((wf, af)), Some((wr, ar))) = (arm(&beam.front), arm(&beam.rear)) else {
+            return Err(VehicleError::Assembly {
+                vehicle: def.id.clone(),
+                message: format!(
+                    "walking beam {} / {}: no such corners",
+                    beam.front, beam.rear
+                ),
+            });
+        };
+        out.push(WalkingBeamCorners {
+            wf,
+            af,
+            wr,
+            ar,
+            share: beam.share,
+        });
+    }
+    Ok(out)
+}
+
+/// No-op [`PhysicsWorld`] for [`validate_vehicle`].
+#[derive(Default)]
+struct DryRunWorld {
+    bodies: Vec<fate_sim::BodyState>,
+    next_collider: u32,
+    next_joint: u32,
+}
+
+impl PhysicsWorld for DryRunWorld {
+    fn add_body(&mut self, d: &fate_sim::BodyDesc) -> BodyHandle {
+        let idx = self.bodies.len() as u32;
+        self.bodies.push(fate_sim::BodyState {
+            pos: d.pos,
+            rot: d.rot,
+            lin_vel: d.lin_vel,
+            ang_vel: d.ang_vel,
+            sleeping: false,
+        });
+        BodyHandle(idx)
+    }
+    fn add_collider(
+        &mut self,
+        _body: BodyHandle,
+        _d: &fate_sim::ColliderDesc,
+    ) -> fate_sim::ColliderHandle {
+        let idx = self.next_collider;
+        self.next_collider += 1;
+        fate_sim::ColliderHandle(idx)
+    }
+    fn add_joint(&mut self, _d: &fate_sim::JointDesc) -> JointHandle {
+        let idx = self.next_joint;
+        self.next_joint += 1;
+        JointHandle(idx)
+    }
+    fn remove_body(&mut self, _h: BodyHandle) {}
+    fn remove_joint(&mut self, _h: JointHandle) {}
+    fn body_exists(&self, h: BodyHandle) -> bool {
+        (h.0 as usize) < self.bodies.len()
+    }
+    fn joint_exists(&self, h: JointHandle) -> bool {
+        h.0 < self.next_joint
+    }
+    fn set_motor(&mut self, _j: JointHandle, _target_vel: f32, _max_torque: f32) {}
+    fn apply_force_at(&mut self, _b: BodyHandle, _f: Vec3, _point: Vec3) {}
+    fn apply_torque(&mut self, _b: BodyHandle, _t: Vec3) {}
+    fn body_state(&self, b: BodyHandle) -> fate_sim::BodyState {
+        self.bodies.get(b.0 as usize).copied().unwrap_or_default()
+    }
+    fn set_body_state(&mut self, b: BodyHandle, s: &fate_sim::BodyState) {
+        if let Some(slot) = self.bodies.get_mut(b.0 as usize) {
+            *slot = *s;
+        }
+    }
+    fn shift_origin(&mut self, _offset: Vec3) {}
+    fn step(&mut self, _cfg: &fate_sim::StepConfig, _events: &mut Vec<PhysicsEvent>) {}
+    fn raycast(
+        &self,
+        _origin: Vec3,
+        _dir: Vec3,
+        _max: f32,
+        _filter: QueryFilter,
+    ) -> Option<RayHit> {
+        None
+    }
+    fn shape_cast(
+        &self,
+        _shape: &fate_sim::Shape,
+        _pos: Vec3,
+        _rot: Quat,
+        _dir: Vec3,
+        _max: f32,
+        _filter: QueryFilter,
+    ) -> Option<fate_sim::ShapeHit> {
+        None
+    }
+    fn snapshot(&self) -> Vec<u8> {
+        Vec::new()
+    }
+    fn restore(&mut self, _bytes: &[u8]) {}
+    fn state_hash(&self) -> u64 {
+        0
+    }
+    fn set_spring(&mut self, _j: JointHandle, _rest: f32, _stiffness: f32, _damping: f32) {}
+    fn remove_collider(&mut self, _c: fate_sim::ColliderHandle) {}
+    fn set_body_mass(&mut self, _b: BodyHandle, _mass: f32) {}
+}
+
+/// [`spawn_vehicle`] on a bare world (exclusive systems, the garage).
+pub fn spawn_vehicle_in(
+    world: &mut World,
+    def: &VehicleDef,
+    lib: &PartLibrary,
+    at: Isometry,
+) -> Result<Entity, VehicleError> {
+    let assembly = {
+        let mut p = world.resource_mut::<Physics>();
+        vehicle::assemble(&mut p.world, def, lib, at)?
+    };
+    let mut anti_roll = check_anti_roll(&assembly, def)?;
     let tires = wheel_tires(&assembly, def, lib);
     let n_wheels = assembly.wheels.len();
     let steer_geometry = steer_geometry(&assembly);
@@ -60,30 +213,13 @@ pub fn spawn_vehicle_in(
     // between the two arms on one beam takes `share` of the stiffness out of
     // the mode where the axles move opposite ways, so the pair shares its
     // load; the anti-roll machinery applies it.
-    for beam in &def.walking_beams {
-        let arm = |corner: &str| -> Option<(usize, usize)> {
-            let i = assembly.wheels.iter().position(|w| {
-                let mut ch = corner.chars();
-                Some(w.axle) == ch.next() && Some(w.left) == ch.next().map(|c| c == 'l')
-            })?;
-            let part = assembly.parts[assembly.wheels[i].part].parent?;
-            Some((i, assembly.parts[part].parent?))
-        };
-        let (Some((wf, af)), Some((wr, ar))) = (arm(&beam.front), arm(&beam.rear)) else {
-            return Err(VehicleError::Assembly {
-                vehicle: def.id.clone(),
-                message: format!(
-                    "walking beam {} / {}: no such corners",
-                    beam.front, beam.rear
-                ),
-            });
-        };
+    for beam in walking_beam_corners(&assembly, def)? {
         let k_eq = |i: usize| -> f32 {
             let k = tires[i].spring.map_or(0.0, |s| s.2);
             arm_lever(&assembly, &tires[i]).map_or(0.0, |l| k * l * l)
         };
-        let kb = -0.5 * beam.share * 0.5 * (k_eq(wf) + k_eq(wr));
-        anti_roll.push((af, ar, kb));
+        let kb = -0.5 * beam.share * 0.5 * (k_eq(beam.wf) + k_eq(beam.wr));
+        anti_roll.push((beam.af, beam.ar, kb));
     }
     let anti_roll_rate = anti_roll
         .iter()
