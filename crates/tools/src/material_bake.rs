@@ -85,7 +85,7 @@ fn image_means(doc: &Value, bin: &[u8], i: usize) -> Result<[f64; 4], String> {
     };
     let n = (rgba.len() / 4).max(1) as f64;
     let mut sum = [0u64; 4];
-    for px in rgba.chunks_exact(4) {
+    for px in rgba.as_chunks::<4>().0 {
         for c in 0..4 {
             sum[c] += u64::from(px[c]);
         }
