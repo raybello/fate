@@ -3,8 +3,10 @@
 //!
 //! - `sky-<dawn|noon|dusk|night>.png` (1280 × 720): from the road, looking
 //!   along it towards the horizon, tilted up;
-//! - `sky-drift.gif` (480 × 270, 15 fps): the clouds and their shadows
-//!   drifting over the plains in a stiff breeze at noon;
+//! - `sky-drift.gif` (480 × 270, 15 fps): the clouds drifting over the
+//!   road in a 30 m/s wind at noon, looking up;
+//! - `sky-shadow-on.png`, `sky-shadow-off.png`: the same noon frame with
+//!   the clouds and their shadows, and with the sky clear;
 //! - `sky-gpu.json`: the GPU time of frames at 1920 × 1080 with the clouds
 //!   on (the default cover) and off (cover 0), alternating in blocks, at
 //!   noon and at night.
@@ -87,23 +89,45 @@ pub fn run(out: &Path) -> Result<()> {
     d.set_time(TimeOption::parse("12.5").context("an hour")?);
     let breeze = WindParams::builtin().default;
     r.set_wind(Wind {
-        speed_mps: 24.0,
+        speed_mps: 30.0,
         ..breeze
     });
     aim(
         &mut d,
         &View {
-            pitch: 0.32,
-            distance: 90.0,
-            target: car + Vec3::new(dir.x, 0.0, dir.y) * 60.0 + Vec3::Y * 8.0,
+            pitch: -0.3,
+            distance: 30.0,
+            target: car + Vec3::new(dir.x, 0.0, dir.y) * 30.0 + Vec3::Y * 24.0,
             ..view.clone()
         },
     );
     for _ in 0..60 {
         let _ = d.frame(&mut r, fate_core::DT_F64, "");
     }
-    record(&mut r, &mut d, &out.join("sky-drift.gif"), 360, |_, _| {})?;
+    record(&mut r, &mut d, &out.join("sky-drift.gif"), 480, |_, _| {})?;
     r.set_wind(breeze);
+    // The same noon frame with and without the clouds, looking down the
+    // road at the plains.
+    aim(
+        &mut d,
+        &View {
+            pitch: 0.18,
+            ..view.clone()
+        },
+    );
+    for _ in 0..60 {
+        let _ = d.frame(&mut r, fate_core::DT_F64, "");
+    }
+    for (name, on) in [("on", true), ("off", false)] {
+        let f = d.frame(&mut r, fate_core::DT_F64, "");
+        if !on {
+            r.set_cloud_cover(0.0);
+        }
+        let img = r.capture(f);
+        let png = out.join(format!("sky-shadow-{name}.png"));
+        crate::save_png(&png, &img)?;
+        println!("wrote {}", png.display());
+    }
     // The cost at 1080p: cover on and off in blocks of twenty frames, the
     // first five of each left out (the GPU timer reports late).
     r.resize(1920, 1080);

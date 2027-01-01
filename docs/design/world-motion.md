@@ -1,8 +1,9 @@
 # The world in motion (FATE-128)
 
 The open world moves: trees and grass in the wind, grass and bushes bending
-under vehicles, and dust and mud thrown up behind them (tyre tracks follow
-with the weather's ground decals). All
+under vehicles, dust and mud thrown up behind them (tyre tracks follow
+with the weather's ground decals), and clouds drifting across a sky with
+stars and a phased moon at night. All
 of it is cosmetic. Nothing here reaches the simulation, so no golden replay
 moves, and two clients may see a gust at different moments.
 
@@ -259,3 +260,108 @@ through the grass (`--wind-capture`, High, 1280 × 720, Metal, trails on
 and off in alternating one-second blocks, each measured once its particles
 have built up): GPU p50 **8.47 ms on, 8.46 ms off**, with about 240 live
 dust particles.
+
+## Sky
+
+| Dawn | Noon |
+| --- | --- |
+| ![](../assets/img/world/sky-dawn.jpg) | ![](../assets/img/world/sky-noon.jpg) |
+| **Dusk** | **Night** |
+| ![](../assets/img/world/sky-dusk.jpg) | ![](../assets/img/world/sky-night.jpg) |
+
+![Clouds drifting over the road in a 30 m/s wind, looking up](../assets/img/world/sky-drift.gif)
+
+The sky's colours are not this page's: the zenith, horizon, haze and fog
+come from the lighting and the world look (`data/lighting.ron`,
+`data/world_look.ron`), and the sky pass only adds to them.
+
+**Clouds** are one 2.5D layer `base_m` above the camera. For each sky pixel
+the view ray meets the layer at a point; three octaves of value noise there,
+drifting along the wind at its speed times `drift`, cut by the cover, give
+the cloud's density. Two more octaves a step towards the light say how much
+thinner the cloud is that way, which lights it: bright on the side facing
+the sun, grey in its body, with a silver edge where thin cloud lies in front
+of the sun. At night the moon lights it instead, dimmer and bluer. The layer
+fades into the horizon colour with distance and covers the sun, the moon and
+the stars. Cover comes from `data/sky.ron` in the open world (the weather
+state's once it lands, `Renderer::set_cloud_cover`); missions keep a clear
+sky.
+
+**Cloud shadows.** Each frame the CPU fills a 24 × 24 grid of 250 m cells
+around the camera with the sunlight left past the clouds, using the same
+noise as the shader (`fate_render::sky::cloud_density`), where the ray from
+the ground to the sun meets the layer. The lit and terrain vertex shaders
+look it up bilinearly (`cloud_shadow` in `common.wgsl`) and the fragment
+multiplies the sunlight by it, with `shadow` the most a thick cloud blocks;
+water looks it up per pixel. The volumetric pass (PR 337) can multiply its
+sun term by the same `cloud_shadow(world)` for shafts through the gaps. In
+today's hazy look the shadows are soft and kilometres across, so they read
+as whole fields dimming rather than edges:
+
+| Noon, clouds and their shadows | The same frame, a clear sky |
+| --- | --- |
+| ![](../assets/img/world/sky-shadow-on.jpg) | ![](../assets/img/world/sky-shadow-off.jpg) |
+
+**Stars** fill at most one cell in a longitude and latitude grid of about
+0.35°; `density` of the cells hold one, brighter ones rarer, in a blue-white
+to warm tint, twinkling a little and thinning into the horizon haze. They
+show only where the sky itself has gone dark (so dusk has none) and fade as
+the sun rises.
+
+**The moon** is a lit sphere: each point of the disc is shaded by the sun's
+direction, so its phase follows the angle between them, with a little dark
+noise for the maria.
+
+### Parameters (`data/sky.ron`)
+
+| Field | Value | Meaning |
+| --- | --- | --- |
+| `cover` | 0.45 | Cloud cover in the open world until the weather sets it (0 clear, 1 overcast) |
+| `base_m` | 1400 | The layer's height above the camera, m |
+| `scale_m` | 2400 | The largest cloud features, m |
+| `drift` | 2.5 | Clouds drift along the wind at its speed times this |
+| `opacity` | 0.95 | The thickest cloud's opacity |
+| `shadow` | 0.6 | The sunlight a thick cloud blocks on the ground |
+| `stars` | 1.0 | Star brightness on a clear night |
+| `density` | 0.035 | Share of sky cells with a star |
+
+### Cost
+
+The sky pass is the full-screen sky, drawn only where nothing else wrote
+depth: five octaves of noise per sky pixel. The cloud shadows are a 576-cell
+grid on the CPU and one bilinear lookup per vertex.
+
+**Worst case** (`--sky-capture`, 1920 × 1080, Metal, the road with much of
+the view sky, clouds on and off in alternating blocks): GPU p50 **9.82 ms
+on, 9.57 ms off (+0.25 ms)** at noon; **+0.10 ms** at night, when there are
+no cloud shadows. Earlier versions cost +0.80 ms (cloud shadows from noise
+per pixel) and +0.52 ms (noise per vertex): hence the grid.
+
+**Desktop** (`--perf-capture`, 1920 × 1080, Metal, five interleaved pairs,
+before = the trails branch):
+
+| Scene | GPU p50 before → after | Paired Δ GPU p50 | Paired Δ CPU p50 |
+| --- | --- | --- | --- |
+| World sandbox, day | 6.60 → 6.86 ms | +0.16 ms | +0.01 ms |
+| World sandbox, night | 5.57 → 5.28 ms | +0.06 ms | +0.30 ms (noise: no CPU work at night beyond the grid) |
+| Brawl (12 bots, no clouds) | 3.88 → 3.23 ms | +0.10 ms (noise) | +0.09 ms |
+
+**Web** (`perf-web.mjs`, WebGPU, headless Chromium, 1920 × 1080, five
+interleaved pairs; the browser gives no GPU timer, so the desktop GPU rows
+above stand in for the 0.3 ms web budget on the same M1 Pro):
+
+| Scene | Main-thread p50 | p99 | Interval p99 | Missed vsyncs (of 1,680) |
+| --- | --- | --- | --- | --- |
+| World sandbox, day | 10.2 → 10.3 ms | 13.4 → 13.5 ms | 16.7 → 16.7 ms | 0 → 0 |
+| World sandbox, night | 9.2 → 9.3 ms | 12.8 → 12.9 ms | 16.7 → 16.7 ms | 0 → 0 |
+| Brawl | 4.3 → 4.3 ms | 6.0 → 5.8 ms | 16.7 → 16.7 ms | 0 → 0 |
+
+The wasm stays at 7.04 MB gzip (of 7.2).
+
+### Capturing
+
+```sh
+fate-client-native --sky-capture docs/assets/img/world
+```
+
+writes the four hours, the drift GIF, the shadow pair and `sky-gpu.json`.
