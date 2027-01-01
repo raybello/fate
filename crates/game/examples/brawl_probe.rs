@@ -2,7 +2,7 @@
 //! prints the score every 10 s and the step time.
 //!
 //! ```text
-//! cargo run --release -p fate-game --example brawl_probe -- [scene] [ticks] [seed]
+//! cargo run --release -p fate-game --example brawl_probe -- [scene] [ticks] [seed] [step-times file]
 //! ```
 
 use std::time::Instant;
@@ -56,15 +56,31 @@ fn main() {
     let run = app.world.resource::<BrawlRun>();
     for (slot, m) in &run.metrics {
         println!(
-            "   {slot:>2} team {} kills {:>2} assists {:>2} damage {:>7.0} deaths {:>2} -> {:>6.0}",
+            "   {slot:>2} team {} {} kills {:>2} assists {:>2} damage {:>7.0} holds {:>2} deaths {:>2} -> {:>6.0}",
             run.def.team(*slot),
+            run.def.bot_role(seed, *slot).name(),
             m.kills,
             m.assists,
             m.damage,
+            m.holds,
             m.deaths,
             run.contribution(*slot)
         );
     }
+    // The same match again takes the same steps, so several runs' files give
+    // each step's time without what else the computer did.
+    if let Some(path) = args.get(3) {
+        let lines: Vec<String> = ms.iter().map(|m| format!("{m:.3}")).collect();
+        std::fs::write(path, lines.join("\n")).expect("write the step times");
+    }
+    let mut slow: Vec<(f64, usize)> = ms.iter().copied().zip(0..).collect();
+    slow.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let slow: Vec<String> = slow
+        .iter()
+        .take(20)
+        .map(|(m, t)| format!("{t} {m:.0}"))
+        .collect();
+    println!("slowest ticks, ms: {}", slow.join(", "));
     ms.sort_by(f64::total_cmp);
     let pct = |q: f64| ms[((ms.len() - 1) as f64 * q) as usize];
     println!(

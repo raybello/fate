@@ -260,6 +260,37 @@ fn snapshot_restore<W: PhysicsWorld>(make: impl Fn() -> W) {
     assert_eq!(a.state_hash(), h0);
 }
 
+/// A world saved between removing jointed bodies and the next step: the
+/// removal's island edits are part of the snapshot, so the restored world
+/// steps on as the original does (FATE-62: a late joiner's world, captured
+/// on the tick a husk was cleared away, broke Rapier's island bookkeeping).
+fn snapshot_after_removals<W: PhysicsWorld>(make: impl Fn() -> W) {
+    for multibody in [false, true] {
+        let mut a = make();
+        let bodies = scene(&mut a);
+        // The two lower cubes of the first stack, joined: removed below while
+        // the top one, in their island, stays.
+        let mut j = JointDesc::new(
+            bodies[0],
+            bodies[1],
+            Isometry::from_pos(Vec3::new(0.0, 0.275, 0.0)),
+            Isometry::from_pos(Vec3::new(0.0, -0.275, 0.0)),
+            JointKind::Fixed,
+        );
+        j.multibody = multibody;
+        a.add_joint(&j);
+        run(&mut a, 30);
+        a.remove_body(bodies[0]);
+        a.remove_body(bodies[1]);
+        let snap = a.snapshot();
+        let mut b = make();
+        b.restore(&snap);
+        run(&mut a, 60);
+        run(&mut b, 60);
+        assert_eq!(a.state_hash(), b.state_hash(), "multibody {multibody}");
+    }
+}
+
 fn two_runs_same_hash<W: PhysicsWorld>(make: impl Fn() -> W) {
     let go = || {
         let mut w = make();
@@ -527,6 +558,7 @@ macro_rules! backends {
             #[test] fn fixed_joint_breaks_at_threshold() { super::breakable_joint(|| $make) }
             #[test] fn broken_joint_is_removed() { super::breakable_joint_is_removed($make) }
             #[test] fn snapshot_restore_same_hash() { super::snapshot_restore(|| $make) }
+            #[test] fn snapshot_after_removals() { super::snapshot_after_removals(|| $make) }
             #[test] fn two_runs_same_hash() { super::two_runs_same_hash(|| $make) }
             #[test] fn raycast_and_shape_cast() { super::raycast_hits_ground($make) }
             #[test] fn remove_body_cleans_up() { super::remove_body_cleans_up($make) }

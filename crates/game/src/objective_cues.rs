@@ -43,6 +43,8 @@ pub enum CueTargetKind {
     Station,
     /// Another player's vehicle in a match (FATE-60): someone to wreck.
     Opponent,
+    /// A vehicle of the other team in a team match (FATE-62).
+    Enemy,
     /// A world cache with something left in it (a crate, a car trunk, a
     /// locker, luggage): somewhere to stop and loot.
     Loot,
@@ -132,6 +134,30 @@ pub struct MarkerStyle {
     pub hide_within_m: f32,
 }
 
+/// How the markers of targets that come in groups thin out.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CrowdStyle {
+    /// The kinds that come in groups.
+    pub kinds: Vec<CueTargetKind>,
+    /// Full strength up to this distance, m.
+    pub near_m: f32,
+    /// Faded to `far_alpha` from this distance, m.
+    pub far_m: f32,
+    /// Opacity at `far_m` and beyond, 0 to 1.
+    pub far_alpha: f32,
+    /// Lines of text that may stack above the nearest marker's.
+    pub stack_rows: u8,
+}
+
+impl CrowdStyle {
+    /// The opacity of a target `dist` metres away.
+    pub fn alpha(&self, dist: f32) -> f32 {
+        let k = ((dist - self.near_m) / (self.far_m - self.near_m)).clamp(0.0, 1.0);
+        1.0 + (self.far_alpha - 1.0) * k
+    }
+}
+
 /// The edge arrow's look.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -172,6 +198,8 @@ pub struct CueConfig {
     pub path: PathStyle,
     /// The world marker.
     pub marker: MarkerStyle,
+    /// The markers of targets that come in groups.
+    pub crowd: CrowdStyle,
     /// The edge arrow.
     pub arrow: ArrowStyle,
     /// Largest radius that is a parking spot, m.
@@ -196,6 +224,9 @@ impl CueConfig {
         }
         if c.ring.segments < 8 || c.ring.pulse_s <= 0.0 || c.path.dash_m <= 0.0 {
             return Err(format!("{}: ring or path out of range", CUES_FILE.0));
+        }
+        if c.crowd.far_m <= c.crowd.near_m || !(0.0..=1.0).contains(&c.crowd.far_alpha) {
+            return Err(format!("{}: crowd out of range", CUES_FILE.0));
         }
         Ok(c)
     }
@@ -308,10 +339,8 @@ pub fn player_pos(world: &World) -> Option<Vec3> {
 /// them, otherwise [`mission_targets`].
 pub fn targets(world: &World) -> Vec<CueTarget> {
     if world.contains_resource::<crate::brawl::BrawlRun>() {
-        // Online the player's slot is the one the server gave them.
-        let slot = world
-            .get_resource::<crate::activity::LocalSlot>()
-            .map_or_else(|| crate::possess::first_slot(world), |s| s.0);
+        let slot = world.get_resource::<crate::activity::LocalSlot>();
+        let slot = slot.map_or_else(|| crate::possess::first_slot(world), |s| s.0);
         return crate::brawl::cue_targets(world, slot);
     }
     mission_targets(world)
@@ -575,18 +604,28 @@ fn loot_target(world: &World, cfg: &CueConfig, player: Vec3) -> Option<CueTarget
 /// The targets of a match (FATE-60): every vehicle but `own`, the player's.
 /// `inside` is never set: an opponent has no ring to stand in.
 pub fn match_targets(world: &World, own: Entity) -> Vec<CueTarget> {
+    vehicle_targets(world, CueTargetKind::Opponent, "Opponent", |e| e != own)
+}
+
+/// A target over every vehicle `pick` takes.
+pub(crate) fn vehicle_targets(
+    world: &World,
+    kind: CueTargetKind,
+    label: &str,
+    pick: impl Fn(Entity) -> bool,
+) -> Vec<CueTarget> {
     let Some(vs) = world.get_resource::<crate::vehicle::Vehicles>() else {
         return Vec::new();
     };
     vs.0.iter()
-        .filter(|v| v.entity != own)
+        .filter(|v| pick(v.entity))
         .filter_map(|v| {
             Some(CueTarget {
-                kind: CueTargetKind::Opponent,
+                kind,
                 pos: entity_pos(world, v.entity)?,
                 radius: 0.0,
                 inside: false,
-                label: "Opponent".into(),
+                label: label.into(),
                 path: None,
             })
         })
@@ -605,6 +644,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_crowd_fades_with_distance() {
+        let c = &CueConfig::builtin().crowd;
+        assert_eq!(c.alpha(0.0), 1.0);
+        assert_eq!(c.alpha(c.near_m), 1.0);
+        assert!((c.alpha(c.far_m * 2.0) - c.far_alpha).abs() < 1e-6);
+        assert!(c.alpha(60.0) > c.alpha(90.0));
+    }
+
+    #[test]
     fn the_data_parses_and_every_kind_has_cues() {
         let c = CueConfig::builtin();
         for k in [
@@ -617,6 +665,7 @@ mod tests {
             CueTargetKind::Defend,
             CueTargetKind::Station,
             CueTargetKind::Opponent,
+            CueTargetKind::Enemy,
             CueTargetKind::Loot,
         ] {
             assert!(!c.cues(k).is_empty(), "{k:?}");

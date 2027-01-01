@@ -56,7 +56,7 @@ fn frame_us(hud: &HudState, act: Option<&ActivityHud>) -> (f64, usize) {
 
 fn main() {
     let base = hud::demo_state(0.0);
-    let cases: [(&str, Option<ActivityHud>); 4] = [
+    let cases: [(&str, Option<ActivityHud>); 5] = [
         ("driving HUD only", None),
         ("+ Quarry Rush", Some(activity::demo_quarry(0.0))),
         ("+ Scrapyard Brawl", Some(activity::demo_brawl(0.0, false))),
@@ -64,6 +64,7 @@ fn main() {
             "+ Brawl, scoreboard held",
             Some(activity::demo_brawl(0.0, true)),
         ),
+        ("+ Brawl, end screen", Some(activity::demo_brawl_end(0.0))),
     ];
     // Warm the engine (a JIT, on wasm) before the first timed case.
     frame_us(&base, None);
