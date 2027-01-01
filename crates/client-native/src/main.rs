@@ -213,6 +213,10 @@ struct Args {
     /// fallen trees, rock clusters) before and after instead of the look.
     #[arg(long)]
     dressing_cover: bool,
+    /// With `--dressing-capture`: the import flow's material step, the same
+    /// in-world models at noon and dusk, labelled (`before`, `after`).
+    #[arg(long, value_name = "LABEL")]
+    dressing_materials: Option<String>,
     /// Capture placed structures at range from a height in the world
     /// sandbox and Mission 1, near and far versions, with their cost, into
     /// this folder, then exit (FATE-128).
@@ -1670,6 +1674,9 @@ fn main() -> Result<()> {
         return world_capture::run(dir);
     }
     if let Some(dir) = &args.dressing_capture {
+        if let Some(label) = &args.dressing_materials {
+            return dressing_capture::run_materials(dir, label);
+        }
         return dressing_capture::run(dir, args.dressing_strays, args.dressing_cover);
     }
     if let Some(dir) = &args.structures_capture {

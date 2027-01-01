@@ -15,6 +15,7 @@ pub mod credits_check;
 pub mod dev_match;
 pub mod docs_gen;
 pub mod icons;
+pub mod material_bake;
 pub mod mesh_opt;
 pub mod orchestrator;
 pub mod perf;
