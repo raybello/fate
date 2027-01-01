@@ -1,17 +1,14 @@
 //! Wheel trails (FATE-128 motion): the dust plumes behind vehicles on dry
 //! ground and the mud they spray on wet ground, tuned in
-//! `data/motion.ron`'s `trails` and emitted by the client into the
+//! [`TrailParams::BUILTIN`] and emitted by the client into the
 //! renderer's particle pools. Cosmetic only: nothing here reaches the
 //! simulation.
-
-use serde::Deserialize;
 
 /// A dust plume's look on one surface: linear RGB and the plume's opacity.
 pub type Tint = [f32; 4];
 
 /// The dust plume behind a wheel on dry ground.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct DustParams {
     /// No dust below this ground speed, m/s.
     pub min_speed_mps: f32,
@@ -43,8 +40,7 @@ pub struct DustParams {
 }
 
 /// Mud thrown up by a wheel on wet ground.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct MudParams {
     /// No spray below this ground speed, m/s.
     pub min_speed_mps: f32,
@@ -64,9 +60,8 @@ pub struct MudParams {
     pub color: Tint,
 }
 
-/// `data/motion.ron`'s `trails`.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
+/// How wheels raise dust and mud (docs/design/world-motion.md, Parameters).
+#[derive(Clone, Debug, PartialEq)]
 pub struct TrailParams {
     /// Only wheels this close to the camera leave trails, m.
     pub reach_m: f32,
@@ -84,6 +79,39 @@ pub struct TrailParams {
 }
 
 impl TrailParams {
+    /// The tuning (part of [`crate::press::MotionParams::BUILTIN`]).
+    pub const BUILTIN: TrailParams = TrailParams {
+        reach_m: 120.0,
+        burst_s: 0.05,
+        max_per_s: 360.0,
+        full_speed_mps: 18.0,
+        dust: DustParams {
+            min_speed_mps: 2.5,
+            per_mps: 2.2,
+            slip_boost: 2.5,
+            size_m: (0.7, 3.2),
+            life_s: (1.4, 3.0),
+            rise: -0.08,
+            drag: 0.9,
+            lift_mps: 0.8,
+            behind: 0.18,
+            wind: 0.5,
+            dirt: [0.40, 0.33, 0.25, 0.55],
+            sand: [0.70, 0.60, 0.45, 0.55],
+            rock: [0.52, 0.50, 0.47, 0.22],
+        },
+        mud: MudParams {
+            min_speed_mps: 1.5,
+            per_mps: 6.0,
+            slip_boost: 4.0,
+            size_m: (0.16, 0.10),
+            life_s: (0.5, 0.9),
+            lift_mps: 2.8,
+            behind: 0.35,
+            color: [0.10, 0.07, 0.045, 1.0],
+        },
+    };
+
     /// Checks the numbers.
     pub fn validate(&self) -> Result<(), String> {
         let t = self;

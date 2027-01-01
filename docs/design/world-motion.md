@@ -156,7 +156,7 @@ the circles by `push` times its height, and a pressed plant keeps only a
 fifth of its wind motion. Shadows are not pressed (a flattened tuft's
 shadow stays where it was, under the vehicle's own).
 
-### Parameters (`data/motion.ron`, `press`)
+### Parameters (`MotionParams::BUILTIN.press`, `crates/render/src/press.rs`)
 
 | Field | Value | Meaning |
 | --- | --- | --- |
@@ -199,7 +199,8 @@ interleaved pairs):
 | World sandbox, night | 9.3 → 9.3 ms | 12.5 → 13.1 ms | 16.7 → 16.7 ms | 0 → 0 |
 | Brawl (12 bots) | 4.4 → 4.3 ms | 5.9 → 6.0 ms | 16.7 → 16.7 ms | 0 → 0 |
 
-The wasm grows by 0.01 MB gzip (7.02 of 7.2).
+The tuning is a Rust constant, like the wind's, so the web build gains no
+RON parse; the shader loop and the CPU walk are all it adds to the wasm.
 
 ## Wheel trails
 
@@ -217,13 +218,13 @@ $$\text{rate} = (v - v_\min)\ \text{per\_mps}\ (1 + \text{slip\_boost}\cdot\text
 
 particles a second, in bursts every `burst_s`. A puff starts at the contact
 patch, goes up at `lift_mps`, back against the wheel's motion and along the
-wind (`data/wind.ron`), grows from its birth size to its death size and
+wind, grows from its birth size to its death size and
 fades; sizes scale from a third at a standstill to full at
 `full_speed_mps`. The colour is the surface's: brown on dirt, pale on sand,
 a faint grey on rock. Asphalt raises none.
 
 **Wet ground.** On mud, and on all soft ground once the weather state's
-soak passes a half (`TrailView::wet`, fed by the weather when it lands; the
+soak passes a half (`TrailView::wet`, set from the weather state in a later slice; the
 capture sets it to 1), the wheels throw dark clods up and back instead,
 which fall under gravity.
 
@@ -235,11 +236,11 @@ to 16,384 by preset, 4,096 on WebGL2). Trails run in the open world.
 The ambient dust (`data/ambient.ron`) now drifts along the same wind as the
 trees.
 
-**Tyre tracks** on soft ground (a fading ring buffer of decals) wait for
-the weather work's instanced ground-decal pass (PR 343), which they will
-draw through.
+**Tyre tracks** on soft ground (a fading ring buffer of decals) come in a
+later slice, drawn through the weather work's instanced ground-decal pass
+(PR 343).
 
-### Parameters (`data/motion.ron`, `trails`)
+### Parameters (`TrailParams::BUILTIN`, `crates/render/src/trails.rs`)
 
 | Field | Value | Meaning |
 | --- | --- | --- |

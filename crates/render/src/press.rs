@@ -9,7 +9,6 @@
 //! [`Renderer::press_foliage`]: crate::Renderer::press_foliage
 
 use glam::{Vec2, Vec3};
-use serde::Deserialize;
 
 /// Most circles the shader reads.
 pub const MAX_PRESS: usize = 48;
@@ -30,9 +29,8 @@ pub struct Presser {
     pub trail: bool,
 }
 
-/// `data/motion.ron`'s `press`.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
+/// How vehicles press the foliage (docs/design/world-motion.md, Parameters).
+#[derive(Clone, Debug, PartialEq)]
 pub struct PressParams {
     /// A wheel presses a circle of its rolling radius times this.
     pub wheel_scale: f32,
@@ -42,58 +40,48 @@ pub struct PressParams {
     pub sample_s: f32,
     /// How long a remembered circle takes to fade, s.
     pub recover_s: f32,
-    /// Only circles this close to the camera count, m.
+    /// Only circles this close to the camera count, m (grass is drawn to
+    /// 75 m at most).
     pub reach_m: f32,
     /// How far a fully pressed vertex at height h goes down, times h.
     pub flatten: f32,
     /// How far it goes out from the circle's centre, times h.
     pub push: f32,
-    /// Vertices above this are not pressed, m.
+    /// Vertices above this are not pressed, m (tree crowns).
     pub max_height_m: f32,
 }
 
-/// The whole of `data/motion.ron`.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
+/// The world's moving parts beside the wind. The tuning is a Rust
+/// constant, not a `data/*.ron` file, for the same reason as
+/// [`crate::wind::WindParams`]: a parsed table costs the web build its
+/// deserialiser, and the web client sits at its size budget.
+#[derive(Clone, Debug, PartialEq)]
 pub struct MotionParams {
-    /// File format version.
-    pub version: u32,
     /// Foliage pressed by vehicles.
     pub press: PressParams,
     /// Dust and mud behind wheels.
     pub trails: crate::trails::TrailParams,
 }
 
-/// `data/motion.ron`, compiled in.
-pub const MOTION_RON: &str = include_str!("../../../data/motion.ron");
-
 impl MotionParams {
-    /// Parses and validates a motion file.
-    pub fn parse(src: &str) -> Result<Self, String> {
-        let p: MotionParams = ron::from_str(src).map_err(|e| e.to_string())?;
-        if p.version != 1 {
-            return Err(format!("unsupported version {}", p.version));
-        }
-        let s = &p.press;
-        if s.sample_s <= 0.0 || s.recover_s <= 0.0 || s.reach_m <= 0.0 || s.max_height_m <= 0.0 {
-            return Err(
-                "press: sample_s, recover_s, reach_m and max_height_m must be positive".into(),
-            );
-        }
-        if s.wheel_scale < 0.0 || s.body_scale < 0.0 || s.flatten < 0.0 || s.push < 0.0 {
-            return Err("press: scales must not be negative".into());
-        }
-        if s.flatten > 1.0 {
-            return Err("press: flatten above 1 would push plants into the ground".into());
-        }
-        p.trails.validate()?;
-        Ok(p)
-    }
+    /// The tuning.
+    pub const BUILTIN: MotionParams = MotionParams {
+        press: PressParams {
+            wheel_scale: 2.0,
+            body_scale: 1.25,
+            sample_s: 0.2,
+            recover_s: 4.0,
+            reach_m: 60.0,
+            flatten: 0.85,
+            push: 0.8,
+            max_height_m: 2.5,
+        },
+        trails: crate::trails::TrailParams::BUILTIN,
+    };
 
-    /// The compiled-in table.
+    /// The compiled-in table, [`Self::BUILTIN`].
     pub fn builtin() -> &'static MotionParams {
-        static T: std::sync::OnceLock<MotionParams> = std::sync::OnceLock::new();
-        T.get_or_init(|| MotionParams::parse(MOTION_RON).expect("data/motion.ron is valid"))
+        &Self::BUILTIN
     }
 }
 
@@ -213,8 +201,13 @@ mod tests {
     }
 
     #[test]
-    fn builtin_parses() {
-        assert!(MotionParams::builtin().press.recover_s > 0.0);
+    fn builtin_is_valid() {
+        let s = &MotionParams::builtin().press;
+        assert!(s.sample_s > 0.0 && s.recover_s > 0.0 && s.reach_m > 0.0);
+        assert!(s.max_height_m > 0.0);
+        assert!(s.wheel_scale >= 0.0 && s.body_scale >= 0.0 && s.push >= 0.0);
+        // Above 1 a pressed plant would go into the ground.
+        assert!((0.0..=1.0).contains(&s.flatten));
     }
 
     #[test]

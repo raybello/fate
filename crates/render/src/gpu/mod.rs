@@ -1173,7 +1173,7 @@ impl Renderer {
     /// This frame's circles pressing the grass and bushes (FATE-128
     /// motion): vehicles' wheels and bodies, in local coordinates. Where
     /// they were stays pressed for a moment and recovers
-    /// (`data/motion.ron`). Call once a frame, after [`Self::update`].
+    /// (`MotionParams::BUILTIN`). Call once a frame, after [`Self::update`].
     pub fn press_foliage(&mut self, circles: &[crate::press::Presser]) {
         self.press.set(circles, self.time);
     }
