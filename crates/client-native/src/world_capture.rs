@@ -34,8 +34,8 @@ use fate_world::worldgen::{Biome, Generator};
 
 use crate::demo::{CameraMode, Demo, LiveInput};
 
-const GIF_W: u32 = 480;
-const GIF_H: u32 = 270;
+pub(crate) const GIF_W: u32 = 480;
+pub(crate) const GIF_H: u32 = 270;
 
 /// A view: where the pickup waits (on the road, facing `heading`), the point
 /// the camera orbits, from which flat direction and how far and high.
@@ -49,12 +49,12 @@ pub(crate) struct View {
     pub(crate) pitch: f32,
 }
 
-fn world(v: Vec3) -> WorldPos {
+pub(crate) fn world(v: Vec3) -> WorldPos {
     WorldPos::new(I64Vec3::ZERO, v)
 }
 
 /// Moves the player's pickup to `at` facing `heading` (flat), at rest.
-fn place_car(d: &mut Demo, at: Vec3, heading: Vec2) -> Result<()> {
+pub(crate) fn place_car(d: &mut Demo, at: Vec3, heading: Vec2) -> Result<()> {
     let origin = *d.app.world.resource::<WorldOrigin>();
     let pos = origin.to_local(world(at + Vec3::Y * 1.2));
     // The pickup looks along −Z: a turn of h about +Y takes it to (−sin h, −cos h).
@@ -98,7 +98,7 @@ pub(crate) fn aim(d: &mut Demo, v: &View) {
     d.orbit.distance = v.distance;
 }
 
-fn gif_encoder(path: &Path) -> Result<gif::Encoder<std::fs::File>> {
+pub(crate) fn gif_encoder(path: &Path) -> Result<gif::Encoder<std::fs::File>> {
     let file = std::fs::File::create(path)?;
     let mut enc = gif::Encoder::new(file, GIF_W as u16, GIF_H as u16, &[])?;
     enc.set_repeat(gif::Repeat::Infinite)?;
@@ -107,7 +107,7 @@ fn gif_encoder(path: &Path) -> Result<gif::Encoder<std::fs::File>> {
 
 /// Shrinks an RGBA image to [`GIF_W`] × [`GIF_H`], averaging each output
 /// pixel's source box.
-fn shrink(img: &fate_render::Image) -> Vec<u8> {
+pub(crate) fn shrink(img: &fate_render::Image) -> Vec<u8> {
     let (w, h) = (img.width as usize, img.height as usize);
     let (ow, oh) = (GIF_W as usize, GIF_H as usize);
     let mut out = vec![0u8; ow * oh * 4];
@@ -281,7 +281,7 @@ fn views(g: &Generator) -> Result<Vec<View>> {
 }
 
 /// Renders `n` frames into a GIF at 15 fps (every 4th frame).
-fn record(
+pub(crate) fn record(
     r: &mut Renderer,
     d: &mut Demo,
     path: &Path,
