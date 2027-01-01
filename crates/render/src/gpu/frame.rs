@@ -32,6 +32,16 @@ struct Batch {
     count: u32,
 }
 
+/// Transforms point `p` by a column-major 4x4 matrix without copying into Mat4.
+#[inline]
+fn mul_point3(m: &[[f32; 4]; 4], p: Vec3) -> Vec3 {
+    Vec3::new(
+        m[0][0] * p.x + m[1][0] * p.y + m[2][0] * p.z + m[3][0],
+        m[0][1] * p.x + m[1][1] * p.y + m[2][1] * p.z + m[3][1],
+        m[0][2] * p.x + m[1][2] * p.y + m[2][2] * p.z + m[3][2],
+    )
+}
+
 /// Instances visible through `frustum`, appended to `out` and grouped.
 /// `draws` must be sorted by (double-sided, texture, mesh, LOD).
 /// The light buffer a far cascade pass draws with: past the four the
@@ -40,18 +50,18 @@ const FAR_LIGHT: usize = 4;
 
 fn batch<T: Copy>(
     draws: &[Draw<T>],
-    model: impl Fn(&T) -> Mat4,
+    model: impl Fn(&T) -> &[[f32; 4]; 4],
     meshes: &[Option<super::GpuMesh>],
     frustum: &Frustum,
     out: &mut Vec<T>,
 ) -> (Vec<Batch>, u32) {
-    let mut batches: Vec<Batch> = Vec::new();
+    let mut batches: Vec<Batch> = Vec::with_capacity(64);
     let mut culled = 0;
     for (mesh, tex, double, lod, raw) in draws {
         let Some(Some(gm)) = meshes.get(mesh.0 as usize) else {
             continue;
         };
-        let c = model(raw).transform_point3(gm.centre);
+        let c = mul_point3(model(raw), gm.centre);
         if !frustum.sphere(c, gm.radius) {
             culled += 1;
             continue;
@@ -84,6 +94,16 @@ fn inst_model(i: &InstanceRaw) -> Mat4 {
     Mat4::from_cols_array_2d(&i.model)
 }
 
+#[inline]
+fn inst_cols(i: &InstanceRaw) -> &[[f32; 4]; 4] {
+    &i.model
+}
+
+#[inline]
+fn terrain_cols(i: &TerrainInstanceRaw) -> &[[f32; 4]; 4] {
+    &i.model
+}
+
 /// A tread draw's instance (FATE-135): the loop is a stadium in the plane
 /// of the mesh's longer horizontal axis (or `t.axis`) and +Y, from its
 /// bounds: end radius half the height, straight runs the rest of the
@@ -101,10 +121,6 @@ fn tread_instance(base: InstanceRaw, t: &crate::Tread, min: Vec3, max: Vec3) -> 
         shape: [f32::from(axis), half_run, r, t.plate],
         centre: [c.x, c.y, c.z, 0.0],
     }
-}
-
-fn terrain_model(i: &TerrainInstanceRaw) -> Mat4 {
-    Mat4::from_cols_array_2d(&i.model)
 }
 
 impl Renderer {
@@ -239,10 +255,43 @@ impl Renderer {
             t.begin_frame();
         }
 
+        // Single per-frame staging buffer: collect all uniform & instance uploads
+        // into `staging_cpu`, upload once with a single `queue.write_buffer`, and
+        // copy into destination buffers on the command encoder.
+        #[derive(Copy, Clone)]
+        enum StageDst {
+            Dent,
+            Instances,
+            TreadInstances,
+            TerrainInstances,
+            WaterInstances,
+            Rects,
+            Decals,
+            Light(usize),
+            Globals,
+        }
+        self.staging_cpu.clear();
+        let mut stage_copies: Vec<(StageDst, u64, u64)> = Vec::with_capacity(14);
+        let push_stage = |buf: &mut Vec<u8>,
+                          copies: &mut Vec<(StageDst, u64, u64)>,
+                          dst: StageDst,
+                          bytes: &[u8]| {
+            if bytes.is_empty() {
+                return;
+            }
+            // Align offset and length to wgpu::COPY_BUFFER_ALIGNMENT (4 bytes).
+            let off = buf.len().div_ceil(4) * 4;
+            buf.resize(off, 0);
+            buf.extend_from_slice(bytes);
+            let len = bytes.len().div_ceil(4) * 4;
+            buf.resize(off + len, 0);
+            copies.push((dst, off as u64, len as u64));
+        };
+
         // Panel dents (FATE-31): the header, then this frame's slots.
         {
-            let mut d: Vec<[f32; 4]> = Vec::with_capacity(1 + f.dents.len() * crate::DENT_SLOTS);
-            d.push([
+            self.dent_scratch.clear();
+            self.dent_scratch.push([
                 table.dent_radius_m,
                 table.dent_max_m,
                 table.dent_occlusion,
@@ -250,10 +299,14 @@ impl Renderer {
             ]);
             // The loading primer that streamed-in models fade from (FATE-119).
             let [pr, pg, pb] = table.loading_primer;
-            d.push([pr, pg, pb, 0.0]);
-            d.extend(f.dents.iter().flatten().copied());
-            self.queue
-                .write_buffer(&self.dent_buf, 0, bytemuck::cast_slice(&d));
+            self.dent_scratch.push([pr, pg, pb, 0.0]);
+            self.dent_scratch.extend(f.dents.iter().flatten().copied());
+            push_stage(
+                &mut self.staging_cpu,
+                &mut stage_copies,
+                StageDst::Dent,
+                bytemuck::cast_slice(&self.dent_scratch),
+            );
         }
         // Ensure dense dent meshes exist for any dented part drawn near.
         for (gid, root, parts, tags, ..) in &f.groups {
@@ -436,8 +489,14 @@ impl Renderer {
             ));
             shadow_draws.push((*mesh, *tex, false, l, *raw));
         }
-        treads.sort_by_key(|d| (d.1, d.0, d.3));
-        shadow_draws.sort_by_key(|d| (d.2, d.1, d.0, d.3));
+        if treads.len() > 1 {
+            treads.sort_by_key(|d| (d.1, d.0, d.3));
+        }
+        // `shadow_draws` is filtered from `draws` (already sorted by the same
+        // key), so it only needs re-sorting when treads were appended.
+        if !treads.is_empty() {
+            shadow_draws.sort_by_key(|d| (d.2, d.1, d.0, d.3));
+        }
         // See-through draws (FATE-158, the own vehicle) take their own
         // pipeline in the main pass; they cast shadows like the rest.
         let (cut_draws, draws): (Vec<_>, Vec<_>) =
@@ -456,7 +515,7 @@ impl Renderer {
             .map(|mut d| {
                 let gm = self.meshes.get(d.0.0 as usize).and_then(|m| m.as_ref());
                 let c = gm.map_or(Vec3::ZERO, |gm| {
-                    terrain_model(&d.4).transform_point3(gm.centre)
+                    Mat4::from_cols_array_2d(terrain_cols(&d.4)).transform_point3(gm.centre)
                 });
                 let dist = c.distance(eye) - gm.map_or(0.0, |gm| gm.radius);
                 if coarse_m > 0.0 && dist > coarse_m && gm.is_some_and(|gm| !gm.lods.is_empty()) {
@@ -470,42 +529,48 @@ impl Renderer {
 
         // Main pass and per-cascade instance lists, in one buffer each.
         let main_frustum = Frustum::from_view_proj(view_proj);
-        let mut inst: Vec<InstanceRaw> = Vec::new();
-        let mut tinst: Vec<TerrainInstanceRaw> = Vec::new();
-        let (main_b, culled) = batch(&draws, inst_model, &self.meshes, &main_frustum, &mut inst);
+        self.inst_scratch.clear();
+        self.tinst_scratch.clear();
+        let (main_b, culled) = batch(
+            &draws,
+            inst_cols,
+            &self.meshes,
+            &main_frustum,
+            &mut self.inst_scratch,
+        );
         let (main_cut, cut_culled) = batch(
             &cut_draws,
-            inst_model,
+            inst_cols,
             &self.meshes,
             &main_frustum,
-            &mut inst,
+            &mut self.inst_scratch,
         );
-        let mut trinst: Vec<TreadInstanceRaw> = Vec::new();
+        self.trinst_scratch.clear();
         let (main_tr, tr_culled) = batch(
             &treads,
-            |t: &TreadInstanceRaw| inst_model(&t.base),
+            |t: &TreadInstanceRaw| &t.base.model,
             &self.meshes,
             &main_frustum,
-            &mut trinst,
+            &mut self.trinst_scratch,
         );
         let (main_t, tculled) = batch(
             &terrain,
-            terrain_model,
+            terrain_cols,
             &self.meshes,
             &main_frustum,
-            &mut tinst,
+            &mut self.tinst_scratch,
         );
         // Water (FATE-137): the main view only; it casts no shadow.
         let mut water: Vec<Draw<TerrainInstanceRaw>> =
             f.water.iter().map(|(m, r)| (*m, 0, false, 0, *r)).collect();
         water.sort_by_key(|d| d.0);
-        let mut winst: Vec<TerrainInstanceRaw> = Vec::new();
+        self.winst_scratch.clear();
         let (main_w, _) = batch(
             &water,
-            terrain_model,
+            terrain_cols,
             &self.meshes,
             &main_frustum,
-            &mut winst,
+            &mut self.winst_scratch,
         );
         // Shadow casters per cascade (FATE-128 noon perf): a draw marked
         // as casting none (`params.z` below 0, such as an impostor card)
@@ -513,7 +578,7 @@ impl Renderer {
         // the first cascade. The far cascade draws only when `far_draw`
         // says, into its layer, with its own light, maybe half its casters.
         let small = table.shadow_small_m;
-        let mut shadow_b = Vec::new();
+        let mut shadow_b = Vec::with_capacity(n_casc as usize);
         for (ci, c) in casc.iter().take(n_casc as usize).enumerate() {
             let far = ci + 1 == n_casc as usize && n_casc >= 2;
             let (c, part) = match (far, far_draw) {
@@ -550,20 +615,66 @@ impl Renderer {
                 .filter(|(i, _)| part.has(*i))
                 .map(|(_, d)| *d)
                 .collect();
-            let (b, _) = batch(&casters, inst_model, &self.meshes, &fr, &mut inst);
-            let (t, _) = batch(&ground, terrain_model, &self.meshes, &fr, &mut tinst);
+            let (b, _) = batch(
+                &casters,
+                inst_cols,
+                &self.meshes,
+                &fr,
+                &mut self.inst_scratch,
+            );
+            let (t, _) = batch(
+                &ground,
+                terrain_cols,
+                &self.meshes,
+                &fr,
+                &mut self.tinst_scratch,
+            );
             shadow_b.push((b, t, layer, light, clear, shadow_scale[ci]));
         }
+        let inst_bytes: &[u8] = bytemuck::cast_slice(&self.inst_scratch);
         self.instances
-            .write(&self.device, &self.queue, bytemuck::cast_slice(&inst));
+            .reserve(&self.device, inst_bytes.len() as u64);
+        push_stage(
+            &mut self.staging_cpu,
+            &mut stage_copies,
+            StageDst::Instances,
+            inst_bytes,
+        );
+        let trinst_bytes: &[u8] = bytemuck::cast_slice(&self.trinst_scratch);
         self.tread_instances
-            .write(&self.device, &self.queue, bytemuck::cast_slice(&trinst));
+            .reserve(&self.device, trinst_bytes.len() as u64);
+        push_stage(
+            &mut self.staging_cpu,
+            &mut stage_copies,
+            StageDst::TreadInstances,
+            trinst_bytes,
+        );
+        let tinst_bytes: &[u8] = bytemuck::cast_slice(&self.tinst_scratch);
         self.terrain_instances
-            .write(&self.device, &self.queue, bytemuck::cast_slice(&tinst));
+            .reserve(&self.device, tinst_bytes.len() as u64);
+        push_stage(
+            &mut self.staging_cpu,
+            &mut stage_copies,
+            StageDst::TerrainInstances,
+            tinst_bytes,
+        );
+        let winst_bytes: &[u8] = bytemuck::cast_slice(&self.winst_scratch);
         self.water_instances
-            .write(&self.device, &self.queue, bytemuck::cast_slice(&winst));
-        self.rects
-            .write(&self.device, &self.queue, bytemuck::cast_slice(&f.rects));
+            .reserve(&self.device, winst_bytes.len() as u64);
+        push_stage(
+            &mut self.staging_cpu,
+            &mut stage_copies,
+            StageDst::WaterInstances,
+            winst_bytes,
+        );
+        let rects_bytes: &[u8] = bytemuck::cast_slice(&f.rects);
+        self.rects.reserve(&self.device, rects_bytes.len() as u64);
+        push_stage(
+            &mut self.staging_cpu,
+            &mut stage_copies,
+            StageDst::Rects,
+            rects_bytes,
+        );
 
         // Particles.
         let mut particle_counts = [0u32; 2];
@@ -604,9 +715,10 @@ impl Renderer {
         let decals = self.decal_set.raw();
         let n_decals = decals.len().min(eff.decals as usize);
         if n_decals > 0 {
-            self.queue.write_buffer(
-                &self.decals_buf,
-                0,
+            push_stage(
+                &mut self.staging_cpu,
+                &mut stage_copies,
+                StageDst::Decals,
                 bytemuck::cast_slice(&decals[..n_decals]),
             );
         }
@@ -615,8 +727,12 @@ impl Renderer {
         for (i, c) in casc.iter().take(4).enumerate() {
             cascade_vp[i] = c.view_proj.to_cols_array_2d();
             splits[i] = c.far;
-            self.queue
-                .write_buffer(&self.light_bufs[i], 0, bytemuck::bytes_of(&cascade_vp[i]));
+            push_stage(
+                &mut self.staging_cpu,
+                &mut stage_copies,
+                StageDst::Light(i),
+                bytemuck::bytes_of(&cascade_vp[i]),
+            );
         }
         if let Some(d) = far_draw {
             let vp = d.cascade.view_proj.to_cols_array_2d();
@@ -674,8 +790,14 @@ impl Renderer {
             shadow_scale,
             shadow_layers,
         };
-        self.queue
-            .write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
+        push_stage(
+            &mut self.staging_cpu,
+            &mut stage_copies,
+            StageDst::Globals,
+            bytemuck::bytes_of(&globals),
+        );
+        self.frame_staging
+            .write(&self.device, &self.queue, &self.staging_cpu);
 
         let vfx_bind = self.vfx_prepare(&f.vfx);
         let mut vfx_calls = 0u32;
@@ -684,6 +806,20 @@ impl Renderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("frame"),
             });
+        for (dst, src_off, len) in stage_copies {
+            let target_buf = match dst {
+                StageDst::Dent => &self.dent_buf,
+                StageDst::Instances => &self.instances.buf,
+                StageDst::TreadInstances => &self.tread_instances.buf,
+                StageDst::TerrainInstances => &self.terrain_instances.buf,
+                StageDst::WaterInstances => &self.water_instances.buf,
+                StageDst::Rects => &self.rects.buf,
+                StageDst::Decals => &self.decals_buf,
+                StageDst::Light(i) => &self.light_bufs[i],
+                StageDst::Globals => &self.globals,
+            };
+            enc.copy_buffer_to_buffer(&self.frame_staging.buf, src_off, target_buf, 0, len);
+        }
         let mut draw_calls = 0u32;
         let mut water_draws = 0u32;
         let mut shadow_calls = 0u32;

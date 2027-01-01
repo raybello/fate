@@ -210,7 +210,7 @@ impl ChunkMeshes {
         #[cfg(all(target_arch = "wasm32", target_feature = "atomics"))]
         {
             self.ready.extend(self.queue.poll());
-            let budget = crate::demo::stream_budget(3.5);
+            let budget = crate::demo::stream_budget(crate::demo::WEB_MESH_BUDGET_MS);
             let t0 = crate::demo::clock_ms();
             while crate::demo::clock_ms() - t0 < budget {
                 let Some(res) = self.ready.pop_front() else {
@@ -226,7 +226,7 @@ impl ChunkMeshes {
         // the frame's shared streaming deadline (FATE-124, FATE-131).
         #[cfg(all(target_arch = "wasm32", not(target_feature = "atomics")))]
         {
-            let budget = crate::demo::stream_budget(3.5);
+            let budget = crate::demo::stream_budget(crate::demo::WEB_MESH_BUDGET_MS);
             if budget <= 0.0 {
                 return;
             }

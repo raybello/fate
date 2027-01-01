@@ -35,6 +35,9 @@
         // A wrecked player escapes as a spark and gets a vehicle at their
         // team's spawn this long after the wreck, s.
         respawn_s: 5.0,
+        // At their own spawn point, or the nearest of their team's with no
+        // vehicle or husk within this distance, m. With none free they wait.
+        respawn_clear_m: 8.0,
         // The owner's rule: a player's own vehicle that was wrecked in the
         // match is wrecked for good when it ends (it comes back as breakdown
         // parts). false: activity wrecks only cost condition. The match is
@@ -45,32 +48,96 @@
         armed_only: true,
         // Contribution: per_kill x kills + per_assist x assists
         // + damage_dealt / damage_per_point + per_hold x objective holds.
-        // The spec's weights, but for damage: it says 10 a point, and a full
-        // match of bots deals 23,000 to 48,000 each, which passed the store's
-        // cap of 1,000 on its own. At 100 the hardest hitter earns 479, and
-        // the damage it takes to wreck a vehicle (about 6,700) earns 67.
+        // Tuned on full matches of 12 bots, two of each role a side, so that
+        // holders, hunters and escorts earn within 15 % of each other
+        // (crates/game/tests/brawl_roles.rs) and most stay under the store's
+        // cap of 1,000. The spec's 100 / 25 / 10 a point / 50 paid hunters
+        // 43 % more than escorts even with damage at 100 a point. The hardest
+        // hitter deals 67,000, which earns 448.
         contribution: (
-            per_kill: 100.0,
-            per_assist: 25.0,
-            damage_per_point: 100.0,
-            per_hold: 50.0,
+            per_kill: 30.0,
+            per_assist: 10.0,
+            damage_per_point: 150.0,
+            per_hold: 150.0,
         ),
-        // The yard: a square of asphalt with a wall round it, two lines of
-        // wreck stacks across it with three gaps each (the choke points),
-        // ramps in the middle, and a spawn row for each team.
+        // The yard (crates/game/src/brawl_map.rs). Everything listed is one
+        // half, team 0's (+Z); the other half is the same turned half a turn
+        // about the middle. The bounds come from size_m: fences along the
+        // flanks, containers behind the spawns.
         map: (
             size_m: 250.0,
-            // The wreck lines, m from the centre, and the gaps' centres
-            // along them and their width, m.
-            lines_z: 40.0,
-            gaps_x: [-75.0, 0.0, 75.0],
-            gap_m: 16.0,
-            // A wreck every this many m along a line.
-            stack_every_m: 8.0,
-            // Ramps: (x, z), m, each 12 m long and 1.5 m high.
-            ramps: [(-30.0, 0.0), (30.0, 0.0), (0.0, 18.0), (0.0, -18.0)],
-            // The spawn rows' centres, m from the centre along z.
-            spawn_z: 105.0,
+            // The front spawn row's distance from the centre; six a row.
+            spawn_z: 100.0,
+            // Rough dirt, m up and down, and the size of its bumps.
+            rough_m: 0.35,
+            rough_scale_m: 22.0,
+            // The weigh station's pad, under the hold zone.
+            pad: (radius_m: 13.0, height_m: 1.2, slope_m: 10.0),
+            earth: [
+                // A ditch down the east flank: a low way round.
+                (from: (110.0, 62.0), to: (98.0, 8.0), half_width_m: 8.0, height_m: -1.6),
+                // A berm on the west flank to shoot over.
+                (from: (-104.0, 34.0), to: (-88.0, 14.0), half_width_m: 8.0, height_m: 1.6),
+                // A mound to jump in the west lane.
+                (from: (-79.0, 26.0), to: (-71.0, 26.0), half_width_m: 8.0, height_m: 1.1),
+            ],
+            // The three lanes, and the way out of the spawn to each.
+            roads: [
+                (from: (0.0, 62.0), to: (0.0, 0.0), half_width_m: 5.0),
+                (from: (75.0, 80.0), to: (75.0, -80.0), half_width_m: 5.0),
+                (from: (-75.0, 78.0), to: (75.0, 78.0), half_width_m: 5.0),
+            ],
+            // The bounds, one after the other (data/yard).
+            bounds: (
+                flanks: ["yard_fence_sheet", "yard_fence_sheet", "yard_fence_chain"],
+                ends: ["yard_container"],
+            ),
+            pieces: [
+                // The weigh station: a gantry to find it by, barriers for
+                // cover, open to all four sides.
+                (prop: "yard_gantry", at: (0.0, 0.0)),
+                (prop: "yard_barrier", at: (6.4, 6.4), yaw_deg: 45.0),
+                (prop: "yard_barrier", at: (-6.4, 6.4), yaw_deg: -45.0),
+                // The spawn's screen, two high, with a second one behind the
+                // gap. The ways out are at its ends and through the gap.
+                (prop: "yard_container", at: (-24.4, 85.0), high: 2),
+                (prop: "yard_container", at: (-12.0, 85.0), high: 2),
+                (prop: "yard_container", at: (12.0, 85.0), high: 2),
+                (prop: "yard_container", at: (24.4, 85.0), high: 2),
+                (prop: "yard_container", at: (0.0, 70.0), high: 2),
+                // The line across the yard, open at the lanes and flanks.
+                (prop: "yard_shell_stack3", at: (-14.0, 40.0)),
+                (prop: "yard_shell_stack3", at: (-19.5, 41.0), yaw_deg: 8.0),
+                (prop: "yard_shell_stack3", at: (-25.0, 40.0), yaw_deg: -5.0),
+                (prop: "yard_container", at: (-42.0, 46.0), yaw_deg: 12.0),
+                (prop: "yard_pile_large", at: (-57.0, 41.0)),
+                (prop: "yard_pile_large", at: (-92.0, 50.0)),
+                (prop: "yard_shell_stack3", at: (14.0, 36.0), yaw_deg: 5.0),
+                (prop: "yard_shell_stack3", at: (19.5, 36.0), yaw_deg: -4.0),
+                (prop: "yard_pile_large", at: (34.0, 44.0)),
+                (prop: "yard_container_open", at: (55.0, 38.0), yaw_deg: -15.0),
+                (prop: "yard_pile_large", at: (90.0, 46.0)),
+                (prop: "yard_shell_stack3", at: (87.0, 36.0), yaw_deg: 90.0),
+                // Between the line and the zone.
+                (prop: "yard_crane", at: (46.0, 14.0), yaw_deg: 160.0),
+                (prop: "yard_container", at: (27.0, 20.0), yaw_deg: 35.0),
+                (prop: "yard_shell_stack3", at: (-25.0, 17.0), yaw_deg: 60.0),
+                (prop: "yard_container_open", at: (-44.0, 20.0), yaw_deg: 90.0),
+                (prop: "yard_pile_large", at: (-60.0, 6.0)),
+                (prop: "yard_shell_stack3", at: (86.0, 12.0), yaw_deg: 90.0),
+                // On the way from the spawn to the line.
+                (prop: "yard_pile_large", at: (-34.0, 64.0)),
+                (prop: "yard_shell_stack3", at: (36.0, 62.0), yaw_deg: 30.0),
+                (prop: "yard_container", at: (57.0, 64.0), yaw_deg: 90.0),
+                (prop: "yard_shell_stack3", at: (-60.0, 66.0), yaw_deg: 75.0),
+                (prop: "yard_container", at: (-98.0, 78.0), yaw_deg: 40.0),
+                (prop: "yard_shell_stack3", at: (94.0, 74.0), yaw_deg: 15.0),
+            ],
+            // Loose wrecks (prop.wreck_shell), which break and move.
+            wrecks: [
+                (-108.0, 62.0), (-34.0, 30.0), (62.0, 24.0),
+                (24.0, 54.0), (-18.0, 58.0), (106.0, 80.0),
+            ],
         ),
         // The objective: a zone in the middle of the yard. A team alone in it
         // for hold_s earns one hold for each of its players inside, again
@@ -87,6 +154,17 @@
         // every few seconds).
         wreck_life_s: 20.0,
         pickup_life_s: 20.0,
+        // The bots. Holders take the zone and stay in it, hunters chase one
+        // enemy at a time, escorts stay by a holder and shoot whoever comes
+        // nearest to them. The match's seed picks which player starts the list.
+        bots: (
+            team: [Holder, Hunter, Escort, Holder, Hunter, Escort],
+            fire_m: 90.0,
+            stand_off_m: 28.0,
+            switch_m: 25.0,
+            hold_at: 0.5,
+            escort_m: 6.0,
+        ),
     )),
     // What the match reports when it ends (FATE-61). A player's score is
     // already their contribution, so it counts once.

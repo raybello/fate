@@ -30,9 +30,12 @@ Fate's own: the theme's chamfered panels, Inter labels, cyan for your side and h
 | Crew: role icon, name, head count, your share | Right side | Roles | `players[].role`, `contribution` |
 | Kill feed, fading after 5 s | Top right | Wrecks | `feed` |
 | Scoreboard | Centre | Tab or View held | `players` (standings order) |
+| Hold zone, your contribution | Under the clock | Running, an activity with a zone | fields `hold_team`, `hold_at`, `hold_contested`, `contribution` |
 | Result banner | Upper third | Ended | `winner_team`, `outcome` |
+| End screen | Centre | Ended with teams, after the banner | `players`, `teams`, the activity's and the loot table's data |
 
-The clock turns to the danger colour in the last 30 s. The wave warning shows from
+The times (how long a feed line stays, when the clock turns to the danger colour, how long the banner
+shows before the end screen) are in `data/activity_hud.ron`. The wave warning shows from
 `warn_from` to `next_at`: Quarry Rush sets it `warn_s` (15 s) before each wave
 (`data/activities/quarry_rush.ron`).
 
@@ -80,6 +83,29 @@ player's kills and deaths, and the kill feed. `WreckRules` fills all of them tod
 team activity on points for wrecks shows it; `BrawlRules` (FATE-62, the server lane) fills the
 same fields from its own `hud_state`.
 
+The panel under the clock says who has the hold zone, in the score's size: open, contested (white
+over a bar in both teams' colours), or held, in the holding team's colour with the time to the next
+hold. Your own contribution is under it. The scoreboard's last line lists what earns
+contribution, read from `data/activities/scrapyard_brawl.ron`.
+
+When the match is decided the banner shows first, then the end screen: the result, the final score,
+and each player's kills, deaths, contribution and **drops**. Drops are how many items that
+contribution earns by `data/loot/scrapyard_brawl.ron`; the store rolls which items from the signed
+match report, and your own show on the results screen after the match. A player who left earns none,
+so their row has a dash.
+
+![A networked bot match from the countdown to the end screen, sped up](../../assets/img/fate-62/brawl-match.gif)
+
+| Kill feed, team score, clock and hold zone | End screen |
+| --- | --- |
+| ![Brawl HUD](../../assets/img/fate-62/brawl-hud.jpg) | ![Brawl end screen](../../assets/img/fate-62/brawl-end.jpg) |
+
+The GIF and the end screen come from one full ten-minute match with 11 bots: `fate-server-activity --activity
+activity.scrapyard_brawl --listen 127.0.0.1:4461 --bots 11`, joined by `fate-client-native --join`.
+The GIF is sped up and skips parts of the middle; the last frame is held. It was
+recorded before clients followed [respawns](../../architecture/prediction.md#respawns), so from about
+8:10 the player's truck stands still.
+
 Names are "Player N" until display names (FATE-99) reach the match.
 
 ## Cost
@@ -104,3 +130,18 @@ The web row runs the same wasm in V8, the browser's engine, through Node's WASI.
 | + Brawl, scoreboard held | 126 | 52 | 219 | 89 | 8,049 |
 
 The worst case, with the scoreboard held on the web, costs under 0.1 ms of a 16.7 ms frame.
+
+The whole browser frame, in the `wasm-release` build over the `activity.scrapyard_brawl` scene at
+1920 × 1080 (headless Chromium, WebGPU, Apple M1, load average about 9), on the
+finished yard with its props (about 2.0 million triangles). Each value is the median
+of three runs of 7 seconds; the HUDs use representative values (`?hud=`).
+
+| HUD | Frame interval ms | Main-thread median ms | Main-thread 95th percentile ms |
+| --- | --- | --- | --- |
+| Driving HUD only (`game`) | 16.7 | 5.9 | 8.2 |
+| + Brawl (`activity_brawl`) | 16.7 | 5.9 | 8.3 |
+| + Brawl end screen (`activity_end`) | 16.7 | 6.1 | 8.4 |
+
+On the test layout that the yard replaced, the main thread took 3.6 to 3.8 ms (95th percentile 4.6 to
+5.4 ms), in an older build, so the rise is the yard plus what main added since (the day and night
+cycle). The HUD's own share stays within 0.2 ms.
