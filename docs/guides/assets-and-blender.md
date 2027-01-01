@@ -75,7 +75,7 @@ One command re-splits them and redraws their gallery previews:
 tools/blender/split_all.sh              # all of them, about 15 minutes
 tools/blender/split_all.sh sedan bus    # just these ids
 cargo run --release -p fate-tools -- mesh-opt --all
-cargo run -p fate-tools -- asset-check --all
+cargo run -p fate-tools -- asset-check --all           # add --pak-sizes for the download
 cargo run -p fate-tools -- docs-gen
 ```
 
@@ -96,8 +96,25 @@ and UVs compactly. It then gives every render mesh its LOD chain
 model LODs by hand. It works per node and copies the node tree, `COL_*`
 hulls, `ANCHOR_*` empties, materials and textures unchanged. `asset-check
 --all` (CI) fails on a render mesh that has not been through it, or whose
-LODs were built from other rules than the file has now, and prints each model's triangles, vertices, ACMR, size, node counts and LODs. The
-optimised files still import into Blender 5.3 with the same meshes,
+LODs were built from other rules than the file has now, and prints each model's triangles, vertices, ACMR, size, node counts and LODs. It also
+fails on any glb under `assets/` outside those four folders (the Blender
+sources in `assets/source/` aside): such a model has no class, so no LOD
+chain, and the review would never see it. Put a new kind of model in one of
+the folders, or add its folder to `MODEL_DIRS` with a class.
+
+The review ends with the totals: triangles at each level over every model,
+and the glbs' size with and without the LOD chains. `--pak-sizes` adds the
+download, each glb packed as `fate.pak` packs it (zstd 19, about a minute
+more). On 31 December 2026, over 71 models:
+
+| | Without LOD chains | With |
+| --- | --- | --- |
+| Triangles drawn, every model at one level | 490,994 (full) | 323,647 (LOD1), 178,189 (LOD2), 84,900 (LOD3) |
+| glb files | 53.49 MB | 57.16 MB (+6.9 %) |
+| Download, `fate.pak` | 47.98 MB | 49.68 MB (+3.5 %) |
+
+With the 18 structures at their far version and every other model at its
+LOD3, the total is 54,730. The optimised files still import into Blender 5.3 with the same meshes,
 empties, triangles and UV layers.
 
 ## Processing another vehicle
