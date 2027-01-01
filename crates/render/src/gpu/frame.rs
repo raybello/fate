@@ -264,6 +264,7 @@ impl Renderer {
                 n_casc,
                 self.shadow.size,
                 table.shadow_far_every,
+                table.shadow_far_parts,
             );
             casc[fi] = shown;
             shadow_layers[fi] = layer as f32;
@@ -596,8 +597,12 @@ impl Renderer {
         // as casting none (`params.z` below 0, such as an impostor card)
         // casts nowhere, and one smaller than `shadow_small_m` only into
         // the first cascade. The far cascade draws only when `far_draw`
-        // says, into its layer, with its own light, maybe half its casters.
+        // says, into its layer, with its own light, maybe a part of its
+        // casters. Each caster draws the coarsest level that strays from
+        // its full mesh by no more than `shadow_lod_texels` of the
+        // cascade's texels (FATE-128 Brawl shadows).
         let small = table.shadow_small_m;
+        let lod_texels = table.shadow_lod_texels;
         let mut shadow_b = Vec::with_capacity(n_casc as usize);
         for (ci, c) in casc.iter().take(n_casc as usize).enumerate() {
             let far = ci + 1 == n_casc as usize && n_casc >= 2;
@@ -627,7 +632,16 @@ impl Renderer {
                 })
                 .enumerate()
                 .filter(|(i, _)| part.has(*i))
-                .map(|(_, d)| *d)
+                .map(|(_, d)| {
+                    let mut d = *d;
+                    if lod_texels > 0.0
+                        && let Some(Some(gm)) = self.meshes.get(d.0.0 as usize)
+                    {
+                        let scale = inst_model(&d.4).x_axis.truncate().length();
+                        d.3 = lod::shadow_level(d.3, &gm.lods, scale, c.texel, lod_texels);
+                    }
+                    d
+                })
                 .collect();
             let ground: Vec<_> = terrain
                 .iter()
