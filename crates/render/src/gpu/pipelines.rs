@@ -30,6 +30,12 @@ pub(crate) fn sources() -> Vec<(&'static str, String)> {
         ("overlay", scene(include_str!("../shaders/overlay.wgsl"))),
         ("shadow", include_str!("../shaders/shadow.wgsl").to_string()),
         ("bloom", full(include_str!("../shaders/bloom.wgsl"))),
+        ("dof", full(include_str!("../shaders/dof.wgsl"))),
+        (
+            "volumetric",
+            scene(include_str!("../shaders/volumetric.wgsl")),
+        ),
+        ("exposure", full(include_str!("../shaders/exposure.wgsl"))),
         ("tonemap", full(include_str!("../shaders/tonemap.wgsl"))),
         ("present", full(include_str!("../shaders/present.wgsl"))),
         ("ui", include_str!("../shaders/ui.wgsl").to_string()),
@@ -158,6 +164,8 @@ impl Layouts {
                     sampler(1, wgpu::SamplerBindingType::Filtering),
                     uniform(2, wgpu::ShaderStages::FRAGMENT),
                     texture(3, d2),
+                    texture(4, d2),
+                    texture(5, d2),
                 ],
             ),
         }
@@ -200,6 +208,12 @@ pub(super) struct Pipelines {
     pub bloom_prefilter: wgpu::RenderPipeline,
     pub bloom_down: wgpu::RenderPipeline,
     pub bloom_up: wgpu::RenderPipeline,
+    pub dof_coc_down: wgpu::RenderPipeline,
+    pub dof_bokeh: wgpu::RenderPipeline,
+    pub dof_composite: wgpu::RenderPipeline,
+    pub volumetric_march: wgpu::RenderPipeline,
+    pub volumetric_godrays: wgpu::RenderPipeline,
+    pub exposure: wgpu::RenderPipeline,
     pub tonemap: wgpu::RenderPipeline,
     pub present: wgpu::RenderPipeline,
     pub overlay: wgpu::RenderPipeline,
@@ -338,6 +352,7 @@ impl Pipelines {
         let water_l = pl("water", &[&l.scene, &l.water]);
         let light_l = pl("shadow", &[&l.light]);
         let full_l = pl("fullscreen", &[&l.fullscreen]);
+        let vol_l = pl("volumetric", &[&l.scene, &l.fullscreen]);
         let src = sources();
         let m = |name: &str| {
             let s = src
@@ -356,7 +371,14 @@ impl Pipelines {
             m("overlay"),
             m("shadow"),
         );
-        let (bloom_m, tonemap_m, present_m) = (m("bloom"), m("tonemap"), m("present"));
+        let (bloom_m, dof_m, vol_m, exposure_m, tonemap_m, present_m) = (
+            m("bloom"),
+            m("dof"),
+            m("volumetric"),
+            m("exposure"),
+            m("tonemap"),
+            m("present"),
+        );
         let water_m = m("water");
         let ground_decals_m = m("ground_decals");
 
@@ -575,7 +597,15 @@ impl Pipelines {
         let particles_alpha = particles(
             "particles alpha",
             "fs_alpha",
-            wgpu::BlendState::ALPHA_BLENDING,
+            wgpu::BlendState {
+                color: wgpu::BlendState::ALPHA_BLENDING.color,
+                // Preserve opaque linear depth stored in HDR alpha.
+                alpha: wgpu::BlendComponent {
+                    src_factor: wgpu::BlendFactor::Zero,
+                    dst_factor: wgpu::BlendFactor::One,
+                    operation: wgpu::BlendOperation::Add,
+                },
+            },
         );
         // Ground decals (FATE-161) over the opaque scene: pulled towards the
         // camera by a small depth bias (they also sit `lift_m` above the
@@ -657,6 +687,44 @@ impl Pipelines {
         );
         let bloom_down = full("bloom down", &bloom_m, "fs_down", formats.hdr, None);
         let bloom_up = full("bloom up", &bloom_m, "fs_up", formats.hdr, Some(ADDITIVE));
+        let dof_coc_down = full("dof coc down", &dof_m, "fs_coc_down", formats.hdr, None);
+        let dof_bokeh = full("dof bokeh", &dof_m, "fs_bokeh", formats.hdr, None);
+        let dof_composite = full("dof composite", &dof_m, "fs_composite", formats.hdr, None);
+        let volumetric_march = build(
+            device,
+            Desc {
+                label: "volumetric march",
+                layout: &vol_l,
+                module: &vol_m,
+                vs: "vs_main",
+                fs: Some("fs_march"),
+                buffers: &[],
+                target: Some(formats.hdr),
+                blend: None,
+                cull: None,
+                depth: None,
+                depth_format: DEPTH,
+                samples: 1,
+            },
+        );
+        let volumetric_godrays = build(
+            device,
+            Desc {
+                label: "volumetric godrays",
+                layout: &vol_l,
+                module: &vol_m,
+                vs: "vs_main",
+                fs: Some("fs_godrays"),
+                buffers: &[],
+                target: Some(formats.hdr),
+                blend: None,
+                cull: None,
+                depth: None,
+                depth_format: DEPTH,
+                samples: 1,
+            },
+        );
+        let exposure = full("exposure", &exposure_m, "fs_main", formats.hdr, None);
         let tonemap = full("tonemap", &tonemap_m, "fs_main", LDR, None);
         let present = full("present", &present_m, "fs_main", formats.surface, None);
         let overlay = build(
@@ -695,6 +763,12 @@ impl Pipelines {
             bloom_prefilter,
             bloom_down,
             bloom_up,
+            dof_coc_down,
+            dof_bokeh,
+            dof_composite,
+            volumetric_march,
+            volumetric_godrays,
+            exposure,
             tonemap,
             present,
             overlay,

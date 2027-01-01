@@ -54,6 +54,14 @@ fn every_open_world_has_every_landmark_on_good_ground() {
                 let h = net.nearest(p).map_or(f32::MAX, |h| h.dist);
                 assert!(h > band + lp.road_gap_m, "seed {seed}: {} on a road", k.id);
             }
+            if k.near_road_m > 0.0 {
+                let d = net.nearest(c).map_or(f32::MAX, |h| h.dist);
+                assert!(
+                    d <= k.near_road_m,
+                    "seed {seed}: {} {d:.0} m from a road",
+                    k.id
+                );
+            }
             for other in &l.landmarks[i + 1..] {
                 let ko = &lp.kinds[other.kind];
                 assert!(

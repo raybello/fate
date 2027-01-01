@@ -9,7 +9,8 @@
 //! blue), roads dark grey, the town (white ring) at the centre and the
 //! settlement (white square); roadside props are small grey dots, landmark
 //! parts their collider boxes, and each landmark a ring in its colour
-//! (airliner orange, apartment block magenta, the rest yellow). The map
+//! (airliner orange, apartment block magenta, gas station red, overpass
+//! cyan, water tower blue, radio mast white, the rest yellow). The map
 //! prints every landmark's centre and distance from the town.
 
 use std::io::BufWriter;
@@ -24,6 +25,10 @@ fn colour(id: &str) -> [u8; 3] {
     match id {
         "airliner_crashed" => [255, 140, 20],
         "building_demolished" => [230, 40, 210],
+        "gas_station_burnt" => [220, 30, 30],
+        "overpass_collapsed" => [40, 230, 230],
+        "water_tower_toppled" => [40, 90, 240],
+        "radio_mast_toppled" => [255, 255, 255],
         _ => [250, 230, 40],
     }
 }

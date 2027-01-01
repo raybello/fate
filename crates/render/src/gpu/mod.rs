@@ -18,6 +18,7 @@ use fate_world::Material;
 use wgpu::util::DeviceExt;
 
 use crate::decals::{DecalRaw, DecalSet};
+use crate::optics::{OpticsController, OpticsMode};
 use crate::particles::{FeedMode, ParticlePool};
 use crate::post::{PostConfig, PostQuality, QualityGovernor};
 use crate::textures::{TextureData, mip_chain};
@@ -305,6 +306,12 @@ struct Targets {
     ldr: [wgpu::TextureView; 2],
     /// Bloom chain, half resolution first: (view, width, height).
     bloom: Vec<(wgpu::TextureView, u32, u32)>,
+    /// Half-resolution HDR ping-pong pair for gather-based bokeh DoF.
+    dof: [wgpu::TextureView; 2],
+    /// Quarter-resolution HDR ping-pong pair for volumetric lighting + temporal history.
+    volumetric: [wgpu::TextureView; 2],
+    /// 1×1 HDR ping-pong pair for temporal auto-exposure adaptation.
+    exposure: [wgpu::TextureView; 2],
 }
 
 struct ShadowMaps {
@@ -443,6 +450,11 @@ pub struct Renderer {
     impact: Option<vfx::ImpactGpu>,
     ui: Option<ui::UiPainter>,
     time: f32,
+    last_dt: f32,
+    exposure_idx: usize,
+    exposure_ready: bool,
+    volumetric_idx: usize,
+    volumetric_ready: bool,
     stats: RenderStats,
     /// Scene lighting, read every frame.
     pub lighting: Lighting,
@@ -451,6 +463,8 @@ pub struct Renderer {
     pub weather: crate::WeatherLook,
     /// Post-processing frame graph configuration (bloom, quality tier, etc.).
     pub post: PostConfig,
+    /// Cinema camera optics controller (mode presets, thin-lens CoC, focus spring).
+    pub optics: OpticsController,
     /// Automatic GPU-timed quality tier governor.
     governor: QualityGovernor,
 }
@@ -843,10 +857,16 @@ impl Renderer {
             impact: None,
             ui: None,
             time: 0.0,
+            last_dt: 0.0,
+            exposure_idx: 0,
+            exposure_ready: false,
+            volumetric_idx: 0,
+            volumetric_ready: false,
             stats: RenderStats::default(),
             lighting: Lighting::default(),
             weather: crate::WeatherLook::default(),
             post: PostConfig::for_preset(cfg.preset, eff.bloom),
+            optics: OpticsController::default(),
             governor: QualityGovernor::new(cfg!(target_arch = "wasm32")),
         };
         let white = r.texture_bind(&TextureData::solid([255; 4]));
@@ -892,6 +912,27 @@ impl Renderer {
     /// Active post-processing quality tier.
     pub fn post_quality(&self) -> PostQuality {
         self.post.quality
+    }
+
+    /// Triggers a transient radial chromatic aberration spike (hits, explosions,
+    /// wreck state) that decays exponentially over `decay_s` seconds.
+    pub fn trigger_ca_spike(&mut self, amount: f32, decay_s: f32) {
+        self.post.ca.trigger_spike(amount, decay_s);
+    }
+
+    /// Active camera optics controller.
+    pub fn optics(&self) -> &OpticsController {
+        &self.optics
+    }
+
+    /// Mutable access to the camera optics controller.
+    pub fn optics_mut(&mut self) -> &mut OpticsController {
+        &mut self.optics
+    }
+
+    /// Switches camera optics mode with a 0.3 s smooth blend.
+    pub fn set_optics_mode(&mut self, mode: OpticsMode) {
+        self.optics.set_mode(mode);
     }
 
     /// Feeds the latest GPU timestamps into the automatic quality governor
@@ -1029,7 +1070,11 @@ impl Renderer {
 
     /// Advances renderer time by `dt` seconds: particles age and move.
     pub fn update(&mut self, dt: f32) {
-        self.time += dt.max(0.0);
+        let dt = dt.max(0.0);
+        self.time += dt;
+        self.last_dt = dt;
+        self.post.update(dt);
+        self.optics.update(dt);
     }
 
     /// Emits a burst of particles now.
@@ -2236,5 +2281,31 @@ fn targets(
             make("ldr b", w, h, LDR, 1, rt_tex),
         ],
         bloom,
+        dof: [
+            make("dof a", (w / 2).max(1), (h / 2).max(1), hdr, 1, rt_tex),
+            make("dof b", (w / 2).max(1), (h / 2).max(1), hdr, 1, rt_tex),
+        ],
+        volumetric: [
+            make(
+                "volumetric a",
+                (w / 6).max(1),
+                (h / 6).max(1),
+                hdr,
+                1,
+                rt_tex,
+            ),
+            make(
+                "volumetric b",
+                (w / 6).max(1),
+                (h / 6).max(1),
+                hdr,
+                1,
+                rt_tex,
+            ),
+        ],
+        exposure: [
+            make("exposure a", 1, 1, hdr, 1, rt_tex),
+            make("exposure b", 1, 1, hdr, 1, rt_tex),
+        ],
     }
 }

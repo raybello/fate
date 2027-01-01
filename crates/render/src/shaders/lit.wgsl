@@ -210,7 +210,8 @@ fn lit_fs(in: VsOut, front: bool, tex: vec3<f32>) -> vec4<f32> {
     // Meshes get wet but hold no puddles (vehicle roofs, crates).
     s = apply_weather(in.world, n, s, 0.0, 0.25);
     let color = shade(s, n, in.world, in.emissive);
-    return vec4<f32>(color, 1.0);
+    let depth_m = max(dot(in.world - g.eye.xyz, g.cam_fwd.xyz), 0.05);
+    return vec4<f32>(color, depth_m);
 }
 
 // Treads (FATE-135): a belt of grooves running around a tread mesh's loop.

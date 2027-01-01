@@ -103,5 +103,6 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let soak = mix(tp.layers[a].w, tp.layers[b].w, t);
     s = apply_weather(in.world, n, s, pool, soak);
     let color = shade(s, n, in.world, vec3<f32>(0.0));
-    return vec4<f32>(color, 1.0);
+    let depth_m = max(dot(in.world - g.eye.xyz, g.cam_fwd.xyz), 0.05);
+    return vec4<f32>(color, depth_m);
 }

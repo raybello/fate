@@ -356,12 +356,24 @@ impl Demo {
             Some(p) => Some(p.frame.shot_local(&origin, p.timeline.camera_at(p.t))),
             None => mission::cutscene_shot(&self.app.world, alpha),
         };
-        if let Some(s) = shot {
+        let (rw, rh) = r.size();
+        let aspect = rw as f32 / rh.max(1) as f32;
+        if self.photo.active {
+            self.photo.apply_to_optics(r.optics_mut());
+            cam = self.photo.camera(aspect);
+        } else if let Some(s) = shot {
             cam.eye = s.pos;
             cam.target = s.look_at;
             cam.up = fate_core::Vec3::Y;
             cam.fov_y = s.fov_deg.to_radians();
+            r.set_optics_mode(fate_render::OpticsMode::Cutscene);
+            r.optics_mut()
+                .set_focus_target((s.look_at - s.pos).length().clamp(1.0, 200.0));
+        } else {
+            r.optics_mut()
+                .set_focus_target((cam.target - cam.eye).length().clamp(1.0, 200.0));
         }
+        self.last_camera = cam;
         self.feed_audio(&cam);
         self.aim = (cam.target - cam.eye).normalize_or_zero();
         self.last_eye = cam.eye;

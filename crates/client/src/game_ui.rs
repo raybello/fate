@@ -918,7 +918,7 @@ impl GameUi {
                 let k = (1.0 - (self.time - at - 3.0) / 1.0).clamp(0.0, 1.0);
                 fate_ui::feedback::draw_toast(ctx, &self.theme, msg, k);
             }
-            if show_hud {
+            if show_hud && !demo.photo.active {
                 let icons = &self.icons;
                 // No silhouette without part health (no vehicle).
                 let no_parts = self.hud.part_nodes.is_empty();
@@ -941,6 +941,33 @@ impl GameUi {
                 && let Some(clock) = &mut demo.lighting_clock
             {
                 clock.controls(ctx);
+            }
+            if demo.photo.active && !demo.photo.hide_hud {
+                egui::Window::new("Photo Mode (F8)")
+                    .resizable(false)
+                    .collapsible(false)
+                    .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-12.0, 12.0))
+                    .show(ctx, |ui| {
+                        ui.add(
+                            egui::Slider::new(&mut demo.photo.focal_length_mm, 16.0..=200.0)
+                                .text("Focal (mm)")
+                                .fixed_decimals(0),
+                        );
+                        ui.add(
+                            egui::Slider::new(&mut demo.photo.f_number, 1.2..=16.0)
+                                .text("Aperture (f/)")
+                                .fixed_decimals(1),
+                        );
+                        ui.add(
+                            egui::Slider::new(&mut demo.photo.focus_distance_m, 0.5..=100.0)
+                                .text("Focus (m)")
+                                .logarithmic(true)
+                                .fixed_decimals(1),
+                        );
+                        ui.checkbox(&mut demo.photo.full_frame, "Full Frame (36x24 mm)");
+                        ui.checkbox(&mut demo.photo.hide_hud, "Hide HUD (H)");
+                        ui.small("Drag: look  |  WASD/QE: move  |  F8: exit");
+                    });
             }
             if let (Some(g), Some(view)) = (self.garage.as_mut(), garage_view.as_ref()) {
                 let icons = &self.icons;
