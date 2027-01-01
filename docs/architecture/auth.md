@@ -180,8 +180,11 @@ a provider account only when **both** of these are in `oidc_issuer`:
 - that issuer joined by a newline to one of its audiences (`aud`). An Auth0 id_token's audience is
   the application's client id.
 
-So a token that another application in the same Auth0 tenant got is only an anonymous identity. It
-can't reach an account its subject linked (`a_token_for_another_audience_does_not_reach_the_linked_account`).
+A token from an allowed issuer for any other audience is refused outright: every call with it
+returns `Unauthorized`. SpacetimeDB derives the identity from the issuer and subject alone, so a
+token that another application in the same Auth0 tenant got for the same person has that person's
+identity; treated as anonymous, it would still find their account. So it can't reach an account its
+subject linked (`a_token_for_another_audience_does_not_reach_the_linked_account`).
 Allow them with:
 
 ```sh

@@ -216,8 +216,11 @@ pub struct LinkSecret {
 /// A row is an issuer, or an issuer and an audience (the provider's client
 /// id for one of the game's applications) joined by a newline, as
 /// `account_link` joins its key. A token counts only when both its issuer
-/// and one of its audiences are on the list ([`oidc_allowed`]), so another
-/// application in the same tenant cannot sign in to the game (FATE-99).
+/// and one of its audiences are on the list ([`oidc_allowed`]). A token
+/// from an allowed issuer for any other audience is refused outright
+/// ([`oidc_refused`]): SpacetimeDB derives the identity from the issuer and
+/// subject alone, so it is the same identity as the player's own token and
+/// would otherwise reach their account (FATE-99).
 #[table(accessor = oidc_issuer)]
 pub struct OidcIssuer {
     #[primary_key]
@@ -230,6 +233,15 @@ pub struct OidcIssuer {
 /// its expiry when the connection opened.
 fn oidc_allowed(allowed: impl Fn(&str) -> bool, issuer: &str, audience: &[String]) -> bool {
     allowed(issuer) && audience.iter().any(|a| allowed(&format!("{issuer}\n{a}")))
+}
+
+/// Whether every call with this token is refused: its issuer is allowed but
+/// none of its audiences is. Its identity is the one the same subject's
+/// allowed token has, so treating it as anonymous would still find the
+/// account that identity is bound to. Tokens of issuers not on the list
+/// (SpacetimeDB's own anonymous ones) are not refused.
+fn oidc_refused(allowed: impl Fn(&str) -> bool, issuer: &str, audience: &[String]) -> bool {
+    allowed(issuer) && !oidc_allowed(allowed, issuer, audience)
 }
 
 #[table(accessor = activity_pity)]
@@ -1802,6 +1814,17 @@ mod oidc_tests {
             iss.trim_end_matches('/'),
             &aud(&["9fhUHCcEweW210WQpWNQ1Rf5Kwoy74sx"])
         ));
+        // Refused outright: an allowed issuer with another audience, or none.
+        assert!(oidc_refused(allowed, iss, &aud(&["someone-elses-app"])));
+        assert!(oidc_refused(allowed, iss, &[]));
+        assert!(!oidc_refused(
+            allowed,
+            iss,
+            &aud(&["aguoCcwME5ST5NIBcuIRKBC1wR0Xww6w"])
+        ));
+        // An issuer not on the list (SpacetimeDB's anonymous tokens) is
+        // only anonymous, not refused.
+        assert!(!oidc_refused(allowed, "localhost", &aud(&["spacetimedb"])));
     }
 }
 
@@ -1926,6 +1949,12 @@ fn run(
         verifier: Arc::new(keys),
         seed: cfg.seed,
     };
+    let allowed = |k: &str| tx.db.oidc_issuer().issuer().find(k.to_string()).is_some();
+    if let Some((iss, _, aud)) = &claims
+        && oidc_refused(allowed, iss, aud)
+    {
+        return Err(MetaError::Unauthorized);
+    }
     let me = tx
         .db
         .account()
@@ -1939,7 +1968,6 @@ fn run(
                 .find(sender)
                 .map(|i| i.account)
         });
-    let allowed = |k: &str| tx.db.oidc_issuer().issuer().find(k.to_string()).is_some();
     let oidc: Oidc = claims
         .filter(|(iss, _, aud)| oidc_allowed(allowed, iss, aud))
         .map(|(iss, sub, _)| (iss, sub));

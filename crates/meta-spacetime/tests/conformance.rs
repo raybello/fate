@@ -165,8 +165,10 @@ fn spacetime_store_passes_the_conformance_suite() {
 
 /// FATE-99: SpacetimeDB checks a token's signature against the issuer's
 /// keys; the module also wants its audience allowed. A token of the same
-/// provider for another application is only an anonymous identity: it
-/// cannot reach the account its subject linked.
+/// provider for another application has the same identity as the player's
+/// own (SpacetimeDB derives it from issuer and subject), so the module
+/// refuses every call with it: it cannot reach the account its subject
+/// linked.
 #[test]
 fn a_token_for_another_audience_does_not_reach_the_linked_account() {
     let Some((url, db)) = server() else {
@@ -197,14 +199,14 @@ fn a_token_for_another_audience_does_not_reach_the_linked_account() {
             .issuer
             .mint_for(&subject, "someone-elses-app", None, 600)
             .expect("mint");
-        let other = s
-            .sign_in(Credential::Token(theirs))
-            .await
-            .expect("an anonymous sign-in");
-        assert_ne!(
-            other.account, a.account,
-            "a token for another audience reached the linked account"
-        );
+        match s.sign_in(Credential::Token(theirs)).await {
+            Err(MetaError::Unauthorized) => {}
+            Ok(other) => panic!(
+                "a token for another audience reached account {:?} (linked: {:?})",
+                other.account, a.account
+            ),
+            Err(e) => panic!("a token for another audience: {e:?}, not Unauthorized"),
+        }
         let again = s.sign_in(Credential::Token(ours)).await.expect("ours");
         assert_eq!(again.account, a.account);
     });
