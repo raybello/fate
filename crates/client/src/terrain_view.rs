@@ -92,8 +92,11 @@ const COLLIDER_TINT: [f32; 4] = [0.15, 0.75, 1.0, 0.3];
 impl ChunkMeshes {
     /// An empty set; `tint_lod` colours chunks by LOD.
     pub fn new(tint_lod: bool) -> Self {
+        let mut queue = MeshQueue::new(fate_core::JobPool::global());
+        // A coarser level per LOD 0 chunk, drawn far away (FATE-128).
+        queue.coarse = true;
         Self {
-            queue: MeshQueue::new(fate_core::JobPool::global()),
+            queue,
             shown: BTreeMap::new(),
             tint_lod,
             #[cfg(any(not(target_arch = "wasm32"), target_feature = "atomics"))]
