@@ -117,6 +117,81 @@ With the 18 structures at their far version and every other model at its
 LOD3, the total is 54,730. The optimised files still import into Blender 5.3 with the same meshes,
 empties, triangles and UV layers.
 
+## Materials: metal and roughness (the material step)
+
+The game's lit shader reads a material's base colour texture and its
+scalar `metallicFactor` and `roughnessFactor`. It does not sample the
+metal-roughness or normal textures. The Codex + TRELLIS.2 pipeline writes
+its models with both factors left at glTF's default of 1 and the real values
+in a packed texture (blue: metal, green: roughness, red: occlusion). So in
+the game every such model was **fully metallic**: its diffuse light,
+`albedo × (1 − metal)`, was zero. Rocks, rust, wood, the landmark parts and
+the stray items rendered near black, while the Blender preview, which
+samples the texture, looked right.
+
+`fate-tools mesh-opt` now ends with the material step
+(`crates/tools/src/material_bake.rs`). Each material that has a
+metal-roughness texture gets:
+
+$$
+\text{roughness} = f_r \cdot \overline{G}, \qquad
+\text{metallic} = \min\left(f_m \cdot \overline{B},\ m_{max}\right)
+$$
+
+- $\overline{G}$ and $\overline{B}$ are the texture's mean green and blue (0 to 1).
+- $f_r$ and $f_m$ are the factors the file had (1 when absent).
+- $m_{max}$ is `mesh_opt.max_texture_metallic` in `data/asset_budgets.ron` (0.15): TRELLIS.2 paints metal onto rust, stone and wood.
+
+`extras.fate_material` records the version and both means, so a second run
+changes nothing. Materials without that texture (the vehicle pack's, which
+set their own factors) are left alone, as are textures, meshes, nodes,
+`COL_*` and `ANCHOR_*`. `asset-check` fails on a material with a
+metal-roughness texture that has not been through the step.
+
+**Worked example:** `rock_boulder` had no factors, so it was read as metallic
+1. Its texture's mean blue is 0.47 and mean green 0.88, so it bakes to
+metallic $\min(0.47, 0.15) = 0.15$ and roughness 0.88.
+
+On 31 December 2026 the step changed 72 models (every TRELLIS.2 prop, two
+enemies and the crane) and 119 materials. 34 of those had a texture mean
+metal over 0.15 and were capped.
+
+Each sheet shows noon and dusk. The top row is before the step, the bottom row after. The
+pickup (vehicle pack, no metal-roughness texture) is the control and does
+not change. From `fate-client-native --dressing-capture <dir> --dressing-materials before|after`.
+
+![A cliff face and a rock slab](../assets/img/world/fate-128-materials-cliff.jpg)
+
+![A boulder](../assets/img/world/fate-128-materials-boulder.jpg)
+
+![A stray drum](../assets/img/world/fate-128-materials-strays.jpg)
+
+![The roadside wreck](../assets/img/world/fate-128-materials-wreck.jpg)
+
+![The pickup, unchanged](../assets/img/world/fate-128-materials-pickup.jpg)
+
+Frame time, native release, headless 1280 × 720, mean of 60 frames including
+the readback. Only uniforms change, so frame time should not move. The
+boulder's first frames include loading.
+
+| View | Time | Before (ms) | After (ms) |
+| --- | --- | --- | --- |
+| boulder | noon | 40.36 | 40.19 |
+| boulder | dusk | 16.01 | 18.94 |
+| cliff | noon | 26.81 | 19.78 |
+| cliff | dusk | 17.50 | 15.12 |
+| strays | noon | 21.19 | 18.25 |
+| strays | dusk | 16.49 | 15.21 |
+| wreck | noon | 21.93 | 16.18 |
+| wreck | dusk | 24.48 | 14.82 |
+| pickup | noon | 15.69 | 17.52 |
+| pickup | dusk | 15.46 | 13.65 |
+
+Still open:
+
+- TRELLIS.2 albedos are dark in themselves (mean about 0.08 linear, where grey rock is about 0.2). Lifting them means re-encoding the base colour JPEGs, which needs an encoder crate.
+- The engine draws no normal maps.
+
 ## Processing another vehicle
 
 1. Find the mesh in `assets/source/inventory.md` (the previews are numbered
