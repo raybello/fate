@@ -544,6 +544,15 @@ impl Demo {
             }
         }
     }
+
+    /// Toggles Photo Mode (free camera + cinema lens sliders + hide HUD).
+    pub fn toggle_photo_mode(&mut self) {
+        if self.photo.active {
+            self.photo.exit();
+        } else {
+            self.photo.enter(self.last_camera);
+        }
+    }
 }
 
 #[cfg(test)]
