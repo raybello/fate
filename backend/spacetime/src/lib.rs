@@ -1777,7 +1777,11 @@ mod oidc_tests {
         ];
         let allowed = |k: &str| rows.iter().any(|r| r == k);
         let aud = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        assert!(oidc_allowed(allowed, iss, &aud(&["9fhUHCcEweW210WQpWNQ1Rf5Kwoy74sx"])));
+        assert!(oidc_allowed(
+            allowed,
+            iss,
+            &aud(&["9fhUHCcEweW210WQpWNQ1Rf5Kwoy74sx"])
+        ));
         assert!(oidc_allowed(
             allowed,
             iss,
@@ -1787,7 +1791,11 @@ mod oidc_tests {
         assert!(!oidc_allowed(allowed, iss, &aud(&["someone-elses-app"])));
         assert!(!oidc_allowed(allowed, iss, &[]));
         // An audience row alone does not allow its issuer.
-        assert!(!oidc_allowed(allowed, "http://127.0.0.1:8090", &aud(&["fate"])));
+        assert!(!oidc_allowed(
+            allowed,
+            "http://127.0.0.1:8090",
+            &aud(&["fate"])
+        ));
         // The issuer is compared exactly: Auth0's ends with a slash.
         assert!(!oidc_allowed(
             allowed,
