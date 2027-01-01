@@ -303,6 +303,88 @@ matched byte for byte before and after with 1, 2 and 8 Rayon threads.
 
 The dashed line marks the 1% budget.
 
+## Ten minutes of each at 30 bots (2027-01-01)
+
+One run of each at 60 Hz for 36,000 ticks (10 minutes), 30 bots and 5% packet loss. This used the
+release `fate-server-activity` of `main` at 1e1f3009 (#329 and #351 in). The Mac mini is an Apple M1
+with 4 fast and 4 efficiency cores. Each run was started with `nice -n 10`, and the load average was
+1.2 to 3.0. The yard ran through `scripts/ci/server-load.sh`, and the two activities as their bench
+scenarios with `--activity bench.brawl30` and `--activity bench.quarry.rush30`. Peak memory comes
+from `/usr/bin/time -l`. The tick rate is 36,000 ticks over the time on the clock.
+
+| 30 bots, 10 min at 60 Hz | Core % (≤60%) | Tick rate | CPU mean | CPU p50 | CPU p99 (≤12 ms) | Slowest tick, CPU | Ticks over 16.67 ms (≤0.1%) | Peak RSS (≤512 MB) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `server.yard30` | **30.6%** | 59.99 Hz | 5.10 ms | 3.96 ms | **10.63 ms** | 15.03 ms | **0 (0.00%)** | 82 MB |
+| `bench.quarry.rush30` | **50.7%** | 59.97 Hz | 8.45 ms | 8.36 ms | **10.64 ms** | 12.81 ms | **0 (0.00%)** | 338 MB |
+| `bench.brawl30`, paced | **54.1%** | 59.89 Hz | 9.02 ms | 8.75 ms | 15.94 ms ✗ | 31.58 ms | 572 (1.59%) ✗ | 363 MB |
+| `bench.brawl30`, unpaced, the same match | 45.6% | – | 7.59 ms | 7.63 ms | **9.68 ms** | 12.60 ms | **0 (0.00%)** | 408 MB |
+
+The yard and Quarry Rush meet every budget. The paced Scrapyard Brawl run did not. Its p99 was
+15.9 ms, 572 ticks went over 16.67 ms, and the clock skipped 45 late deadlines. The simulation still
+ran all 36,000 ticks.
+
+**This is not the match's own work.** The slow ticks come in bursts of a few hundred ticks, in
+minutes 3, 4, 7 and 8. Inside a burst every tick costs more, about 11.7 ms against 9.6 ms outside
+one. Impact-boosted vehicles are the same inside and outside the bursts: 3.4 on average.
+
+The bench is deterministic, so the run was repeated unpaced on the same build. It played the same
+match: 605 parts damaged, 106 lost and 1,279 aim snaps, the same as the paced run. It had no burst
+anywhere. The ticks that were slow in the paced run cost what their neighbours cost, and no
+minute has a p99 above 10.3 ms:
+
+| Minute | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Paced, CPU p99, ms | 9.52 | 11.32 | 11.70 | **20.72** | **16.95** | 11.82 | 11.27 | **17.26** | **17.66** | 9.82 |
+| Unpaced, CPU p99, ms | 7.96 | 9.42 | 9.53 | 9.96 | 9.77 | 9.65 | 9.18 | 10.22 | 9.48 | 9.32 |
+
+The likely cause is the scheduler, though it was not traced. macOS tends to move a low-priority
+thread that sleeps between ticks to the efficiency cores, and to let the clocks drop. On those cores
+the same tick takes longer in CPU time as well as on the clock. That would also explain why every
+paced minute costs 15 to 25% more CPU than the unpaced run.
+The activity servers run on Linux hosts, where this does not apply. So nothing in the code was
+changed. The number to trust is the reference machine's run, which is still open.
+
+```vegalite
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+  "description": "bench.brawl30 CPU tick p99 by minute, paced at nice 10 and unpaced, against the 12 ms budget",
+  "width": "container",
+  "height": 240,
+  "layer": [
+    {
+      "data": {"values": [
+        {"minute": 0, "run": "Paced", "p99_ms": 9.52}, {"minute": 1, "run": "Paced", "p99_ms": 11.32},
+        {"minute": 2, "run": "Paced", "p99_ms": 11.70}, {"minute": 3, "run": "Paced", "p99_ms": 20.72},
+        {"minute": 4, "run": "Paced", "p99_ms": 16.95}, {"minute": 5, "run": "Paced", "p99_ms": 11.82},
+        {"minute": 6, "run": "Paced", "p99_ms": 11.27}, {"minute": 7, "run": "Paced", "p99_ms": 17.26},
+        {"minute": 8, "run": "Paced", "p99_ms": 17.66}, {"minute": 9, "run": "Paced", "p99_ms": 9.82},
+        {"minute": 0, "run": "Unpaced", "p99_ms": 7.96}, {"minute": 1, "run": "Unpaced", "p99_ms": 9.42},
+        {"minute": 2, "run": "Unpaced", "p99_ms": 9.53}, {"minute": 3, "run": "Unpaced", "p99_ms": 9.96},
+        {"minute": 4, "run": "Unpaced", "p99_ms": 9.77}, {"minute": 5, "run": "Unpaced", "p99_ms": 9.65},
+        {"minute": 6, "run": "Unpaced", "p99_ms": 9.18}, {"minute": 7, "run": "Unpaced", "p99_ms": 10.22},
+        {"minute": 8, "run": "Unpaced", "p99_ms": 9.48}, {"minute": 9, "run": "Unpaced", "p99_ms": 9.32}
+      ]},
+      "mark": {"type": "line", "point": true, "tooltip": true},
+      "encoding": {
+        "x": {"field": "minute", "type": "ordinal", "title": "Minute of the match"},
+        "y": {"field": "p99_ms", "type": "quantitative", "title": "CPU tick p99 (ms)"},
+        "color": {"field": "run", "type": "nominal", "title": null}
+      }
+    },
+    {
+      "data": {"values": [{"budget": 12.0}]},
+      "mark": {"type": "rule", "color": "#d62728", "strokeDash": [6, 4], "strokeWidth": 2},
+      "encoding": {"y": {"field": "budget", "type": "quantitative"}}
+    }
+  ]
+}
+```
+
+**CPU per instance.** At 30 bots one instance takes a third of an M1 fast core in the yard. Quarry
+Rush and Scrapyard Brawl each take about half of one, 46 to 54% at 60 Hz. That fits the rule of
+one core per instance and one spare below. The bots are in the server's process, so the network's
+share is not in these numbers.
+
 ## What it means for hosting
 
 One instance needs a third of an M1 fast core at best and about half of one on a busy machine, and
