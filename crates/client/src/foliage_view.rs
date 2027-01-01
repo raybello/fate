@@ -77,6 +77,8 @@ pub struct FoliageView {
     pub drawn: usize,
     /// Stray items not drawn (captures' before frames).
     pub hide_litter: bool,
+    /// Species not drawn, by id (captures' before frames).
+    pub hidden: Vec<String>,
 }
 
 impl Default for FoliageView {
@@ -92,6 +94,7 @@ impl Default for FoliageView {
             order: Vec::new(),
             drawn: 0,
             hide_litter: false,
+            hidden: Vec::new(),
         }
     }
 }
@@ -240,8 +243,11 @@ impl FoliageView {
                 let c = &self.cells[&cell];
                 for it in &c.items {
                     let si = it.species as usize;
-                    let kind = params.species[si].kind;
-                    if self.hide_litter && kind == FoliageKind::Litter {
+                    let s = &params.species[si];
+                    let kind = s.kind;
+                    if (self.hide_litter && kind == FoliageKind::Litter)
+                        || (!self.hidden.is_empty() && self.hidden.contains(&s.id))
+                    {
                         continue;
                     }
                     let mut dither = Dither::Solid;
