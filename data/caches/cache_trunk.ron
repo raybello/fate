@@ -1,0 +1,13 @@
+// A car's boot (FATE-128 world loot, part 2): on a roadside wreck, where
+// `caches.props` in data/world_areas.ron puts it. One charge. The wreck's own
+// model is the car, so this is only the lid, a low box flush with its rear;
+// it is drawn as its piece until a model lands.
+(
+    version: 1,
+    id: "cache.trunk",
+    mesh: "assets/props/cache_trunk/cache_trunk.glb#cache_trunk",
+    salvage: Some((table: "salvage.trunk", charges: 1)),
+    pieces: [
+        (name: "lid", half: (0.35, 0.06, 0.75), offset: (0.0, 0.0, 0.0), mass: 20.0, break_impulse: None, colour: (0.30, 0.27, 0.24)),
+    ],
+)

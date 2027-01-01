@@ -312,6 +312,7 @@ jobs:
         run: |
           cargo test --release -p fate-game --test fleet --test rig --test props --test box_rig
           cargo test --release -p fate-game --test power -- the_range_estimate_is_within_15_percent --exact
+          cargo test --release -p fate-game --test brawl_roles
 
   test:
     # The required check: branch protection asks for "test (ubuntu-latest)".
@@ -518,6 +519,8 @@ jobs:
             fleet30.json
             fleet30-2.json
             fleet30-3.json
+            brawl30.json
+            brawl30-?.json
 
   spacetime:
     # FATE-43: the SpacetimeDB module (backend/spacetime) and the

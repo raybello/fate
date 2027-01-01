@@ -16,6 +16,16 @@ patch on its own:
    `src/dynamics/solver/joint_constraint/generic_joint_batch.rs`,
    `src/dynamics/solver/joint_constraint/joint_batch.rs`, and
    `docs/perf/phase-3-load.md`. Every golden replay stays byte-identical.
+4. **A snapshot keeps the joint sets' pending island events** (FATE-62).
+   `ImpulseJointSet::island_events`, `modified_joints`, `all_joints_modified`
+   and `MultibodyJointSet::island_chain_events` were `serde(skip)`, while the
+   persistent islands they update are serialized. A world saved between
+   removing jointed bodies and the next step (a late joiner's world, captured
+   on the tick a husk was cleared away) lost the unlinks, and its islands kept
+   links to joints and bodies that were gone. A snapshot is now a few bytes
+   longer (the four fields, empty after a step); a world restored with no
+   events pending steps as it did before.
+   `snapshot_after_removals` in `crates/sim/tests/conformance.rs`.
 
 - Licence: Apache-2.0 (the package's `license` field). The published crate
   ships no licence file, so `LICENSE` here is the standard Apache License 2.0

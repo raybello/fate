@@ -129,14 +129,19 @@ impl SnapshotJob {
     }
 }
 
+/// The chunk an object is in, as the protocol has it.
+fn chunk(m: &fate_game::replicate::Motion) -> [i16; 3] {
+    let c = m.pos.chunk;
+    [c.x as i16, c.y as i16, c.z as i16]
+}
+
 /// The exact chassis of the vehicle `r`.
 fn own_state(tick: u32, r: &Replica) -> OwnVehicleState {
     let m = &r.motion;
-    let c = m.pos.chunk;
     OwnVehicleState {
         tick,
         id: NetId(r.id.0),
-        chunk: [c.x as i16, c.y as i16, c.z as i16],
+        chunk: chunk(m),
         bodies: vec![BodyState {
             local: m.pos.local.to_array(),
             rot: m.rot.to_array(),
@@ -565,6 +570,28 @@ impl Link for NetLink {
             changes.push(Event::Wreck {
                 vehicle: NetId(w.0),
             });
+        }
+        // Vehicles that came or went: a respawn, a husk cleared away. After
+        // the damage, so that clients have the wreck first.
+        for r in &snap.replicas {
+            if let Detail::Vehicle(v) = &r.detail
+                && snap.changes.spawned.contains(&r.id)
+            {
+                changes.push(Event::Spawn {
+                    id: NetId(r.id.0),
+                    kind: EntityKind::Vehicle as u8,
+                    def_id: v.def_id.clone(),
+                    driver: v.driver.map(|d| d as u8),
+                    chunk: chunk(&r.motion),
+                    local: r.motion.pos.local.to_array(),
+                    rot: r.motion.rot.to_array(),
+                });
+            }
+        }
+        for id in &snap.changes.despawned {
+            if self.parts.remove(&id.0).is_some() {
+                changes.push(Event::Despawn { id: NetId(id.0) });
+            }
         }
         let slot_conns: BTreeMap<usize, u64> = self
             .conns

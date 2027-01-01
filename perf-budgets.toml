@@ -50,6 +50,10 @@ cargo_overhead_pct = 10.0
 # boosted vehicle: 10.5 ms raw on an M1 Pro (median of three). The budget is
 # the frame budget, 16.7 ms.
 bench_fleet30_p99_ms = 16.7
+# 30 bots fighting on the Scrapyard Brawl's yard (FATE-62): p99 step time, ms,
+# from `fate-sim-run --scenario bench.brawl30 --ticks 1800`, the median of five
+# runs, on the reference runner. The budget is the frame budget, 60 a second.
+bench_brawl30_p99_ms = 16.7
 # Loading every part with its models, and assembling the 25-body primitive
 # pickup (FATE-22): medians of 21, from
 # `cargo run --release -p fate-game --example fleet_cost -- --assembly-out`.
@@ -257,6 +261,13 @@ post_ms_web = { value = 2.5, enforce = false }
 # does not count. With it out, and text shaping at opt-level z, the client is
 # 6.814 MB.
 wasm_gz_mb = 7.2
+# Browser main-thread CPU frame time at p95 (ms, 1080p, WebGPU, Medium preset):
+# `scripts/ci/web-cpu-budget.sh` runs `scripts/perf-web.mjs` on `world.sandbox`
+# and `activity.scrapyard_brawl` (12 vehicles) and checks both via
+# `fate-tools budget-check`. Target: under 8.0 ms p95 so headroom remains for
+# landmarks, weather, loot, Hollow patrols and 12-player matches.
+sandbox_cpu_p95_ms = 8.0
+brawl_cpu_p95_ms = 8.0
 
 [server]
 # The activity server's load budgets (spec 07b §12, FATE-66; the Phase 3

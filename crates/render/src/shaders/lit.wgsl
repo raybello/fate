@@ -114,7 +114,8 @@ fn lit_vs(v: Vertex, i: Instance) -> VsOut {
             g.wind[2],
         );
         var pressed = vec4<f32>(0.0);
-        if i.params.z < -0.5 {
+        // params.z of -2 marks pressable foliage (`PRESSABLE_CELL`).
+        if i.params.z < -1.5 {
             pressed = press_offset(world.xyz, max(v.pos.y, 0.0) * scale);
         }
         world = vec4<f32>(world.xyz + off * (1.0 - 0.8 * pressed.w) + pressed.xyz, 1.0);

@@ -107,9 +107,18 @@ pub struct TickStats {
     pub urgent_over: u32,
 }
 
+#[derive(Copy, Clone, Debug, Serialize, Deserialize)]
 struct Live {
     body: Option<BodyHandle>,
     version: u32,
+}
+
+/// Which physics body is which chunk's collider at one moment, to go with a
+/// saved physics world ([`ColliderManager::save`]).
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct SavedColliders {
+    live: Vec<(ChunkCoord, Live)>,
+    picked: Vec<ChunkCoord>,
 }
 
 /// A finished collider, relative to its chunk's minimum corner: the mesh
@@ -245,6 +254,8 @@ pub struct ColliderManager {
     follow_at: usize,
     /// Meshes picked last tick in deterministic mode (a mutex only for `Sync`).
     prepared: std::sync::Mutex<Vec<JobHandle<Built>>>,
+    /// The chunks `prepared` builds.
+    picked: Vec<ChunkCoord>,
     surface: BTreeMap<ChunkCoord, (u32, bool)>,
     /// Scratch flags for `scan_wanted` (bit 0: in keep_r, bit 1: in want_r).
     scan_flags: Vec<u8>,
@@ -291,11 +302,37 @@ impl ColliderManager {
             building: std::sync::Mutex::new(BTreeMap::new()),
             follow_at: 0,
             prepared: std::sync::Mutex::new(Vec::new()),
+            picked: Vec::new(),
             surface: BTreeMap::new(),
             scan_flags: Vec::new(),
             ver_state: Vec::new(),
             ver_val: Vec::new(),
         }
+    }
+
+    /// The colliders as they are now. Save them with the physics world they
+    /// are in: their bodies are that world's.
+    pub fn save(&self) -> SavedColliders {
+        SavedColliders {
+            live: self.live.iter().map(|(c, l)| (*c, *l)).collect(),
+            picked: self.picked.clone(),
+        }
+    }
+
+    /// Goes back to `s`, after the physics world went back to the one it was
+    /// saved with. Without this the manager would free bodies that world
+    /// does not have, or that are something else in it. The chunks that were
+    /// being built then are built again, so a re-run swaps the same ones.
+    pub fn restore(&mut self, s: &SavedColliders, world: &WorldData) {
+        self.live = s.live.iter().copied().collect();
+        self.picked.clone_from(&s.picked);
+        let jobs = s
+            .picked
+            .iter()
+            .filter_map(|c| MeshInput::gather(world, *c))
+            .map(|input| self.pool.spawn(move || build(input)))
+            .collect();
+        *self.prepared.get_mut().unwrap_or_else(|e| e.into_inner()) = jobs;
     }
 
     /// True if `body` is one of the terrain's collider bodies.
@@ -752,13 +789,18 @@ impl ColliderManager {
                     swapped.push((built.coord, built.version));
                     stats.triangles += self.swap(built, origin, physics);
                 }
-                let next: Vec<JobHandle<Built>> = stale_list(&self.live)
+                let picked: Vec<ChunkCoord> = stale_list(&self.live)
                     .into_iter()
                     .take(b.max_rebuilds_per_frame as usize)
-                    .filter_map(|(_, _, c)| MeshInput::gather(world, c))
+                    .map(|(_, _, c)| c)
+                    .collect();
+                let next: Vec<JobHandle<Built>> = picked
+                    .iter()
+                    .filter_map(|c| MeshInput::gather(world, *c))
                     .map(|input| self.pool.spawn(move || build(input)))
                     .collect();
                 *self.prepared.get_mut().unwrap_or_else(|e| e.into_inner()) = next;
+                self.picked = picked;
             }
             SwapMode::Follow(records) => {
                 let mut due = Vec::new();

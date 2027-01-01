@@ -123,3 +123,28 @@ fn a_cell_ends_with_its_props_and_plants_keep_their_draws() {
     let all = scatter_cell(&g, fp, cell);
     assert!(all.ends_with(props));
 }
+
+/// The trunk line runs along the mission road from the town's edge towards
+/// the settlement (it was left out while the settlement's chunk offset was
+/// dropped).
+#[test]
+fn the_trunk_line_runs_from_the_town_to_the_settlement() {
+    for seed in [26, 1] {
+        let g = Generator::open_world(seed);
+        let s = abs(g.settlement());
+        let settle = Vec2::new(s.x, s.z);
+        let town_r = g.params().town.radius_m;
+        let l = layout(&g);
+        let trunk = l.lines.iter().find(|line| {
+            let first = line.pylons[0];
+            let d = Vec2::new(first.x, first.z).length();
+            d > town_r && d < town_r + 60.0
+        });
+        let trunk = trunk.unwrap_or_else(|| panic!("seed {seed}: no trunk line"));
+        let last = trunk.pylons.last().expect("pylons");
+        assert!(
+            (Vec2::new(last.x, last.z) - settle).length() < settle.length() * 0.25,
+            "seed {seed}: the trunk ends far from the settlement"
+        );
+    }
+}

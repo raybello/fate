@@ -33,12 +33,13 @@ use fate_sim::PhysicsWorld;
 use serde::{Deserialize, Serialize};
 
 use crate::activity::MatchClock;
+pub use crate::brawl_map::BrawlMap;
 use crate::damage::{DamageRules, PartBroken, VehicleWrecked, Wrecked};
-use crate::objective_cues::{CueTarget, CueTargetKind};
+use crate::objective_cues::{CueTarget, CueTargetKind, vehicle_targets};
 use crate::physics::Physics;
 use crate::scavenge::Pickup;
 use crate::vehicle::{DriverInput, Vehicles};
-use crate::weapons::{HitEvent, KILL_CREDIT_TICKS, LastHits};
+use crate::weapons::{HitEvent, KILL_CREDIT_TICKS, LastHits, Team};
 
 /// Contribution weights.
 #[derive(Copy, Clone, Debug, PartialEq, Deserialize)]
@@ -52,26 +53,6 @@ pub struct BrawlContribution {
     pub damage_per_point: f32,
     /// Per objective hold.
     pub per_hold: f32,
-}
-
-/// The yard.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct BrawlMap {
-    /// The square's side, m.
-    pub size_m: f32,
-    /// The wreck lines' distance from the centre, m.
-    pub lines_z: f32,
-    /// The gaps' centres along the lines, m.
-    pub gaps_x: Vec<f32>,
-    /// The gaps' width, m.
-    pub gap_m: f32,
-    /// A wreck every this many m along a line.
-    pub stack_every_m: f32,
-    /// Ramp centres (x, z), m.
-    pub ramps: Vec<(f32, f32)>,
-    /// The spawn rows' distance from the centre, m.
-    pub spawn_z: f32,
 }
 
 /// The zone to hold.
@@ -96,6 +77,51 @@ impl HoldZone {
     }
 }
 
+/// What a bot plays for.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum BrawlRole {
+    /// Takes the hold zone and stays in it.
+    Holder,
+    /// Chases one enemy at a time until it is wrecked.
+    Hunter,
+    /// Stays by a holder and shoots whoever comes nearest to them.
+    Escort,
+}
+
+impl BrawlRole {
+    /// Every role, in report order.
+    pub const ALL: [BrawlRole; 3] = [BrawlRole::Holder, BrawlRole::Hunter, BrawlRole::Escort];
+
+    /// Its name in reports.
+    pub fn name(self) -> &'static str {
+        match self {
+            BrawlRole::Holder => "holder",
+            BrawlRole::Hunter => "hunter",
+            BrawlRole::Escort => "escort",
+        }
+    }
+}
+
+/// How the bots play.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BrawlBotsDef {
+    /// A team's roles, repeated if the team is larger. The match's seed picks
+    /// which of its players gets the first ([`BrawlDef::bot_role`]).
+    pub team: Vec<BrawlRole>,
+    /// They fire inside this range, m.
+    pub fire_m: f32,
+    /// A hunter stops closing this far from its target, m.
+    pub stand_off_m: f32,
+    /// A hunter changes to a nearer enemy once its target is this much
+    /// farther off, m.
+    pub switch_m: f32,
+    /// A holder parks this share of the zone's radius from its centre.
+    pub hold_at: f32,
+    /// An escort parks this far from its holder, toward the enemy, m.
+    pub escort_m: f32,
+}
+
 /// Scrapyard Brawl's rules (`brawl:` in an activity file).
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -108,6 +134,9 @@ pub struct BrawlDef {
     pub assist_s: f32,
     /// Respawn delay, s.
     pub respawn_s: f32,
+    /// A respawn needs this much room round its spawn point, m: no vehicle
+    /// and no husk nearer.
+    pub respawn_clear_m: f32,
     /// A player's own vehicle wrecked in the match is wrecked for good.
     pub persist_wrecks: bool,
     /// Only armed vehicles may enter.
@@ -122,6 +151,8 @@ pub struct BrawlDef {
     pub wreck_life_s: f32,
     /// How long a salvage pickup stays, s.
     pub pickup_life_s: f32,
+    /// How its bots play.
+    pub bots: BrawlBotsDef,
 }
 
 impl BrawlDef {
@@ -134,13 +165,10 @@ impl BrawlDef {
         if c.damage_per_point <= 0.0 || self.respawn_s < 0.0 || self.assist_s < 0.0 {
             return Err("brawl: damage_per_point must be above 0, times 0 or more".into());
         }
-        let m = &self.map;
-        if m.size_m <= 0.0 || m.lines_z * 2.0 >= m.spawn_z * 2.0 || m.spawn_z * 2.0 >= m.size_m {
-            return Err("brawl: the lines must lie between the spawns, inside the yard".into());
+        if self.respawn_clear_m < 0.0 {
+            return Err("brawl: respawn_clear_m must be 0 or more".into());
         }
-        if m.gaps_x.is_empty() || m.gap_m <= 0.0 || m.stack_every_m <= 0.0 {
-            return Err("brawl: the lines need gaps and a spacing".into());
-        }
+        self.map.check()?;
         if self
             .hold
             .is_some_and(|h| h.radius_m <= 0.0 || h.hold_s <= 0.0)
@@ -150,12 +178,29 @@ impl BrawlDef {
         if self.wreck_life_s < self.respawn_s || self.pickup_life_s < 0.0 {
             return Err("brawl: a wreck must last until its player respawns".into());
         }
+        let b = &self.bots;
+        if b.team.is_empty() || b.fire_m <= 0.0 || !(0.0..1.0).contains(&b.hold_at) {
+            return Err("brawl: bots need roles, a range, and hold_at from 0 to below 1".into());
+        }
         Ok(())
     }
 
     /// The team of `slot`: the first `team_size` slots are team 0.
     pub fn team(&self, slot: usize) -> u8 {
         u8::from(slot >= self.team_size)
+    }
+
+    /// The role of the bot in `slot` in a match with `seed`: the team's list,
+    /// started at a player the seed picks, for each team on its own.
+    pub fn bot_role(&self, seed: u64, slot: usize) -> BrawlRole {
+        use fate_core::rng::{self, Rng as _};
+        let list = &self.bots.team;
+        let mut draws = rng::stream(seed, rng::SCENARIO);
+        let mut turn = draws.next_u32();
+        if self.team(slot) == 1 {
+            turn = draws.next_u32();
+        }
+        list[(slot % self.team_size + turn as usize % list.len()) % list.len()]
     }
 }
 
@@ -199,6 +244,8 @@ pub struct BrawlRun {
     pub own_wrecked: BTreeSet<usize>,
     /// The team that has the hold zone to itself, and for how many ticks.
     pub holding: Option<(u8, u32)>,
+    /// Both teams are in the hold zone, so nobody earns it.
+    pub contested: bool,
     /// When each salvage pickup lying in the yard was first seen.
     pickups: BTreeMap<Entity, u32>,
     /// Respawns given.
@@ -220,6 +267,7 @@ impl BrawlRun {
             own: BTreeMap::new(),
             own_wrecked: BTreeSet::new(),
             holding: None,
+            contested: false,
             pickups: BTreeMap::new(),
             respawns: 0,
             last_part_hit: BTreeMap::new(),
@@ -251,6 +299,7 @@ impl BrawlRun {
     pub fn hold(&mut self, inside: &[usize]) {
         let Some(zone) = self.def.hold else { return };
         let teams: BTreeSet<u8> = inside.iter().map(|s| self.def.team(*s)).collect();
+        self.contested = teams.len() > 1;
         let (Some(team), 1) = (teams.first().copied(), teams.len()) else {
             self.holding = None;
             return;
@@ -415,12 +464,33 @@ pub fn cue_targets(world: &World, slot: usize) -> Vec<CueTarget> {
     });
     vec![CueTarget {
         kind: CueTargetKind::Defend,
-        pos: Vec3::new(zone.x, 0.0, zone.z),
+        pos: Vec3::new(zone.x, run.def.map.height(zone.x, zone.z), zone.z),
         radius: zone.radius_m,
         inside,
         label: "Hold the yard".into(),
         path: None,
     }]
+}
+
+/// What the player driving `own` sees in an online match: the hold zone, and
+/// every vehicle of the other team that still runs. Empty before the match
+/// runs and after it.
+pub fn match_targets(world: &World, own: Entity) -> Vec<CueTarget> {
+    let live = world
+        .get_resource::<MatchClock>()
+        .zip(world.get_resource::<Tick>())
+        .is_some_and(|(c, t)| c.live(t.0));
+    let (Some(slot), true) = (world.get::<DriverInput>(own), live) else {
+        return Vec::new();
+    };
+    let mut out = cue_targets(world, slot.0);
+    let Some(team) = world.get::<Team>(own) else {
+        return out;
+    };
+    out.extend(vehicle_targets(world, CueTargetKind::Enemy, "Enemy", |e| {
+        world.get::<Team>(e).is_some_and(|t| t != team) && world.get::<Wrecked>(e).is_none()
+    }));
+    out
 }
 
 /// Clears away old wrecks and salvage pickups ([`BrawlDef::wreck_life_s`]),
@@ -459,38 +529,34 @@ pub fn brawl_tidy(world: &mut World) {
     }
 }
 
-/// The team spawn point of `slot`: rows abreast at `spawn_z`, team 0 on +Z
-/// facing −Z, team 1 on −Z facing +Z.
+/// The team spawn point of `slot` ([`BrawlMap::spawn`]).
 pub fn spawn_pose(def: &BrawlDef, slot: usize) -> fate_sim::Isometry {
-    let team = def.team(slot);
-    let k = slot % def.team_size;
-    let x = (k as f32 - (def.team_size as f32 - 1.0) * 0.5) * 9.0;
-    let z = if team == 0 {
-        def.map.spawn_z
-    } else {
-        -def.map.spawn_z
-    };
-    let rot = if team == 0 {
-        fate_core::Quat::IDENTITY
-    } else {
-        // Half a turn about +Y, exactly.
-        fate_core::Quat::from_xyzw(0.0, 1.0, 0.0, 0.0)
-    };
-    fate_sim::Isometry {
-        pos: Vec3::new(x, 0.05, z),
-        rot,
-    }
+    def.map.spawn(def.team(slot), slot % def.team_size)
 }
 
 /// What a wrecked player gets next.
 #[derive(Resource, Clone, Debug)]
 pub struct BrawlRespawn(pub fate_sim::vehicle::VehicleDef);
 
-/// Gives every wrecked player a fresh vehicle at their team's spawn.
+/// The team's spawn points for a respawn of the player in `slot`: their own
+/// first, then the others by distance from it, then by number.
+pub fn respawn_spots(def: &BrawlDef, slot: usize) -> Vec<fate_sim::Isometry> {
+    let own = spawn_pose(def, slot).pos;
+    let first = usize::from(def.team(slot)) * def.team_size;
+    let mut spots: Vec<fate_sim::Isometry> = (first..first + def.team_size)
+        .map(|s| spawn_pose(def, s))
+        .collect();
+    crate::activity::nearest_first(own, &mut spots);
+    spots
+}
+
+/// Gives every wrecked player a fresh vehicle at the first of their
+/// [`respawn_spots`] that is clear ([`crate::activity::respawn_spot`]).
+/// [`brawl_tidy`] clears the husks after it.
 pub fn brawl_respawn(world: &mut World) {
     let now = world.resource::<Tick>().0;
     let clock = *world.resource::<MatchClock>();
-    if !clock.live(now) {
+    if !crate::activity::respawns_run(world, clock.live(now)) {
         return;
     }
     let Some(vehicle) = world.get_resource::<BrawlRespawn>().map(|r| r.0.clone()) else {
@@ -498,7 +564,10 @@ pub fn brawl_respawn(world: &mut World) {
     };
     let def = world.resource::<BrawlRun>().def.clone();
     for (wreck, driver) in crate::activity::respawn_due(world, crate::ai::ticks(def.respawn_s)) {
-        let at = spawn_pose(&def, driver.0);
+        let spots = respawn_spots(&def, driver.0);
+        let life = crate::ai::ticks(def.wreck_life_s);
+        let at = crate::activity::respawn_spot(world, wreck, spots, def.respawn_clear_m, life);
+        let Some(at) = at else { continue };
         if crate::activity::respawn_at(world, wreck, driver, &vehicle, at).is_some() {
             world.resource_mut::<BrawlRun>().respawns += 1;
         }
@@ -535,20 +604,20 @@ mod tests {
         let m = BrawlMetrics {
             kills: 3,
             assists: 2,
-            damage: 12_500.0,
+            damage: 12_000.0,
             holds: 1,
             deaths: 4,
         };
-        // 100 × 3 + 25 × 2 + 12,500 / 100 + 50 × 1.
-        assert_eq!(contribution(&c, &m), 525.0);
+        // 30 × 3 + 10 × 2 + 12,000 / 150 + 150 × 1.
+        assert_eq!(contribution(&c, &m), 340.0);
     }
 
     /// The most the store takes for a match (`max_contribution` in `data/economy.ron`).
     const CAP: f32 = 1000.0;
 
-    /// The most damage any of 12 bots dealt in a full match (the numbers in
+    /// The most damage any bot dealt in six full matches (the numbers in
     /// docs/design/activities/scrapyard-brawl.md).
-    const HARDEST_HITTER: f32 = 47_910.0;
+    const HARDEST_HITTER: f32 = 67_128.0;
 
     #[test]
     fn damage_alone_never_reaches_the_cap() {
@@ -561,33 +630,22 @@ mod tests {
     }
 
     /// Spec 07b §10, as in Quarry Rush: a good match in any style of play
-    /// lands within ±15% of the others, under the cap. Kills and damage
-    /// are in the range of what the bots do in a full match. The breaker's
-    /// assists and the holder (a quarter of the match held) are assumed: bots
-    /// make two assists at most, and do not play for the zone.
+    /// lands within ±15% of the others, under the cap. These are round
+    /// figures for the bots' means over full matches; `tests/brawl_roles.rs`
+    /// plays the matches.
     #[test]
     fn every_style_of_play_earns_about_the_same() {
         let c = def().contribution;
-        let striker = BrawlMetrics {
-            kills: 6,
-            assists: 1,
-            damage: 30_000.0,
+        let style = |kills, damage, holds| BrawlMetrics {
+            kills,
+            damage,
+            holds,
             ..Default::default()
         };
-        let breaker = BrawlMetrics {
-            kills: 3,
-            assists: 5,
-            damage: HARDEST_HITTER,
-            ..Default::default()
-        };
-        let holder = BrawlMetrics {
-            kills: 1,
-            assists: 2,
-            damage: 25_000.0,
-            holds: 10,
-            ..Default::default()
-        };
-        let scores = [striker, breaker, holder].map(|m| contribution(&c, &m));
+        let hunter = style(10, 57_000.0, 0);
+        let holder = style(7, 46_000.0, 2);
+        let escort = style(6, 42_000.0, 2);
+        let scores = [hunter, holder, escort].map(|m| contribution(&c, &m));
         let mean = scores.iter().sum::<f32>() / scores.len() as f32;
         for s in scores {
             assert!((s - mean).abs() <= 0.15 * mean, "{scores:?}");

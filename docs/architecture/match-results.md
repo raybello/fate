@@ -105,7 +105,7 @@ flowchart LR
 
 | From the standings | Rule |
 | --- | --- |
-| `contribution` | score × the activity's `results.contribution_per_point`, rounded. The yard skirmish uses 100 a wreck, as Brawl's 100 × kills |
+| `contribution` | score × the activity's `results.contribution_per_point`, rounded. The yard skirmish uses 100 a wreck |
 | `placement` | competition ranking (1, 1, 3) by team score in a team activity, else by player score |
 | `completed` | still connected at the end |
 | `wrecked` | the slot's vehicle was wrecked while the match ran |
