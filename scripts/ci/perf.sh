@@ -98,6 +98,14 @@ for i in 2 3 4 5; do
 done
 cat fleet30.json fleet30-*.json
 
+# bench.brawl30 (FATE-62): 30 bots fight on the Scrapyard Brawl's yard, wrecks
+# and respawns included. Five runs of 1,800 ticks, budget on the median p99.
+target/release/fate-sim-run --scenario bench.brawl30 --ticks 1800 --report json > brawl30.json
+for i in 2 3 4 5; do
+  target/release/fate-sim-run --scenario bench.brawl30 --ticks 1800 --report json > brawl30-$i.json
+done
+cat brawl30.json brawl30-*.json
+
 # Projectile benchmark (500 rounds in flight; FATE-49).
 example fate-game projectile_bench --out "$GITHUB_WORKSPACE/projectiles.json"
 
@@ -152,6 +160,8 @@ target/release/fate-tools perf-check report.json report-2.json report-3.json rep
   --abilities-json abilities.json \
   --fleet30-json fleet30.json --fleet30-json fleet30-2.json --fleet30-json fleet30-3.json \
   --fleet30-json fleet30-4.json --fleet30-json fleet30-5.json \
+  --brawl30-json brawl30.json --brawl30-json brawl30-2.json --brawl30-json brawl30-3.json \
+  --brawl30-json brawl30-4.json --brawl30-json brawl30-5.json \
   --projectiles-json projectiles.json \
   --garage-json garage.json \
   --water-json water.json \

@@ -19,6 +19,10 @@ pub(super) struct UiPainter {
     pending_free: Vec<egui::TextureId>,
     vertices: Stream,
     indices: Stream,
+    verts_scratch: Vec<egui::epaint::Vertex>,
+    idx_scratch: Vec<u32>,
+    runs: Vec<(egui::Rect, egui::TextureId, u32, u32)>,
+    last_uniform: [f32; 4],
     next_user: u64,
 }
 
@@ -141,6 +145,10 @@ impl UiPainter {
             pending_free: Vec::new(),
             vertices: Stream::new(device, "ui vertices", wgpu::BufferUsages::VERTEX),
             indices: Stream::new(device, "ui indices", wgpu::BufferUsages::INDEX),
+            verts_scratch: Vec::new(),
+            idx_scratch: Vec::new(),
+            runs: Vec::new(),
+            last_uniform: [0.0; 4],
             next_user: 1,
         }
     }
@@ -309,45 +317,56 @@ impl Renderer {
 
     /// Records the frame's UI meshes into the present pass.
     pub(super) fn ui_draw(&mut self, pass: &mut wgpu::RenderPass<'_>, f: &Frame) -> u32 {
-        let Some((prims, ppp)) = &f.ui else { return 0 };
+        let (ppp, reuse) = match (&f.ui, f.ui_reuse) {
+            (Some((_, ppp)), _) => (*ppp, false),
+            (None, Some(ppp)) => (ppp, true),
+            (None, None) => return 0,
+        };
         let (w, h) = self.size();
         let manual = self.manual_srgb;
         let (device, queue) = (self.device.clone(), self.queue.clone());
         let Some(p) = self.ui.as_mut() else { return 0 };
-        let mut verts: Vec<egui::epaint::Vertex> = Vec::new();
-        let mut idx: Vec<u32> = Vec::new();
-        let mut runs = Vec::new();
-        for cp in prims {
-            if let egui::epaint::Primitive::Mesh(m) = &cp.primitive {
-                let base = verts.len() as u32;
-                let first = idx.len() as u32;
-                verts.extend_from_slice(&m.vertices);
-                idx.extend(m.indices.iter().map(|i| i + base));
-                runs.push((cp.clip_rect, m.texture_id, first, m.indices.len() as u32));
+        if !reuse {
+            let Some((prims, _)) = &f.ui else { return 0 };
+            p.verts_scratch.clear();
+            p.idx_scratch.clear();
+            p.runs.clear();
+            for cp in prims {
+                if let egui::epaint::Primitive::Mesh(m) = &cp.primitive {
+                    let base = p.verts_scratch.len() as u32;
+                    let first = p.idx_scratch.len() as u32;
+                    p.verts_scratch.extend_from_slice(&m.vertices);
+                    p.idx_scratch.extend(m.indices.iter().map(|i| i + base));
+                    p.runs
+                        .push((cp.clip_rect, m.texture_id, first, m.indices.len() as u32));
+                }
+            }
+            if !p.runs.is_empty() {
+                p.vertices
+                    .write(&device, &queue, bytemuck::cast_slice(&p.verts_scratch));
+                p.indices
+                    .write(&device, &queue, bytemuck::cast_slice(&p.idx_scratch));
             }
         }
-        if runs.is_empty() {
+        if p.runs.is_empty() {
             return 0;
         }
-        queue.write_buffer(
-            &p.uniforms,
-            0,
-            bytemuck::cast_slice(&[
-                w as f32 / ppp,
-                h as f32 / ppp,
-                f32::from(u8::from(manual)),
-                0.0,
-            ]),
-        );
-        p.vertices
-            .write(&device, &queue, bytemuck::cast_slice(&verts));
-        p.indices.write(&device, &queue, bytemuck::cast_slice(&idx));
+        let u = [
+            w as f32 / ppp,
+            h as f32 / ppp,
+            f32::from(u8::from(manual)),
+            0.0,
+        ];
+        if u != p.last_uniform {
+            p.last_uniform = u;
+            queue.write_buffer(&p.uniforms, 0, bytemuck::cast_slice(&u));
+        }
         pass.set_pipeline(&p.pipeline);
         pass.set_bind_group(0, &p.bind, &[]);
         pass.set_vertex_buffer(0, p.vertices.buf.slice(..));
         pass.set_index_buffer(p.indices.buf.slice(..), wgpu::IndexFormat::Uint32);
         let mut calls = 0;
-        for (clip, tex, first, n) in runs {
+        for &(clip, tex, first, n) in &p.runs {
             let x0 = (clip.min.x * ppp).round().clamp(0.0, w as f32) as u32;
             let y0 = (clip.min.y * ppp).round().clamp(0.0, h as f32) as u32;
             let x1 = (clip.max.x * ppp).round().clamp(0.0, w as f32) as u32;

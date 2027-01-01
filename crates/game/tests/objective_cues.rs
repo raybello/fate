@@ -111,6 +111,54 @@ fn a_match_marks_the_other_vehicles() {
     );
 }
 
+/// Online in Scrapyard Brawl (FATE-62) a player sees the hold zone and the
+/// other team's vehicles, not their own team's, and not a wreck's. Before the
+/// match runs there is nothing to show.
+#[test]
+fn a_brawl_marks_the_zone_and_the_enemies() {
+    use fate_game::activity::MatchClock;
+    use fate_game::brawl::match_targets;
+    use fate_game::vehicle::{DriverInput, Vehicles};
+    let mut app = App::new();
+    scenarios::make("test.brawl.bots12")
+        .expect("registered")
+        .build(&mut app, 1);
+    let slot_of = |app: &App, slot: usize| {
+        let vs = app.world.resource::<Vehicles>();
+        let mut v = vs.0.iter().map(|v| v.entity);
+        v.find(|e| {
+            app.world
+                .get::<DriverInput>(*e)
+                .is_some_and(|d| d.0 == slot)
+        })
+        .expect("a vehicle")
+    };
+    // Slot 7 is in team 1.
+    let own = slot_of(&app, 7);
+    assert!(match_targets(&app.world, own).is_empty());
+    *app.world.resource_mut::<MatchClock>() = MatchClock {
+        running_from: Some(0),
+        players: 12,
+        ..Default::default()
+    };
+    let t = match_targets(&app.world, own);
+    assert_eq!(t[0].kind, CueTargetKind::Defend);
+    let enemies = |t: &[fate_game::objective_cues::CueTarget]| {
+        t.iter().filter(|t| t.kind == CueTargetKind::Enemy).count()
+    };
+    assert_eq!((t.len(), enemies(&t)), (7, 6));
+    assert_eq!(hint_line(&t), None);
+    let first = slot_of(&app, 0);
+    app.world
+        .entity_mut(first)
+        .insert(fate_game::damage::Wrecked {
+            cause: fate_game::damage::WreckCause::Frame,
+            tick: 0,
+            respawned: false,
+        });
+    assert_eq!(enemies(&match_targets(&app.world, own)), 5);
+}
+
 /// Online the hold zone's cue follows the slot the server gave the player
 /// (`LocalSlot`), and the first player's offline.
 #[test]

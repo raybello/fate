@@ -122,6 +122,37 @@ pub struct GlowParams {
     pub full_sun: f32,
 }
 
+/// `moments` in `data/ambient.ron`: the landmarks' lighting moments
+/// ([`crate::landmarks::LandmarkMoment`]).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MomentParams {
+    /// Moments play within this of the camera, m.
+    pub range_m: f32,
+    /// Smoke wisps per second at full density.
+    pub smoke_rate_per_s: f32,
+    /// How fast smoke rises, m/s.
+    pub smoke_rise_mps: f32,
+    /// Smoke size, m (start, end).
+    pub smoke_size_m: Vec<f32>,
+    /// Smoke lifetime range, s.
+    pub smoke_life_s: Vec<f32>,
+    /// Smoke colour, linear RGBA.
+    pub smoke: Vec<f32>,
+    /// A broken light's stutter steps per second.
+    pub flicker_hz: f32,
+    /// The share of steps it is lit.
+    pub flicker_on: f32,
+    /// Its glow, HDR linear RGB.
+    pub flicker: Vec<f32>,
+    /// Its glow's size, m.
+    pub flicker_size_m: f32,
+    /// Grit motes per second at full density.
+    pub dust_rate_per_s: f32,
+    /// Grit colour, linear RGBA.
+    pub dust: Vec<f32>,
+}
+
 /// `data/ambient.ron`.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -136,6 +167,8 @@ pub struct AmbientParams {
     pub birds: BirdParams,
     /// Night glow.
     pub glow: GlowParams,
+    /// The landmarks' lighting moments.
+    pub moments: MomentParams,
 }
 
 impl AmbientParams {
@@ -153,6 +186,11 @@ impl AmbientParams {
             ("leaves.color_b", &p.leaves.color_b, 4),
             ("glow.fireflies", &p.glow.fireflies, 3),
             ("glow.spores", &p.glow.spores, 3),
+            ("moments.smoke_size_m", &p.moments.smoke_size_m, 2),
+            ("moments.smoke_life_s", &p.moments.smoke_life_s, 2),
+            ("moments.smoke", &p.moments.smoke, 4),
+            ("moments.flicker", &p.moments.flicker, 3),
+            ("moments.dust", &p.moments.dust, 4),
         ] {
             if c.len() != n {
                 return Err(format!("{name}: {n} values expected"));
