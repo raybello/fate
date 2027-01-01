@@ -87,14 +87,19 @@ pub fn render_graphics(t: &GraphicsTable) -> Vec<GeneratedFile> {
         "\nWebGL2 caps: at most {} cascades and {} particles, CPU-fed particles, no MSAA. \
          Cascade split λ = {}. Bloom threshold {}, knee {}, intensity {}. \
          A structure dithers to its far version across {:.0} % of its switch distance, and out \
-         across the same share before its draw distance.",
+         across the same share before its draw distance. With two or more cascades the farthest \
+         draws into {:.0} % of the map's side and is redrawn every {} frames (sooner when the \
+         view or sun moves); casters under {} m cast into the first cascade only.",
         t.webgl2_max_cascades,
         t.webgl2_max_particles,
         t.cascade_lambda,
         t.bloom_threshold,
         t.bloom_knee,
         t.bloom_intensity,
-        t.structure_fade * 100.0
+        t.structure_fade * 100.0,
+        t.shadow_far_scale * 100.0,
+        t.shadow_far_every,
+        t.shadow_small_m
     );
 
     // Cascade ranges as a Vega-Lite bar chart, one row per preset.

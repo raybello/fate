@@ -202,7 +202,7 @@ impl Renderer {
         // No shadows from a sun at or below the horizon.
         let n_casc = if sun.y > 0.0 { eff.cascades } else { 0 };
         let table = fate_core::visual::GraphicsTable::builtin();
-        let casc = cascades::fit(
+        let mut casc = cascades::fit(
             &cam,
             aspect,
             sun,
@@ -211,6 +211,52 @@ impl Renderer {
             table.cascade_lambda,
             self.shadow.size,
         );
+        // FATE-128 noon perf: with two or more cascades the farthest draws
+        // into `shadow_far_scale` of the map's side (snapped to its own,
+        // larger texels), and its map is reused for up to
+        // `shadow_far_every` frames while it still covers the view and the
+        // sun has not moved.
+        let mut shadow_scale = [1.0f32; 4];
+        let mut far_reused = false;
+        if n_casc >= 2 {
+            let fi = n_casc as usize - 1;
+            let s = table.shadow_far_scale;
+            let far_size = ((self.shadow.size as f32 * s) as u32).max(1);
+            casc[fi] = cascades::fit(
+                &cam,
+                aspect,
+                sun,
+                eff.shadow_distance,
+                n_casc,
+                table.cascade_lambda,
+                far_size,
+            )[fi];
+            shadow_scale[fi] = far_size as f32 / self.shadow.size as f32;
+            match &mut self.far_shadow {
+                Some(k)
+                    if k.age + 1 < table.shadow_far_every
+                        && k.cascades == n_casc
+                        && k.size == self.shadow.size
+                        && k.sun.dot(sun) > 0.999_99
+                        && k.cascade.covers(&casc[fi], 0.04) =>
+                {
+                    k.age += 1;
+                    casc[fi] = k.cascade;
+                    far_reused = true;
+                }
+                _ => {
+                    self.far_shadow = Some(super::FarShadow {
+                        cascade: casc[fi],
+                        sun,
+                        cascades: n_casc,
+                        size: self.shadow.size,
+                        age: 0,
+                    });
+                }
+            }
+        } else {
+            self.far_shadow = None;
+        }
         if let Some(t) = &mut self.timer {
             t.begin_frame();
         }
@@ -419,7 +465,11 @@ impl Renderer {
             }
         }
         draws = out;
-        draws.sort_by_key(|d| (d.2, d.1, d.0, d.3));
+        // Within a batch, instances run front to back (FATE-128 noon perf),
+        // so the depth test rejects what is hidden before it is shaded.
+        let eye = cam.eye;
+        let near_first = |m: Mat4| m.w_axis.truncate().distance_squared(eye).to_bits();
+        draws.sort_by_cached_key(|d| (d.2, d.1, d.0, d.3, near_first(inst_model(&d.4))));
         // Treads (FATE-135): their own instances for the main pass, the
         // loop from each mesh's bounds; in the shadow passes they are
         // ordinary lit meshes.
@@ -462,7 +512,17 @@ impl Renderer {
             .iter()
             .map(|(m, r)| (*m, 0, false, 0, *r))
             .collect();
-        terrain.sort_by_key(|d| d.0);
+        // Each chunk is its own mesh, so they go front to back too.
+        terrain.sort_by_cached_key(|d| {
+            let c = self
+                .meshes
+                .get(d.0.0 as usize)
+                .and_then(|m| m.as_ref())
+                .map_or(Vec3::ZERO, |gm| {
+                    Mat4::from_cols_array_2d(terrain_cols(&d.4)).transform_point3(gm.centre)
+                });
+            (c.distance_squared(eye).to_bits(), d.0)
+        });
 
         // Main pass and per-cascade instance lists, in one buffer each.
         let main_frustum = Frustum::from_view_proj(view_proj);
@@ -509,11 +569,36 @@ impl Renderer {
             &main_frustum,
             &mut self.winst_scratch,
         );
+        // Shadow casters per cascade (FATE-128 noon perf): a draw marked
+        // as casting none (`params.z` below 0, such as an impostor card)
+        // casts nowhere, and one smaller than `shadow_small_m` only into
+        // the first cascade. A reused far cascade draws nothing.
+        let small = table.shadow_small_m;
         let mut shadow_b = Vec::with_capacity(n_casc as usize);
-        for c in casc.iter().take(n_casc as usize) {
+        for (ci, c) in casc.iter().take(n_casc as usize).enumerate() {
+            if far_reused && ci + 1 == n_casc as usize {
+                shadow_b.push((Vec::new(), Vec::new()));
+                continue;
+            }
             let fr = Frustum::from_view_proj(c.view_proj);
+            let casters: Vec<_> = shadow_draws
+                .iter()
+                .filter(|d| {
+                    if d.4.params[2] < 0.0 {
+                        return false;
+                    }
+                    if ci == 0 {
+                        return true;
+                    }
+                    let Some(Some(gm)) = self.meshes.get(d.0.0 as usize) else {
+                        return false;
+                    };
+                    gm.radius * inst_model(&d.4).x_axis.truncate().length() >= small
+                })
+                .copied()
+                .collect();
             let (b, _) = batch(
-                &shadow_draws,
+                &casters,
                 inst_cols,
                 &self.meshes,
                 &fr,
@@ -679,6 +764,7 @@ impl Renderer {
                 f32::from(u8::from(self.manual_srgb)),
             ],
             cut: f.cuts,
+            shadow_scale,
         };
         push_stage(
             &mut self.staging_cpu,
@@ -718,6 +804,10 @@ impl Renderer {
 
         // Shadow cascades.
         for (ci, (b, t)) in shadow_b.iter().enumerate() {
+            // A reused far cascade keeps last drawn map.
+            if far_reused && ci + 1 == shadow_b.len() {
+                continue;
+            }
             let ts = self.timer.as_mut().and_then(|x| x.pass("shadows"));
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("shadow cascade"),
@@ -735,6 +825,10 @@ impl Renderer {
                 multiview_mask: None,
             });
             pass.set_bind_group(0, &self.light_binds[ci], &[]);
+            if shadow_scale[ci] < 1.0 {
+                let side = self.shadow.size as f32 * shadow_scale[ci];
+                pass.set_viewport(0.0, 0.0, side, side, 0.0, 1.0);
+            }
             if !t.is_empty() {
                 pass.set_pipeline(&self.pipes.shadow_terrain);
                 pass.set_vertex_buffer(1, self.terrain_instances.buf.slice(..));
