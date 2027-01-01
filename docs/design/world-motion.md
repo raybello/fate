@@ -154,7 +154,7 @@ the circles by `push` times its height, and a pressed plant keeps only a
 fifth of its wind motion. Shadows are not pressed (a flattened tuft's
 shadow stays where it was, under the vehicle's own).
 
-### Parameters (`data/motion.ron`, `press`)
+### Parameters (`MotionParams::BUILTIN.press`, `crates/render/src/press.rs`)
 
 | Field | Value | Meaning |
 | --- | --- | --- |
@@ -197,4 +197,5 @@ interleaved pairs):
 | World sandbox, night | 9.3 → 9.3 ms | 12.5 → 13.1 ms | 16.7 → 16.7 ms | 0 → 0 |
 | Brawl (12 bots) | 4.4 → 4.3 ms | 5.9 → 6.0 ms | 16.7 → 16.7 ms | 0 → 0 |
 
-The wasm grows by 0.01 MB gzip (7.02 of 7.2).
+The tuning is a Rust constant, like the wind's, so the web build gains no
+RON parse; the shader loop and the CPU walk are all it adds to the wasm.
