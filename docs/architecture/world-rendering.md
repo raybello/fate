@@ -210,7 +210,7 @@ flowchart LR
 
 The sandbox defaults to Low on the measured WebGPU and Metal backends.
 Other scenes and backends default to Off. Tier settings live in
-`data/irradiance.ron`. [ADR 0019](../adr/0019-irradiance-probes.md) explains
+`CONFIG` in `crates/render/src/irradiance.rs`. [ADR 0019](../adr/0019-irradiance-probes.md) explains
 the alternatives and the rollout.
 
 ### Probe captures and timings
