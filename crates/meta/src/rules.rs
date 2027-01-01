@@ -29,6 +29,12 @@ pub struct StarterKit {
     /// street tyres, FATE-136); full when absent.
     #[serde(default)]
     pub fitted_condition: Option<u16>,
+    /// Weapons fitted to it at full condition: (mount anchor, archetype).
+    /// The starter pickup comes armed, so it plays Scrapyard Brawl as it is
+    /// (owner-approved 2026-12-31). An account made before that gets them on
+    /// its next sign-in ([`crate::engine::Engine::arm_starter`]).
+    #[serde(default)]
+    pub weapons: Vec<(String, String)>,
     /// Loose items.
     pub items: Vec<String>,
     /// Materials.
@@ -750,6 +756,20 @@ impl Catalog {
         for (key, _) in &s.materials {
             if !self.materials.contains_key(&MaterialId::of(key)) {
                 return Err(missing("material", key));
+            }
+        }
+        // A weapon part fits a weapon mount (the data's weapons are parts of
+        // kind WeaponMount, as the mounts themselves are).
+        let mount = PartKindName::WeaponMount.slot();
+        for (_, key) in &s.weapons {
+            match self.archetypes.get(&ArchetypeId::of(key)) {
+                None => return Err(missing("archetype", key)),
+                Some(a) if a.slot != Some(mount) => {
+                    return Err(RulesError::Invalid(format!(
+                        "starter weapon {key} does not fit a weapon mount"
+                    )));
+                }
+                Some(_) => {}
             }
         }
         Ok(())
