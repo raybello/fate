@@ -116,6 +116,41 @@ pub struct FoliageSpecies {
     /// grows everywhere its rules allow.
     #[serde(default)]
     pub group: Option<(String, u8, u8)>,
+    /// Gentlest ground it stands on (rise over run): cliff faces only on
+    /// steep slopes. 0: any.
+    #[serde(default)]
+    pub min_slope: f32,
+    /// Turned so its face (+Z) looks downhill (cliff faces), not any way.
+    #[serde(default)]
+    pub face_downhill: bool,
+    /// How far its base sinks below the ground at scale 1, m, so a model on
+    /// a slope meets the ground on its downhill side too.
+    #[serde(default)]
+    pub sink_m: f32,
+    /// Smaller things gathered round each one (boulders round a boulder,
+    /// scree at a cliff's foot).
+    #[serde(default)]
+    pub satellites: Option<Satellites>,
+}
+
+/// `satellites` of a species: `count_min` to `count_max` of species
+/// `species` within `radius_m` of a centre `downhill_m` downhill of the
+/// parent (both times the parent's scale). Each satellite keeps its own
+/// species' ground rules (slope, water, roads). Their draws come from a
+/// stream of their own per parent, so they shift no other species' draws.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Satellites {
+    /// The satellite species (usually `per_ha` 0: only placed this way).
+    pub species: String,
+    /// Satellites per parent.
+    pub count_min: u8,
+    /// See `count_min`.
+    pub count_max: u8,
+    /// Spread round the centre, m at scale 1.
+    pub radius_m: f32,
+    /// The centre's shift downhill, m at scale 1.
+    pub downhill_m: f32,
 }
 
 /// `data/foliage.ron`.
@@ -412,7 +447,7 @@ pub fn scatter_cell(g: &Generator, p: &FoliageParams, cell: FoliageCell) -> Vec<
         let whole = expect.floor();
         let extra = u32::from(unit01(&mut r) < expect - whole);
         let n = whole as u32 + extra;
-        for _ in 0..n {
+        for cand in 0..n {
             let (u, v, a, k) = (
                 unit01(&mut r),
                 unit01(&mut r),
@@ -444,15 +479,41 @@ pub fn scatter_cell(g: &Generator, p: &FoliageParams, cell: FoliageCell) -> Vec<
             }
             let sx = (g.column(x + 1.0, z).height - g.column(x - 1.0, z).height) * 0.5;
             let sz = (g.column(x, z + 1.0).height - g.column(x, z - 1.0).height) * 0.5;
-            if sx * sx + sz * sz > s.max_slope * s.max_slope {
+            let slope2 = sx * sx + sz * sz;
+            if slope2 > s.max_slope * s.max_slope || slope2 < s.min_slope * s.min_slope {
                 continue;
             }
+            // Downhill, flat and unit (any way on flat ground).
+            let down = Vec2::new(-sx, -sz).normalize_or(Vec2::Y);
+            let yaw = if s.face_downhill {
+                // A turn of `yaw` takes +Z to (sin, cos).
+                libm::atan2f(down.x, down.y) + (a - 0.5) * 0.6
+            } else {
+                a * core::f32::consts::TAU
+            };
+            let scale = s.scale.0 + (s.scale.1 - s.scale.0) * k;
             out.push(FoliageInstance {
                 species: si as u16,
-                pos: WorldPos::new(I64Vec3::ZERO, Vec3::new(x, col.height, z)),
-                yaw: a * core::f32::consts::TAU,
-                scale: s.scale.0 + (s.scale.1 - s.scale.0) * k,
+                pos: WorldPos::new(
+                    I64Vec3::ZERO,
+                    Vec3::new(x, col.height - s.sink_m * scale, z),
+                ),
+                yaw,
+                scale,
             });
+            if let Some(sat) = &s.satellites {
+                let seed = g.seed ^ key ^ ((si as u64) << 48) ^ (u64::from(cand) << 32);
+                satellites(
+                    g,
+                    p,
+                    sat,
+                    Vec2::new(x, z) + down * sat.downhill_m * scale,
+                    scale,
+                    seed,
+                    cell,
+                    &mut out,
+                );
+            }
         }
     }
     // The roadside props after the plants, so indices of plants stay as
@@ -461,6 +522,97 @@ pub fn scatter_cell(g: &Generator, p: &FoliageParams, cell: FoliageCell) -> Vec<
         out.extend_from_slice(props);
     }
     out
+}
+
+/// The stream id of satellite draws.
+const SATELLITE_STREAM: u64 = 0x005a_7e11_17e5;
+
+/// Whether foliage may stand at `(x, z)` (of `col`): dry land off sand,
+/// mud and asphalt, clear of the route and the roadside props, `road_clear`
+/// from any road.
+fn ground_ok(
+    g: &Generator,
+    p: &FoliageParams,
+    col: &crate::worldgen::Column,
+    cell: FoliageCell,
+    x: f32,
+    z: f32,
+    road_clear: f32,
+) -> bool {
+    let sea = g.params().sea_level_m;
+    !(col.height < sea + 0.5
+        || col.water.is_some()
+        || col.river > 0.2
+        || matches!(
+            col.surface,
+            Material::Asphalt | Material::Sand | Material::Mud
+        ))
+        && g.route_clearance(Vec2::new(x, z)) >= p.route_clear_m
+        && !crate::roadside::layout(g).cleared(cell, x, z)
+        && g.roads().is_none_or(|net| {
+            net.nearest(Vec2::new(x, z))
+                .is_none_or(|h| h.dist >= road_clear)
+        })
+}
+
+/// Places `sat`'s satellites round `centre` for a parent of `scale`, each
+/// on the ground under its own species' rules, appended to `out`.
+#[allow(clippy::too_many_arguments)]
+fn satellites(
+    g: &Generator,
+    p: &FoliageParams,
+    sat: &Satellites,
+    centre: Vec2,
+    scale: f32,
+    seed: u64,
+    cell: FoliageCell,
+    out: &mut Vec<FoliageInstance>,
+) {
+    let Some(si) = p.species.iter().position(|s| s.id == sat.species) else {
+        return;
+    };
+    let s = &p.species[si];
+    let mut r = rng::stream(seed, SATELLITE_STREAM);
+    let span = u32::from(sat.count_max.saturating_sub(sat.count_min)) + 1;
+    let n = u32::from(sat.count_min) + ((unit01(&mut r) * span as f32) as u32).min(span - 1);
+    for _ in 0..n {
+        let (a, d, t, k) = (
+            unit01(&mut r),
+            unit01(&mut r),
+            unit01(&mut r),
+            unit01(&mut r),
+        );
+        let ang = a * core::f32::consts::TAU;
+        // Uniform over the disc.
+        let rr = sat.radius_m * scale * libm::sqrtf(d);
+        let at = centre + Vec2::new(libm::cosf(ang), libm::sinf(ang)) * rr;
+        // A satellite stays in its parent's cell (so a cell never depends on
+        // its neighbours).
+        if cell_of(p, at.x, at.y) != cell {
+            continue;
+        }
+        let col = g.column(at.x, at.y);
+        if !s.biomes.contains(&col.biome)
+            || !ground_ok(g, p, &col, cell, at.x, at.y, s.road_clear_m)
+        {
+            continue;
+        }
+        let sx = (g.column(at.x + 1.0, at.y).height - g.column(at.x - 1.0, at.y).height) * 0.5;
+        let sz = (g.column(at.x, at.y + 1.0).height - g.column(at.x, at.y - 1.0).height) * 0.5;
+        if sx * sx + sz * sz > s.max_slope * s.max_slope {
+            continue;
+        }
+        let sc = s.scale.0 + (s.scale.1 - s.scale.0) * k;
+        out.push(FoliageInstance {
+            species: si as u16,
+            pos: WorldPos::new(
+                I64Vec3::ZERO,
+                Vec3::new(at.x, col.height - s.sink_m * sc, at.y),
+            ),
+            yaw: t * core::f32::consts::TAU,
+            scale: sc,
+        });
+    }
 }
 
 /// A uniform draw in [0, 1) from 24 bits.

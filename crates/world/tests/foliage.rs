@@ -46,7 +46,12 @@ fn foliage_follows_its_rules() {
         let col = g.column(at.x, at.z);
         assert!(s.biomes.contains(&col.biome), "{} in {:?}", s.id, col.biome);
         assert!(col.water.is_none() && col.height > g.params().sea_level_m);
-        assert_eq!(at.y, col.height, "on the ground");
+        assert!(
+            (at.y - (col.height - s.sink_m * f.scale)).abs() < 1e-4,
+            "{} on the ground (sunk {} m)",
+            s.id,
+            s.sink_m
+        );
         if let Some(h) = roads.nearest(Vec2::new(at.x, at.z)) {
             assert!(
                 h.dist >= s.road_clear_m,
@@ -204,4 +209,53 @@ fn grass_grows_on_grass_and_keeps_off_roads() {
     );
     let left = grass_cell(&g, &p.grass, cell, &[dig]);
     assert!(left.len() < all.len() && !left.contains(&t));
+}
+
+/// Ground cover (FATE-128 world dressing): cliff faces stand only on steep
+/// ground and face downhill, and boulders gather small rocks round them.
+#[test]
+fn cliffs_face_downhill_and_boulders_gather_rocks() {
+    let g = Generator::open_world(26);
+    let p = FoliageParams::builtin();
+    let id = |f: &fate_world::foliage::FoliageInstance| p.species[f.species as usize].id.as_str();
+    let mut cliffs = 0;
+    let mut small = 0;
+    for (cx, cz) in (-40..40).flat_map(|x| (-40..40).map(move |z| (x, z))) {
+        let list = scatter_cell(&g, p, (cx, cz));
+        for (i, f) in list.iter().enumerate() {
+            let at = abs(f.pos);
+            if id(f) == "rock_cliff_a" {
+                cliffs += 1;
+                let s = &p.species[f.species as usize];
+                let h = |x: f32, z: f32| g.column(x, z).height;
+                let (sx, sz) = (
+                    (h(at.x + 1.0, at.z) - h(at.x - 1.0, at.z)) * 0.5,
+                    (h(at.x, at.z + 1.0) - h(at.x, at.z - 1.0)) * 0.5,
+                );
+                assert!((sx * sx + sz * sz).sqrt() >= s.min_slope - 1e-4);
+                // +Z after the turn, against downhill.
+                let face = Vec2::new(libm::sinf(f.yaw), libm::cosf(f.yaw));
+                let down = Vec2::new(-sx, -sz).normalize();
+                assert!(
+                    face.dot(down) > 0.9,
+                    "a cliff facing {face:?}, downhill {down:?}"
+                );
+            }
+            if id(f).starts_with("rock_small") {
+                small += 1;
+                // Right after its parent boulder or after a sibling.
+                let parent = list[..i]
+                    .iter()
+                    .rev()
+                    .find(|q| !id(q).starts_with("rock_small"))
+                    .expect("a parent");
+                assert_eq!(p.species[parent.species as usize].kind, FoliageKind::Rock);
+                let q = abs(parent.pos);
+                let d = Vec2::new(q.x - at.x, q.z - at.z).length();
+                assert!(d <= 3.5 * 1.6 + 0.01, "{} {d} m from its parent", id(f));
+            }
+        }
+    }
+    assert!(cliffs > 0, "no cliffs");
+    assert!(small > 0, "no small rocks round boulders");
 }

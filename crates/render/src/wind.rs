@@ -1,16 +1,18 @@
 //! The wind (FATE-128 motion): one global field the vertex shaders read for
 //! tree sway, branch and leaf flutter and grass waving (`wind.wgsl`). The
-//! game sets a [`Wind`] (from the weather state, or `data/wind.ron`'s
+//! game sets a [`Wind`] (from the weather state, or [`WindParams::BUILTIN`]'s
 //! default); the renderer moves the gust pattern downwind with it each
 //! [`crate::Renderer::update`]. Cosmetic only: nothing here reaches the
 //! simulation.
+//!
+//! The tuning is a Rust constant, not a `data/*.ron` file: a parsed table
+//! costs the web build its deserialiser (about 7 KB gzip with the shader),
+//! and the web client sits at its size budget.
 
 use glam::Vec2;
-use serde::Deserialize;
 
 /// The wind at one moment.
-#[derive(Copy, Clone, Debug, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Copy, Clone, Debug, PartialEq)]
 pub struct Wind {
     /// Bearing the wind blows towards, degrees: 0 towards −Z, 90 towards +X.
     pub dir_deg: f32,
@@ -39,35 +41,35 @@ impl Wind {
     }
 }
 
-/// The whole of `data/wind.ron`.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
+/// The wind's tuning (docs/design/world-motion.md, Parameters).
+#[derive(Clone, Debug, PartialEq)]
 pub struct WindParams {
-    /// File format version.
-    pub version: u32,
     /// The wind when no weather state sets one.
     pub default: Wind,
-    /// The speed at which a plant bends by its species' `sway_m`, m/s.
+    /// The speed at which a plant bends by its species' `sway_m`
+    /// (`data/foliage.ron`), m/s. The bend grows with the square of the
+    /// speed over it, so a gale bends trees far more than a breeze.
     pub ref_speed_mps: f32,
-    /// The share of that bend kept swaying with no wind.
+    /// The share of that bend kept swaying with no wind, so a still day is
+    /// not frozen.
     pub idle: f32,
-    /// How much of the bend is a steady lean downwind (0..1).
+    /// How much of the bend is a steady lean downwind (0..1); the rest
+    /// swings.
     pub lean: f32,
     /// Gust patch size, m.
     pub gust_scale_m: f32,
-    /// Gusts travel downwind at the wind speed times this.
+    /// Gusts travel downwind at the wind speed times this, so a gust is
+    /// seen crossing a field.
     pub gust_speed_scale: f32,
     /// Branch and leaf flutter 1 m from the trunk at the top of a 10 m tree
-    /// in the reference wind, m.
+    /// in the reference wind, m; it grows with the distance from the trunk
+    /// axis and the height.
     pub flutter_m: f32,
     /// Flutter frequency, Hz.
     pub flutter_hz: f32,
-    /// Speeds are clamped to this, m/s.
+    /// Speeds are clamped to this before they reach the shader, m/s.
     pub max_speed_mps: f32,
 }
-
-/// `data/wind.ron`, compiled in.
-pub const WIND_RON: &str = include_str!("../../../data/wind.ron");
 
 /// The most a plant's bend grows over its reference bend: the square of
 /// the speed over the reference speed is clamped to this, so a gale bends a
@@ -78,31 +80,26 @@ pub const MAX_FORCE: f32 = 6.0;
 const TRAVEL_WRAP_M: f32 = 100_000.0;
 
 impl WindParams {
-    /// Parses and validates a wind file.
-    pub fn parse(src: &str) -> Result<Self, String> {
-        let p: WindParams = ron::from_str(src).map_err(|e| e.to_string())?;
-        if p.version != 1 {
-            return Err(format!("unsupported version {}", p.version));
-        }
-        if p.ref_speed_mps <= 0.0 || p.gust_scale_m <= 0.0 || p.max_speed_mps <= 0.0 {
-            return Err("ref_speed_mps, gust_scale_m and max_speed_mps must be positive".into());
-        }
-        if !(0.0..=1.0).contains(&p.idle) || !(0.0..=1.0).contains(&p.lean) {
-            return Err("idle and lean must be in 0..=1".into());
-        }
-        if p.flutter_m < 0.0 || p.flutter_hz < 0.0 || p.gust_speed_scale < 0.0 {
-            return Err("flutter and gust speed must not be negative".into());
-        }
-        if p.default.speed_mps < 0.0 || !(0.0..=1.0).contains(&p.default.gust) {
-            return Err("default: speed must not be negative, gust in 0..=1".into());
-        }
-        Ok(p)
-    }
+    /// The tuning.
+    pub const BUILTIN: WindParams = WindParams {
+        default: Wind {
+            dir_deg: 60.0,
+            speed_mps: 4.0,
+            gust: 0.5,
+        },
+        ref_speed_mps: 6.0,
+        idle: 0.15,
+        lean: 0.45,
+        gust_scale_m: 45.0,
+        gust_speed_scale: 1.2,
+        flutter_m: 0.05,
+        flutter_hz: 2.2,
+        max_speed_mps: 30.0,
+    };
 
-    /// The compiled-in table.
+    /// The compiled-in table, [`Self::BUILTIN`].
     pub fn builtin() -> &'static WindParams {
-        static T: std::sync::OnceLock<WindParams> = std::sync::OnceLock::new();
-        T.get_or_init(|| WindParams::parse(WIND_RON).expect("data/wind.ron is valid"))
+        &Self::BUILTIN
     }
 }
 
@@ -168,9 +165,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn builtin_parses() {
+    fn builtin_is_in_range() {
         let p = WindParams::builtin();
-        assert!(p.default.speed_mps > 0.0);
+        assert!(p.ref_speed_mps > 0.0 && p.gust_scale_m > 0.0 && p.max_speed_mps > 0.0);
+        assert!((0.0..=1.0).contains(&p.idle) && (0.0..=1.0).contains(&p.lean));
+        assert!(p.flutter_m >= 0.0 && p.flutter_hz >= 0.0 && p.gust_speed_scale >= 0.0);
+        assert!(p.default.speed_mps > 0.0 && (0.0..=1.0).contains(&p.default.gust));
     }
 
     #[test]
