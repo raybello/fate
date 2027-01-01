@@ -18,7 +18,9 @@
 // - it is `min_gap_m` (plus both radii) from every other landmark.
 // Trees and rocks keep off `clear_m` around it.
 //
-// Each kind: `count` per world, its disc `radius_m`, then
+// Each kind: `count` per world, its disc `radius_m`, `near_road_m` (above 0:
+// its centre within this of a road's centre line, for set pieces that belong
+// beside a road), then
 // - parts: a species at `at` ([x, z] in the landmark's frame, m; the frame is
 //   turned by a seeded yaw), turned by `yaw_deg` more and sunk `sink_m` into
 //   the ground (wreckage that dug in);
@@ -49,6 +51,7 @@
             radius_m: 34.0,
             max_relief_m: 5.0,
             clear_m: 40.0,
+            near_road_m: 0.0,
             parts: [
                 (species: "lm_scorch_trench", at: [-34.0, 0.5], yaw_deg: 0.0, sink_m: 0.15),
                 (species: "lm_scorch_trench", at: [-6.0, 1.5], yaw_deg: 4.0, sink_m: 0.15),
@@ -78,6 +81,7 @@
             radius_m: 20.0,
             max_relief_m: 3.0,
             clear_m: 24.0,
+            near_road_m: 0.0,
             parts: [
                 (species: "building_demolished", at: [0.0, 0.0], yaw_deg: 0.0, sink_m: 0.3),
                 (species: "lm_rubble_heap", at: [10.5, 3.0], yaw_deg: 12.0, sink_m: 0.4),
@@ -90,6 +94,87 @@
             moments: [
                 (kind: "dust", at: [4.0, 0.0], height_m: 9.0),
                 (kind: "flicker", at: [-3.5, 6.2], height_m: 3.2),
+            ],
+        ),
+        (
+            id: "gas_station_burnt",
+            name: "Burnt-out gas station",
+            count: 1,
+            radius_m: 22.0,
+            max_relief_m: 2.5,
+            clear_m: 26.0,
+            near_road_m: 40.0,
+            parts: [
+                (species: "gas_station_burnt", at: [0.0, 7.0], yaw_deg: 0.0, sink_m: 0.1),
+                (species: "lm_gas_canopy", at: [0.0, -6.0], yaw_deg: 7.0, sink_m: 0.0),
+                (species: "lm_fuel_pumps", at: [-3.5, -5.5], yaw_deg: 0.0, sink_m: 0.0),
+                (species: "lm_fuel_pumps", at: [3.5, -6.5], yaw_deg: 12.0, sink_m: 0.0),
+                (species: "wreck_roadside", at: [9.0, -12.0], yaw_deg: 35.0, sink_m: 0.0),
+            ],
+            scatter: [],
+            loot: [
+                (cache: "cache_crate", table: "salvage.landmark.gas_station", at: [-6.0, 12.0]),
+            ],
+            moments: [
+                (kind: "smoke", at: [3.0, 7.0], height_m: 4.6),
+                (kind: "flicker", at: [-5.0, 3.2], height_m: 3.0),
+            ],
+        ),
+        (
+            id: "overpass_collapsed",
+            name: "Collapsed overpass",
+            count: 1,
+            radius_m: 22.0,
+            max_relief_m: 3.0,
+            clear_m: 26.0,
+            near_road_m: 55.0,
+            parts: [
+                (species: "overpass_collapsed", at: [0.0, 0.0], yaw_deg: 0.0, sink_m: 0.3),
+                (species: "lm_overpass_pier", at: [-18.0, 0.0], yaw_deg: 0.0, sink_m: 0.2),
+                (species: "lm_rubble_heap", at: [-9.0, 6.0], yaw_deg: 40.0, sink_m: 0.6),
+            ],
+            scatter: [],
+            loot: [
+                (cache: "cache_wreck", table: "salvage.landmark.overpass", at: [2.0, 9.0]),
+            ],
+            moments: [
+                (kind: "dust", at: [9.0, 0.0], height_m: 6.5),
+            ],
+        ),
+        (
+            id: "water_tower_toppled",
+            name: "Toppled water tower",
+            count: 1,
+            radius_m: 14.0,
+            max_relief_m: 2.5,
+            clear_m: 18.0,
+            near_road_m: 0.0,
+            parts: [
+                (species: "lm_water_tower", at: [0.0, 0.0], yaw_deg: 0.0, sink_m: 0.4),
+            ],
+            scatter: [],
+            loot: [
+                (cache: "cache_crate", table: "salvage.landmark.ruin", at: [-2.0, 6.0]),
+            ],
+            moments: [],
+        ),
+        (
+            id: "radio_mast_toppled",
+            name: "Toppled radio mast",
+            count: 1,
+            radius_m: 20.0,
+            max_relief_m: 3.0,
+            clear_m: 22.0,
+            near_road_m: 0.0,
+            parts: [
+                (species: "lm_radio_mast", at: [0.0, 0.0], yaw_deg: 0.0, sink_m: 0.2),
+            ],
+            scatter: [],
+            loot: [
+                (cache: "cache_crate", table: "salvage.landmark.ruin", at: [-12.0, 4.0]),
+            ],
+            moments: [
+                (kind: "flicker", at: [14.5, 0.0], height_m: 1.0),
             ],
         ),
     ],
