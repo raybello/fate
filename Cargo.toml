@@ -42,6 +42,7 @@ fate-auth = { path = "crates/auth" }
 fate-transport = { path = "crates/transport" }
 fate-meshopt = { path = "crates/meshopt" }
 fate-pak = { path = "crates/pak" }
+fate-client = { path = "crates/client" }
 
 # Engine
 # `libm`: transcendental maths (sin, cos, atan2) from the libm crate on every
@@ -184,6 +185,11 @@ opt-level = "z"
 # budget at opt-level 3). The simulation and renderer stay at the profile
 # default.
 [profile.wasm-release.package.fate-client-web]
+opt-level = "s"
+
+# The shared client (FATE-157): the code `fate-client-web` compiled as its own
+# `demo` module until it moved here, so the same size-over-speed setting.
+[profile.wasm-release.package.fate-client]
 opt-level = "s"
 
 # Transport I/O runs in the JavaScript worker: size over speed for the

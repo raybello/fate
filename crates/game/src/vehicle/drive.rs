@@ -20,7 +20,7 @@ fn against_travel(mut c: VehicleController, forward_mps: f32) -> VehicleControll
 }
 
 /// The frame's velocity along its nose (−Z), m/s.
-fn forward_speed(world: &fate_sim::RapierWorld, entry: &VehicleEntry) -> f32 {
+fn forward_speed(world: &impl PhysicsWorld, entry: &VehicleEntry) -> f32 {
     let f = world.body_state(entry.assembly.root);
     f.lin_vel.dot(f.rot * Vec3::NEG_Z)
 }
@@ -38,7 +38,7 @@ fn empty_governor(def: &DrivetrainDef, charge_kwh: f32, speed_kmh: f32) -> f32 {
 }
 
 fn step_drivetrain(
-    world: &mut fate_sim::RapierWorld,
+    world: &mut impl PhysicsWorld,
     entry: &mut VehicleEntry,
     c: VehicleController,
     dt: f32,
@@ -110,7 +110,7 @@ fn point_vel(s: &fate_sim::BodyState, p: Vec3) -> Vec3 {
 /// progressive spring, end stops and two-rate damper become the joint's
 /// rate, rest length and damping, so the solver keeps them implicit. Fills
 /// [`VehicleEntry::susp`] either way; the tyre load uses its spring force.
-fn apply_suspension(world: &mut fate_sim::RapierWorld, entry: &mut VehicleEntry) {
+fn apply_suspension(world: &mut impl PhysicsWorld, entry: &mut VehicleEntry) {
     let a = &entry.assembly;
     let frame = world.body_state(a.root);
     for i in 0..a.wheels.len() {
@@ -184,7 +184,7 @@ fn anti_roll_load(entry: &VehicleEntry) -> Vec<f32> {
 
 /// Runs the tyre model on every wheel of every vehicle (spec 06b §4).
 fn apply_tires(
-    world: &mut fate_sim::RapierWorld,
+    world: &mut impl PhysicsWorld,
     model: &TireModelDef,
     surfaces: &dyn Fn(&RayHit) -> Surface,
     entry: &mut VehicleEntry,
@@ -343,7 +343,7 @@ fn foot_brake(
 /// pickup); its tests are calibrated without the term, so it is left out
 /// too (see docs/architecture/sim.md, FATE-121).
 fn arm_jacking(
-    world: &fate_sim::RapierWorld,
+    world: &impl PhysicsWorld,
     a: &VehicleAssembly,
     wt: &WheelTire,
     w: &vehicle::WheelRef,
