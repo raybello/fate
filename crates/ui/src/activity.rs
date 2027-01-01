@@ -13,15 +13,62 @@
 //! - **Kill feed**, top right, each line fading after a few seconds.
 //! - **Scoreboard**, centred, while Tab or the controller's View button is
 //!   held.
-//! - **Result** banner once the match is decided.
+//! - **Hold zone** under the clock: who has it, or contested, with the time
+//!   to the next hold, and your contribution (Scrapyard Brawl).
+//! - **Result** banner once the match is decided, then in a match with teams
+//!   the **end screen**: the final score, every player's contribution and
+//!   drops, and what scored.
+//!
+//! The times are in `data/activity_hud.ron`.
 
 use egui::{Align2, Color32, Painter, Rect, Stroke, pos2, vec2};
 
 use crate::hud::Icons;
 use crate::theme::Theme;
 
-/// Seconds a kill-feed line stays at full strength, then fades for one more.
-pub const FEED_HOLD_S: f32 = 5.0;
+/// `data/activity_hud.ron`, compiled in.
+pub const ACTIVITY_HUD_RON: &str = include_str!("../../../data/activity_hud.ron");
+
+/// The activity HUD's tunable numbers.
+#[derive(Copy, Clone, Debug, PartialEq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HudTimes {
+    /// Seconds a kill-feed line stays at full strength.
+    pub feed_hold_s: f32,
+    /// Seconds it then takes to fade.
+    pub feed_fade_s: f32,
+    /// The clock turns to the danger colour with this many seconds left.
+    pub urgent_s: f32,
+    /// Seconds the result banner shows before the end screen.
+    pub banner_s: f32,
+}
+
+impl HudTimes {
+    /// The embedded file.
+    pub fn builtin() -> &'static Self {
+        static F: std::sync::OnceLock<HudTimes> = std::sync::OnceLock::new();
+        F.get_or_init(|| ron::from_str(ACTIVITY_HUD_RON).expect("data/activity_hud.ron is valid"))
+    }
+}
+
+/// Who has the hold zone.
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub enum ZoneState {
+    /// Nobody is in it.
+    #[default]
+    Open,
+    /// Both teams are in it.
+    Contested,
+    /// One team has it to itself.
+    Held {
+        /// The local player's team.
+        mine: bool,
+        /// Seconds until it earns the next hold.
+        next_in_s: f32,
+        /// The share of that wait done, 0 to 1.
+        done: f32,
+    },
+}
 
 /// Where the match is.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
@@ -108,6 +155,8 @@ pub struct BoardRow {
     pub deaths: u16,
     /// Score or contribution.
     pub score: i32,
+    /// The drops their contribution earns, once the match is over.
+    pub drops: Option<u32>,
     /// The local player.
     pub me: bool,
     /// Connected now.
@@ -133,8 +182,14 @@ pub struct ActivityHud {
     pub wave: Option<WaveLine>,
     /// The roles on the local player's side.
     pub roles: Vec<RoleLine>,
-    /// The local player's contribution, shown under the crew.
+    /// The local player's contribution, shown under the crew or the zone.
     pub my_score: Option<i32>,
+    /// The hold zone, if the activity has one.
+    pub zone: Option<ZoneState>,
+    /// What earns contribution: (what, how much), from the activity's data.
+    pub scoring: Vec<(String, String)>,
+    /// Seconds since the match was decided.
+    pub ended_for_s: Option<f32>,
     /// The kill feed, oldest first.
     pub feed: Vec<KillLine>,
     /// Every player, in scoreboard order.
@@ -189,15 +244,103 @@ pub fn draw(ctx: &egui::Context, s: &ActivityHud, t: &Theme, icons: Icons<'_>) {
     if let Some(w) = &s.wave {
         wave_line(&p, t, s, w, screen.center().x, y);
     }
+    if let Some(z) = &s.zone
+        && s.phase == MatchPhase::Running
+    {
+        zone_line(&p, t, s, z, screen.center().x, y + t.px(8.0));
+    }
     if !s.roles.is_empty() {
         crew(&p, t, s, icons, screen);
     }
     kill_feed(&p, t, s, icons, screen);
+    if s.end_screen() {
+        scoreboard(&p, t, s, screen);
+        return;
+    }
     if let Some(r) = &s.result {
         result(&p, t, s, r, screen);
     }
     if s.board_open && !s.board.is_empty() {
         scoreboard(&p, t, s, screen);
+    }
+}
+
+impl ActivityHud {
+    /// Whether the end screen is up: a match with teams is decided and the
+    /// banner has had its time.
+    pub fn end_screen(&self) -> bool {
+        self.result.is_some()
+            && self.teams.len() >= 2
+            && !self.board.is_empty()
+            && self
+                .ended_for_s
+                .is_some_and(|s| s >= HudTimes::builtin().banner_s)
+    }
+}
+
+/// The hold zone's state in the score's size, as wide as the score row, in the
+/// colour of the team that has it, with the time to the next hold; contested,
+/// it is white over a bar in both teams' colours. The local player's
+/// contribution is under it.
+fn zone_line(p: &Painter, t: &Theme, s: &ActivityHud, z: &ZoneState, cx: f32, top: f32) {
+    let r = Rect::from_min_size(
+        pos2(cx - t.px(176.0), top),
+        vec2(
+            t.px(352.0),
+            t.px(if s.my_score.is_some() { 66.0 } else { 42.0 }),
+        ),
+    );
+    t.panel(p, r);
+    let (text, colour) = match z {
+        ZoneState::Open => ("Zone open".to_string(), t.text),
+        ZoneState::Contested => ("Zone contested".to_string(), t.text),
+        ZoneState::Held {
+            mine, next_in_s, ..
+        } => (
+            format!(
+                "{} the zone · {}",
+                if *mine { "You hold" } else { "Rivals hold" },
+                clock(*next_in_s)
+            ),
+            team_colour(t, *mine),
+        ),
+    };
+    t.text(
+        p,
+        pos2(cx, r.top() + t.px(20.0)),
+        Align2::CENTER_CENTER,
+        text,
+        t.title(),
+        colour,
+    );
+    if let Some(v) = s.my_score {
+        t.text(
+            p,
+            pos2(cx, r.top() + t.px(45.0)),
+            Align2::CENTER_CENTER,
+            format!("Your contribution {v}"),
+            t.body(),
+            t.text,
+        );
+    }
+    let bar = Rect::from_min_max(pos2(r.left(), r.bottom() - t.px(4.0)), r.max);
+    let part = |from: f32, to: f32| {
+        Rect::from_min_max(
+            pos2(bar.left() + bar.width() * from, bar.top()),
+            pos2(bar.left() + bar.width() * to, bar.bottom()),
+        )
+    };
+    match z {
+        ZoneState::Open => {}
+        ZoneState::Contested => {
+            // Your team's side is the left, as in the score.
+            p.rect_filled(part(0.0, 0.5), 0.0, team_colour(t, true));
+            p.rect_filled(part(0.5, 1.0), 0.0, team_colour(t, false));
+        }
+        ZoneState::Held { done, .. } => {
+            p.rect_filled(bar, 0.0, Theme::fade(t.text, 0.12));
+            p.rect_filled(part(0.0, done.clamp(0.0, 1.0)), 0.0, colour);
+        }
     }
 }
 
@@ -216,7 +359,9 @@ fn match_clock(p: &Painter, t: &Theme, s: &ActivityHud, cx: f32, top: f32) -> Re
         MatchPhase::Ended => "Final",
     };
     let time = s.seconds_left.map_or_else(|| "--:--".into(), clock);
-    let urgent = s.phase == MatchPhase::Running && s.seconds_left.is_some_and(|x| x <= 30.0);
+    let urgent = s.phase == MatchPhase::Running
+        && s.seconds_left
+            .is_some_and(|x| x <= HudTimes::builtin().urgent_s);
     let colour = if urgent { t.danger } else { t.text };
     if label.is_empty() {
         t.text(
@@ -514,7 +659,12 @@ fn kill_feed(p: &Painter, t: &Theme, s: &ActivityHud, icons: Icons<'_>, screen: 
     let mut y = screen.top() + m;
     let h = t.px(32.0);
     for k in s.feed.iter().rev() {
-        let alpha = (1.0 - (k.age_s - FEED_HOLD_S)).clamp(0.0, 1.0);
+        let times = HudTimes::builtin();
+        let alpha = if k.age_s <= times.feed_hold_s {
+            1.0
+        } else {
+            (1.0 - (k.age_s - times.feed_hold_s) / times.feed_fade_s.max(1e-3)).max(0.0)
+        };
         if alpha <= 0.0 {
             continue;
         }
@@ -604,6 +754,7 @@ fn result(p: &Painter, t: &Theme, s: &ActivityHud, text: &str, screen: Rect) {
 }
 
 /// The scoreboard: a column per team (one for no teams), a row per player.
+/// As the end screen it is headed by the result and adds each player's drops.
 fn scoreboard(p: &Painter, t: &Theme, s: &ActivityHud, screen: Rect) {
     let mut teams: Vec<Option<u8>> = Vec::new();
     for r in &s.board {
@@ -615,8 +766,14 @@ fn scoreboard(p: &Painter, t: &Theme, s: &ActivityHud, screen: Rect) {
     let mine = s.board.iter().find(|r| r.me).and_then(|r| r.team);
     teams.sort_by_key(|x| (*x != mine, *x));
     let has_roles = s.board.iter().any(|r| r.role.is_some());
+    let ended = s.end_screen();
+    let has_drops = ended && s.board.iter().any(|r| r.drops.is_some());
     let row_h = t.px(30.0);
-    let col_w = t.px(if has_roles { 470.0 } else { 400.0 });
+    let drops_w = t.px(if has_drops { 70.0 } else { 0.0 });
+    let col_w = t.px(if has_roles { 470.0 } else { 400.0 }) + drops_w;
+    // Wide enough for "CONTRIBUTION" on the end screen.
+    let score_w = t.px(if ended { 55.0 } else { 0.0 });
+    let foot_h = t.px(if s.scoring.is_empty() { 0.0 } else { 30.0 });
     let gap = t.px(16.0);
     let rows = teams
         .iter()
@@ -624,7 +781,7 @@ fn scoreboard(p: &Painter, t: &Theme, s: &ActivityHud, screen: Rect) {
         .max()
         .unwrap_or(0);
     let w = col_w * teams.len() as f32 + gap * (teams.len() as f32 + 1.0);
-    let h = t.px(64.0) + row_h * (rows as f32 + 1.0) + t.px(20.0);
+    let h = t.px(64.0) + row_h * (rows as f32 + 1.0) + t.px(20.0) + foot_h;
     let panel = Rect::from_center_size(screen.center(), vec2(w, h));
     t.panel(p, panel);
     t.text(
@@ -635,6 +792,33 @@ fn scoreboard(p: &Painter, t: &Theme, s: &ActivityHud, screen: Rect) {
         t.title(),
         t.text,
     );
+    if let Some(r) = s.result.as_ref().filter(|_| ended) {
+        let c = if s.result_good { t.good } else { t.heat };
+        p.rect_filled(
+            Rect::from_min_size(panel.min, vec2(panel.width(), t.px(4.0))),
+            0.0,
+            c,
+        );
+        t.text(
+            p,
+            pos2(panel.center().x, panel.top() + t.px(28.0)),
+            Align2::CENTER_CENTER,
+            r.to_uppercase(),
+            t.title(),
+            c,
+        );
+    }
+    if !s.scoring.is_empty() {
+        let parts: Vec<String> = s.scoring.iter().map(|(k, v)| format!("{k} {v}")).collect();
+        t.text(
+            p,
+            pos2(panel.center().x, panel.bottom() - t.px(20.0)),
+            Align2::CENTER_CENTER,
+            format!("Contribution: {}", parts.join("  ·  ")),
+            t.small(),
+            t.dim,
+        );
+    }
     if let Some(left) = s.seconds_left {
         t.text(
             p,
@@ -661,11 +845,15 @@ fn scoreboard(p: &Painter, t: &Theme, s: &ActivityHud, screen: Rect) {
         };
         t.label(p, pos2(x0, y0 - t.px(4.0)), &heading, colour);
         // Columns: name, role, K, D, score (right-aligned numbers).
-        let cols: Vec<(f32, &str)> = vec![
-            (col_w - t.px(150.0), "K"),
-            (col_w - t.px(95.0), "D"),
-            (col_w, "Score"),
+        let sx = col_w - drops_w;
+        let mut cols: Vec<(f32, &str)> = vec![
+            (sx - t.px(150.0) - score_w * 0.6, "K"),
+            (sx - t.px(95.0) - score_w * 0.6, "D"),
+            (sx, if ended { "Contribution" } else { "Score" }),
         ];
+        if has_drops {
+            cols.push((col_w, "Drops"));
+        }
         let head_y = y0 + row_h * 0.75;
         for (cx, name) in &cols {
             t.text(
@@ -730,6 +918,7 @@ fn scoreboard(p: &Painter, t: &Theme, s: &ActivityHud, screen: Rect) {
                 r.kills.to_string(),
                 r.deaths.to_string(),
                 r.score.to_string(),
+                r.drops.map_or_else(|| "–".to_string(), |d| d.to_string()),
             ];
             for ((cx, _), v) in cols.iter().zip(nums) {
                 t.text(p, pos2(x0 + cx, y), Align2::RIGHT_CENTER, v, t.body(), c);
@@ -798,6 +987,18 @@ pub fn demo_brawl(time: f32, board_open: bool) -> ActivityHud {
             },
         ],
         to_win: Some(25),
+        zone: Some(ZoneState::Held {
+            mine: true,
+            next_in_s: 6.0,
+            done: 0.6,
+        }),
+        my_score: Some(342),
+        scoring: vec![
+            ("Wreck".into(), "30".into()),
+            ("Assist".into(), "10".into()),
+            ("150 damage".into(), "1".into()),
+            ("Zone hold".into(), "150".into()),
+        ],
         feed: vec![
             KillLine {
                 by: Some("Player 4".into()),
@@ -825,6 +1026,22 @@ pub fn demo_brawl(time: f32, board_open: bool) -> ActivityHud {
     }
 }
 
+/// The end screen of the same match, for tests and the gallery.
+pub fn demo_brawl_end(time: f32) -> ActivityHud {
+    let mut s = demo_brawl(time, false);
+    s.phase = MatchPhase::Ended;
+    s.seconds_left = Some(9.0);
+    s.ended_for_s = Some(6.0);
+    s.result = Some("Victory".into());
+    s.result_good = true;
+    s.feed.clear();
+    for r in &mut s.board {
+        r.score = i32::from(r.kills) * 130 + 40;
+        r.drops = r.connected.then_some((1 + r.score as u32 / 190).min(3));
+    }
+    s
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -850,6 +1067,32 @@ mod tests {
         assert!(quarry > 10 && brawl > 10);
         assert!(board > brawl, "the scoreboard adds shapes");
         assert!(run(&ActivityHud::default()) > 0);
+    }
+
+    #[test]
+    fn the_end_screen_follows_the_banner() {
+        let mut s = demo_brawl_end(0.0);
+        assert!(s.end_screen());
+        let full = run(&s);
+        s.ended_for_s = Some(0.0);
+        assert!(!s.end_screen(), "the banner first");
+        assert!(run(&s) < full);
+        // Without teams there is only the banner.
+        let mut s = demo_brawl_end(0.0);
+        s.teams.clear();
+        assert!(!s.end_screen());
+    }
+
+    #[test]
+    fn the_zone_line_shows_only_in_play() {
+        let mut s = demo_brawl(0.0, false);
+        let held = run(&s);
+        s.zone = Some(ZoneState::Open);
+        assert!(run(&s) < held, "no bar while nobody is in it");
+        s.phase = MatchPhase::Countdown;
+        let before = run(&s);
+        s.zone = None;
+        assert_eq!(run(&s), before);
     }
 
     #[test]
@@ -891,7 +1134,7 @@ mod tests {
         let mut s = demo_brawl(0.0, false);
         let with = run(&s);
         for k in &mut s.feed {
-            k.age_s = FEED_HOLD_S + 2.0;
+            k.age_s = 60.0;
         }
         assert!(run(&s) < with);
     }

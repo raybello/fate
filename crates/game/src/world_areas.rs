@@ -167,6 +167,41 @@ pub struct AreasFile {
     pub hot: HotDef,
     /// World loot caches ([`crate::world_caches`]).
     pub caches: crate::world_caches::CachesDef,
+    /// The Hollow at the world's landmarks ([`place_at_landmarks`]).
+    #[serde(default)]
+    pub landmarks: LandmarksDef,
+}
+
+/// The Hollow at the world's landmarks: by prop species, a nest beside it or
+/// a patrol round it, placed on the navmesh.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LandmarksDef {
+    /// No landmark area this close to another area, m.
+    pub min_gap_m: f32,
+    /// A landmark patrol's loop radius round its landmark, m.
+    pub patrol_radius_m: f32,
+    /// How far a site or a loop point may move to stand on the navmesh, m.
+    pub snap_m: f32,
+    /// By species, in order.
+    pub sites: Vec<LandmarkSiteDef>,
+}
+
+/// One species' Hollow.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LandmarkSiteDef {
+    /// The prop's species id (`data/foliage.ron`).
+    pub species: String,
+    /// Nest or Patrol.
+    pub kind: AreaKind,
+    /// Chance a prop of the species has it, 0 to 1.
+    pub chance: f32,
+    /// A nest's distance from the prop, m (a patrol circles the prop).
+    pub offset_m: f32,
+    /// Its drones per fill over the kind's tier count (still at most the
+    /// kind's `max_count`).
+    pub count_scale: f32,
 }
 
 impl AreasFile {
@@ -214,6 +249,23 @@ impl AreasFile {
             );
         }
         f.caches.check(f.tiers.len())?;
+        let l = &f.landmarks;
+        if !l.sites.is_empty() && (l.min_gap_m < 0.0 || l.patrol_radius_m <= 0.0 || l.snap_m <= 0.0)
+        {
+            return Err("world_areas.ron: landmarks need patrol_radius_m, snap_m > 0".into());
+        }
+        for d in &l.sites {
+            if d.kind == AreaKind::Hot
+                || !(0.0..=1.0).contains(&d.chance)
+                || d.offset_m < 0.0
+                || d.count_scale <= 0.0
+            {
+                return Err(format!(
+                    "world_areas.ron: landmark {}: a Nest or Patrol, chance in 0..1, offset_m >= 0, count_scale > 0",
+                    d.species
+                ));
+            }
+        }
         Ok(f)
     }
 
@@ -295,6 +347,68 @@ fn slope(ground: &impl Fn(f32, f32) -> Ground, x: f32, z: f32, h: f32, step: f32
     libm::sqrtf(dx * dx + dz * dz) / step
 }
 
+/// `n` points on a loop of `radius` round `centre`, from a phase drawn
+/// from `seed`.
+fn loop_points(centre: Vec3, radius: f32, n: u32, seed: u64) -> impl Iterator<Item = (f32, f32)> {
+    let phase = unit(seed) * core::f32::consts::TAU;
+    (0..n).map(move |k| {
+        let a = phase + core::f32::consts::TAU * k as f32 / n as f32;
+        (
+            centre.x + radius * libm::cosf(a),
+            centre.z + radius * libm::sinf(a),
+        )
+    })
+}
+
+/// An area of `kind` at `pos` with its distance's tier and the kind's
+/// rules, its drone count scaled by `count_scale` (within the kind's
+/// `max_count`).
+fn spawn_area(
+    f: &AreasFile,
+    settlement: Vec3,
+    kind: AreaKind,
+    pos: Vec3,
+    seed: u64,
+    patrol: Vec<Vec3>,
+    count_scale: f32,
+) -> SpawnArea {
+    let d = flat_dist(pos, settlement);
+    let tier = f.tier(d);
+    let r = f.rules(kind);
+    let (lo, hi) = f.count(kind, tier);
+    let count = if count_scale == 1.0 {
+        (lo, hi)
+    } else {
+        let s = |n: u32| ((n as f32 * count_scale + 0.5) as u32).clamp(1, r.max_count);
+        (s(lo), s(hi))
+    };
+    SpawnArea {
+        kind,
+        pos,
+        tier,
+        from_settlement_m: d,
+        seed,
+        wasp_share: f.tiers[tier].wasp_share,
+        tuning: AreaTuning {
+            count,
+            aggro_m: r.aggro_m,
+            leash_m: r.leash_m,
+            respawn_s: r.respawn_s,
+            hp_mult: f.tiers[tier].hp_mult,
+            patrol,
+            leg_s: f.patrol.leg_s,
+            pace_mps: f.patrol.speed_mps,
+            loot_suffix: Some(f.tiers[tier].loot_suffix.clone()),
+        },
+    }
+}
+
+/// Distance on the ground plane.
+fn flat_dist(a: Vec3, b: Vec3) -> f32 {
+    let (dx, dz) = (a.x - b.x, a.z - b.z);
+    libm::sqrtf(dx * dx + dz * dz)
+}
+
 /// Places the areas of a world. `seed` is the world seed, `settlement` the
 /// settlement's centre, `pois` the points of interest (in order; a hot zone
 /// goes beside each far enough out) and `ground` the ground at a point.
@@ -321,42 +435,14 @@ pub fn place(
         })
     };
     let push = |out: &mut Vec<SpawnArea>, kind: AreaKind, pos: Vec3, area_seed: u64| {
-        let d = flat(pos, settlement);
-        let tier = f.tier(d);
-        let r = f.rules(kind);
         let patrol = if kind == AreaKind::Patrol {
-            let n = f.patrol.points;
-            let phase = unit(area_seed) * core::f32::consts::TAU;
-            (0..n)
-                .map(|k| {
-                    let a = phase + core::f32::consts::TAU * k as f32 / n as f32;
-                    let x = pos.x + f.patrol.radius_m * libm::cosf(a);
-                    let z = pos.z + f.patrol.radius_m * libm::sinf(a);
-                    Vec3::new(x, ground(x, z).height, z)
-                })
+            loop_points(pos, f.patrol.radius_m, f.patrol.points, area_seed)
+                .map(|(x, z)| Vec3::new(x, ground(x, z).height, z))
                 .collect()
         } else {
             Vec::new()
         };
-        out.push(SpawnArea {
-            kind,
-            pos,
-            tier,
-            from_settlement_m: d,
-            seed: area_seed,
-            wasp_share: f.tiers[tier].wasp_share,
-            tuning: AreaTuning {
-                count: f.count(kind, tier),
-                aggro_m: r.aggro_m,
-                leash_m: r.leash_m,
-                respawn_s: r.respawn_s,
-                hp_mult: f.tiers[tier].hp_mult,
-                patrol,
-                leg_s: f.patrol.leg_s,
-                pace_mps: f.patrol.speed_mps,
-                loot_suffix: Some(f.tiers[tier].loot_suffix.clone()),
-            },
-        });
+        out.push(spawn_area(f, settlement, kind, pos, area_seed, patrol, 1.0));
     };
 
     // Hot zones first: one beside each point of interest far enough out.
@@ -443,6 +529,159 @@ pub fn generator_pois(g: &fate_world::worldgen::Generator) -> Vec<Vec3> {
         if out.iter().all(|q| (*q - at).length() > 200.0) {
             out.push(at);
         }
+    }
+    out
+}
+
+/// The navmesh over `ground` (`data/nav.ron`, as the live one is built over
+/// the terrain, [`crate::ai::swarm`]), built tile by tile as points ask for
+/// it: placement knows the ground before any terrain is streamed in.
+pub struct GroundMesh<G> {
+    ground: G,
+    mesh: fate_world::nav::NavMesh,
+}
+
+impl<G: Fn(f32, f32) -> Ground> GroundMesh<G> {
+    /// An empty mesh over `ground` (scene coordinates at the default origin).
+    pub fn new(ground: G) -> Self {
+        Self {
+            ground,
+            mesh: fate_world::nav::NavMesh::new(),
+        }
+    }
+
+    /// The point of the mesh nearest to `p` within `reach` m across (and a
+    /// few metres up and down), building the tiles that covers first.
+    /// `None` where the ground is too steep, under water or cut off.
+    pub fn snap(&mut self, p: Vec3, reach: f32) -> Option<Vec3> {
+        use fate_core::CHUNK_SIZE;
+        let tile = |v: f32| libm::floorf(v / CHUNK_SIZE) as i64;
+        for tz in tile(p.z - reach)..=tile(p.z + reach) {
+            for tx in tile(p.x - reach)..=tile(p.x + reach) {
+                let c = fate_world::nav::TileCoord::new(tx, tz);
+                if self.mesh.tile(c).is_none()
+                    && let Some(t) = self.build(c)
+                {
+                    self.mesh.insert(std::sync::Arc::new(t));
+                }
+            }
+        }
+        self.mesh
+            .nearest(p, Vec3::new(reach, 8.0, reach))
+            .map(|n| n.pos)
+    }
+
+    /// Tile `c` from the ground's heights, as `swarm::tile_from_ground`.
+    fn build(&self, c: fate_world::nav::TileCoord) -> Option<fate_world::nav::NavTile> {
+        use fate_core::CHUNK_SIZE;
+        use fate_world::VOXEL;
+        let cfg = fate_world::nav::config();
+        let b = cfg.border() as i64;
+        let n = (CHUNK_SIZE / VOXEL) as i64;
+        let side = n + 1 + 2 * b;
+        let mut heights = Vec::with_capacity((side * side) as usize);
+        for z in 0..side {
+            for x in 0..side {
+                let px = c.x as f32 * CHUNK_SIZE + (x - b) as f32 * VOXEL;
+                let pz = c.z as f32 * CHUNK_SIZE + (z - b) as f32 * VOXEL;
+                let g = (self.ground)(px, pz);
+                heights.push((!g.wet).then_some(g.height));
+            }
+        }
+        let all = || heights.iter().flatten().copied();
+        let lo = all().reduce(f32::min)?;
+        let hi = all().reduce(f32::max)?;
+        let layer = |h: f32| libm::floorf(h / CHUNK_SIZE) as i64;
+        let i = fate_world::nav::TileInput::from_fn(
+            c,
+            layer(lo - 2.0)..=layer(hi + 4.0),
+            cfg,
+            |x, y, z| {
+                let k = (z - c.z * n + b) * side + (x - c.x * n + b);
+                heights[k as usize].map_or(i8::MAX, |g| {
+                    fate_world::voxel::quantise(y as f32 - g / VOXEL)
+                })
+            },
+        );
+        Some(fate_world::nav::build_tile(&i, cfg))
+    }
+}
+
+/// The Hollow at a world's landmarks ([`AreasFile::landmarks`]): each prop
+/// of a listed species, between the safe radius and the farthest area and
+/// clear of every area in `existing` and of each other, gets its nest
+/// (`offset_m` from it) or its patrol (a loop round it) by its chance, with
+/// its distance's tier and the listed share of the tier's drones. The site
+/// and every loop point stand on the navmesh over `ground`; a site off it
+/// is skipped, as is a patrol with fewer than 3 points on it. Pure, on a
+/// seed stream of its own, so every other area stays where it was.
+pub fn place_at_landmarks(
+    f: &AreasFile,
+    seed: u64,
+    settlement: Vec3,
+    props: &[crate::world_caches::PropSite],
+    existing: &[SpawnArea],
+    ground: impl Fn(f32, f32) -> Ground,
+) -> Vec<SpawnArea> {
+    let l = &f.landmarks;
+    let mut g = rng::stream(seed ^ 0x57A1_A2EA_1A4D_0128, rng::WORLDGEN);
+    let mut mesh = GroundMesh::new(ground);
+    let mut out: Vec<SpawnArea> = Vec::new();
+    for (prop, def) in props.iter().flat_map(|p| {
+        l.sites
+            .iter()
+            .filter(move |d| d.species == p.species)
+            .map(move |d| (p, d))
+    }) {
+        // Every listed prop draws the same three numbers, used or not.
+        let (roll, ang, s) = (g.next_u64(), g.next_u64(), g.next_u64());
+        let d = flat_dist(prop.pos, settlement);
+        if d < f.safe_radius_m || d > f.max_radius_m || unit(roll) >= def.chance {
+            continue;
+        }
+        let a = unit(ang) * core::f32::consts::TAU;
+        let want = Vec3::new(
+            prop.pos.x + def.offset_m * libm::cosf(a),
+            prop.pos.y,
+            prop.pos.z + def.offset_m * libm::sinf(a),
+        );
+        if existing
+            .iter()
+            .chain(&out)
+            .any(|o| flat_dist(o.pos, want) < l.min_gap_m)
+        {
+            continue;
+        }
+        let want = Vec3::new(want.x, (mesh.ground)(want.x, want.z).height, want.z);
+        let Some(pos) = mesh.snap(want, l.snap_m) else {
+            continue;
+        };
+        let patrol = if def.kind == AreaKind::Patrol {
+            let pts: Vec<Vec3> = loop_points(prop.pos, l.patrol_radius_m, f.patrol.points, s)
+                .filter_map(|(x, z)| {
+                    let h = (mesh.ground)(x, z);
+                    if h.wet {
+                        return None;
+                    }
+                    mesh.snap(Vec3::new(x, h.height, z), l.snap_m)
+                })
+                .collect();
+            if pts.len() < 3 {
+                continue;
+            }
+            pts
+        } else {
+            Vec::new()
+        };
+        out.push(spawn_area(
+            f,
+            settlement,
+            def.kind,
+            pos,
+            s,
+            patrol,
+            def.count_scale,
+        ));
     }
     out
 }
@@ -611,5 +850,91 @@ mod tests {
         let far = f.count(AreaKind::Nest, f.tier(2800.0));
         assert!(far.0 > near.0 && far.1 > near.1);
         assert!(f.tiers[f.tier(2800.0)].hp_mult > f.tiers[f.tier(500.0)].hp_mult);
+    }
+
+    fn prop(species: &str, x: f32, z: f32) -> crate::world_caches::PropSite {
+        crate::world_caches::PropSite {
+            species: species.into(),
+            pos: Vec3::new(x, rolling(x, z).height, z),
+            yaw: 0.0,
+        }
+    }
+
+    #[test]
+    fn landmarks_get_their_hollow_on_the_navmesh_sized_by_distance() {
+        let f = areas();
+        let s = Vec3::ZERO;
+        let props = [
+            prop("no_such_prop", 1200.0, 0.0),
+            // Inside the safe radius: nothing.
+            prop("airliner_crashed", 100.0, 0.0),
+            prop("airliner_crashed", 700.0, 300.0),
+            prop("airliner_crashed", 2600.0, -400.0),
+            prop("train_derailed", -1500.0, 200.0),
+            // Beside an existing area: nothing.
+            prop("airliner_crashed", -400.0, -1800.0),
+        ];
+        let near = spawn_area(
+            f,
+            s,
+            AreaKind::Nest,
+            Vec3::new(-400.0, 0.0, -1790.0),
+            1,
+            Vec::new(),
+            1.0,
+        );
+        let a1 = place_at_landmarks(f, 9, s, &props, std::slice::from_ref(&near), rolling);
+        let a2 = place_at_landmarks(f, 9, s, &props, std::slice::from_ref(&near), rolling);
+        assert_eq!(a1, a2, "pure");
+        assert_eq!(a1.len(), 3, "{a1:#?}");
+        let (n1, n2, p) = (&a1[0], &a1[1], &a1[2]);
+        assert_eq!(
+            (n1.kind, n2.kind, p.kind),
+            (AreaKind::Nest, AreaKind::Nest, AreaKind::Patrol)
+        );
+        // A nest stands its offset from its airliner, on the ground.
+        let off = f.landmarks.sites[0].offset_m;
+        for (n, at) in [(n1, &props[2]), (n2, &props[3])] {
+            let d = flat_dist(n.pos, at.pos);
+            assert!((d - off).abs() <= f.landmarks.snap_m + 0.5, "{d}");
+            assert!((n.pos.y - rolling(n.pos.x, n.pos.z).height).abs() < 0.5);
+        }
+        // Farther out is a higher tier with more drones.
+        assert!(n2.tier > n1.tier);
+        assert!(n2.tuning.count.1 > n1.tuning.count.1);
+        // The landmark's share of the tier's count.
+        let base = f.count(AreaKind::Nest, n1.tier);
+        assert!(n1.tuning.count.1 >= base.1);
+        // A patrol circles its train, every point on the mesh.
+        assert!(p.tuning.patrol.len() >= 3);
+        for q in &p.tuning.patrol {
+            let r = flat_dist(*q, props[4].pos);
+            assert!(
+                (r - f.landmarks.patrol_radius_m).abs() <= f.landmarks.snap_m + 0.5,
+                "{r}"
+            );
+        }
+    }
+
+    #[test]
+    fn no_landmark_stands_in_water_or_off_the_mesh() {
+        let f = areas();
+        let wet = |_x: f32, _z: f32| Ground {
+            height: 0.0,
+            hills: false,
+            wet: true,
+        };
+        let props = [
+            prop("airliner_crashed", 1000.0, 0.0),
+            prop("train_derailed", -1000.0, 0.0),
+        ];
+        assert!(place_at_landmarks(f, 3, Vec3::ZERO, &props, &[], wet).is_empty());
+        // A cliff face everywhere: too steep to walk.
+        let cliff = |x: f32, _z: f32| Ground {
+            height: 3.0 * x,
+            hills: true,
+            wet: false,
+        };
+        assert!(place_at_landmarks(f, 3, Vec3::ZERO, &props, &[], cliff).is_empty());
     }
 }

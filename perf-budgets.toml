@@ -50,6 +50,10 @@ cargo_overhead_pct = 10.0
 # boosted vehicle: 10.5 ms raw on an M1 Pro (median of three). The budget is
 # the frame budget, 16.7 ms.
 bench_fleet30_p99_ms = 16.7
+# 30 bots fighting on the Scrapyard Brawl's yard (FATE-62): p99 step time, ms,
+# from `fate-sim-run --scenario bench.brawl30 --ticks 1800`, the median of five
+# runs, on the reference runner. The budget is the frame budget, 60 a second.
+bench_brawl30_p99_ms = 16.7
 # Loading every part with its models, and assembling the 25-body primitive
 # pickup (FATE-22): medians of 21, from
 # `cargo run --release -p fate-game --example fleet_cost -- --assembly-out`.
