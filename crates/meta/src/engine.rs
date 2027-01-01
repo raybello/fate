@@ -694,7 +694,7 @@ impl Engine {
             .vehicles
             .get(&class)
             .map_or(BTreeMap::new(), |c| c.stock.iter().copied().collect());
-        for (slot, key) in &kit.fitted {
+        for (slot, key) in kit.fitted.iter().chain(&kit.weapons) {
             fit.insert(MountSlot::of(slot), ArchetypeId::of(key));
         }
         let worn: BTreeSet<MountSlot> = kit.fitted.iter().map(|f| MountSlot::of(&f.0)).collect();
@@ -760,7 +760,79 @@ impl Engine {
             },
         );
         store(db, tx.req, acc, 0, "sign_in", Outcome::Unit);
+        // Born armed: a later sign-in never arms it again.
+        if !kit.weapons.is_empty() {
+            store(db, Self::arm_req(acc), acc, 0, "arm_starter", Outcome::Unit);
+        }
         Ok(acc)
+    }
+
+    /// The request id of an account's one-time arming of its starter
+    /// vehicle ([`Engine::arm_starter`]).
+    pub fn arm_req(acc: AccountId) -> RequestId {
+        internal_req(11, acc)
+    }
+
+    /// Fits the starter kit's weapons to the account's starter vehicle if it
+    /// still has no weapon, once per account: an account made before the
+    /// starter came armed gets them on its next sign-in. Accounts made since
+    /// were armed at birth. Slots already taken are skipped. Returns whether
+    /// it fitted any.
+    pub fn arm_starter(&self, db: &mut dyn Db, acc: AccountId) -> R<bool> {
+        let req = Self::arm_req(acc);
+        let rules = self.rules();
+        let kit = &rules.file.starter;
+        if kit.weapons.is_empty() || db.request(req).is_some() || db.account(acc).is_none() {
+            return Ok(false);
+        }
+        let class = VehicleClass::of(&kit.vehicle_class);
+        let starter = db.vehicles_of(acc).into_iter().find(|(_, v)| {
+            !v.loaner
+                && v.class == class
+                && db
+                    .item(v.frame_item)
+                    .is_some_and(|f| f.source == ItemSource::Starter)
+        });
+        let mut tx = Self::tx(db, req, acc, None, "arm_starter");
+        let mut armed = false;
+        if let Some((vid, _)) = starter {
+            let on = db.items_on(vid);
+            // The data's weapons are `weapon.` parts; the mounts they sit
+            // on (the pickup's stock bed mount) share their slot kind.
+            let is_weapon = |a: &ArchetypeId| {
+                self.catalog
+                    .archetypes
+                    .get(a)
+                    .is_some_and(|d| d.kind == ItemKind::Weapon || d.key.starts_with("weapon."))
+            };
+            if !on.iter().any(|(_, r)| is_weapon(&r.archetype)) {
+                for (slot, key) in &kit.weapons {
+                    let slot = MountSlot::of(slot);
+                    if on
+                        .iter()
+                        .any(|(_, r)| r.equipped.is_some_and(|e| e.1 == slot))
+                    {
+                        continue;
+                    }
+                    let id = self.create_item(
+                        db,
+                        &mut tx,
+                        acc,
+                        ArchetypeId::of(key),
+                        Rarity::Common,
+                        vec![],
+                        None,
+                        ItemSource::Starter,
+                    );
+                    let mut row = db.item(id).expect("just made");
+                    row.equipped = Some((vid, slot));
+                    db.put_item(id, row);
+                    armed = true;
+                }
+            }
+        }
+        store(db, req, acc, 0, "arm_starter", Outcome::Unit);
+        Ok(armed)
     }
 
     /// The account view.

@@ -6,7 +6,7 @@
     it with [`fate-render`](render.md). How to run them:
     [Running web and native](../guides/running-web-and-native.md).
 
-**Role:** thin shells: `client-web` is a wasm-bindgen cdylib for the browser and `client-native` a desktop binary. Both link every client-side crate.
+**Role:** thin shells: `client-web` is a wasm-bindgen cdylib for the browser and `client-native` a desktop binary. Both link every client-side crate, and the shared game client, `fate-client` (`crates/client`), holds what they have in common: the demo scene, its HUD, screens and persistence (FATE-157).
 
 **Depends on:** see the [dependency rules](overview.md#dependency-rules).
 
@@ -15,8 +15,10 @@
       `tools/devserve` Rust binary. The lead's brief allowed either, and the
       Python one adds no dependencies. It serves `dist/web`, the directory CI
       already used, rather than `web/dist`.
-    - The demo scene code lives once, in `crates/client-web/src/demo.rs`, and
-      `client-native` compiles the same file with `#[path]`.
+    - The demo scene code lives once, in the `fate-client` crate
+      (`crates/client/src/demo.rs`), which both clients depend on. Until
+      FATE-157 it sat in `client-web` and `client-native` compiled it with
+      `#[path]`.
     - The scenarios and the physics glue moved from `fate-tools` to `fate-game`
       (`fate_game::scenarios`, `fate_game::physics`), because clients may not
       depend on `fate-tools`. `fate-tools` re-exports both, and the golden
@@ -31,7 +33,7 @@ flowchart LR
     rs["scenarios::run_scripted<br/>inputs every tick"]
     ph["physics::track<br/>SimBody + BodyShapes<br/>+ Transform + PrevTransform"]
   end
-  subgraph demo["client-web/src/demo.rs (both clients)"]
+  subgraph demo["fate-client: demo.rs (both clients)"]
     vis["BodyShapes → MeshData::from_shape<br/>→ upload_mesh, materials"]
     fr["Demo::frame(dt):<br/>run_frame, interp(prev, cur, alpha),<br/>camera, overlay"]
   end
@@ -41,12 +43,13 @@ flowchart LR
 ```
 
 `demo.rs` owns the scene's spine: the `Demo` state, stepping it and putting the frame together. The rest
-of `Demo` is in files next to it (FATE-157), compiled into both clients the same way. A test
-(`crates/client-web/tests/demo_size.rs`) caps `demo.rs` at 1,300 lines so new code lands in these files:
+of `Demo` is in files next to it in `crates/client/src` (FATE-157). A test
+(`crates/client/tests/demo_size.rs`) caps `demo.rs` at 700 lines so new code lands in these files:
 
 ```mermaid
 flowchart TB
   d["demo.rs<br/>Demo: state, step, frame"]
+  d --> fr2["demo_frame.rs<br/>Demo::frame phases: sim, saves, props and VFX, terrain, meshes, camera, bodies, groups, overlay"]
   d --> load["demo_load.rs<br/>SceneLoad steps, constructors, terrain scenes"]
   d --> net["demo_net.rs<br/>networked session"]
   d --> cin["demo_cinema.rs<br/>cutscenes, preview"]
@@ -793,8 +796,10 @@ frame. It loads beside the start, so the wait is not seen.
     - **The lobby module's size has no budget.** CI's `wasm` job prints it; only the client's is checked.
     - **It loads with the page when `?meta=` is set**, not when **Play online** is pressed: a player with a
       store is signed in by the time they press it.
-    - **The browser's lobby does not reconnect by itself** when the store goes away, as before (the desktop's
-      does): the menu says why, and a reload signs the same player in again.
+    - **The browser's lobby reconnects by itself** when the store goes away, as the desktop's does: with
+      the token it kept, after 250 ms, then twice as long each time up to 10 s, one attempt at a time
+      (`crates/lobby-web`). The menu says "reconnecting" meanwhile. `scripts/web-sign-in.mjs` checks it
+      in headless Chrome through a proxy that cuts the store's sockets.
 
 ## client-native
 

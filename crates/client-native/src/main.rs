@@ -38,13 +38,12 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::Key;
 use winit::window::{Window, WindowId};
 
-#[path = "../../client-web/src/demo.rs"]
-mod demo;
 #[path = "../../client-web/src/playtest.rs"]
 mod playtest;
 
 use demo::game_ui::GameUi;
 use demo::{CameraMode, Demo, NetSession};
+use fate_client::demo;
 
 mod account;
 mod aim_capture;
@@ -90,6 +89,7 @@ const INTERNAL_DEPS: &[&str] = &[
     fate_audio::CRATE_NAME,
     fate_ui::CRATE_NAME,
     fate_replay::CRATE_NAME,
+    fate_client::CRATE_NAME,
 ];
 
 /// With `--replay`: where the viewer is and its hash check, at exit.

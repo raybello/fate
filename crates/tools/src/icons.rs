@@ -10,7 +10,7 @@
 //!
 //! docs-gen draws one contact sheet per kind into `docs/assets/icons/`
 //! (placeholder tiles for icons not delivered yet), writes the reference
-//! table, and generates `crates/client-web/src/icons.rs`, which compiles the
+//! table, and generates `crates/client/src/icons.rs`, which compiles the
 //! delivered icons into the clients. It fails `--check` when any of these is
 //! stale.
 
@@ -26,7 +26,7 @@ pub const DATA: &str = "data/icons.ron";
 /// Where contact sheets go.
 pub const SHEETS: &str = "docs/assets/icons";
 /// The generated icon table for the clients.
-pub const CLIENT_TABLE: &str = "crates/client-web/src/icons.rs";
+pub const CLIENT_TABLE: &str = "crates/client/src/icons.rs";
 
 /// One kind of icon and its imported size.
 #[derive(Clone, Debug, Deserialize)]

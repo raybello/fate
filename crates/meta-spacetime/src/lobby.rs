@@ -41,7 +41,7 @@ struct Inbox {
     /// The account, once `SignIn` has answered.
     account: Option<AccountView>,
     views_ready: bool,
-    /// The desktop lobby is trying to connect again.
+    /// The lobby is trying to connect again.
     reconnecting: bool,
     /// [`SpacetimeLobby::disconnect`] closed it: no reconnecting.
     closed: bool,
@@ -97,15 +97,14 @@ struct Retry {
 #[cfg(not(feature = "browser"))]
 type SharedOnToken = Arc<Mutex<Box<dyn FnMut(&str) + Send>>>;
 
-/// The first wait before connecting again, and the longest.
-#[cfg(not(feature = "browser"))]
-const RETRY_FIRST: std::time::Duration = std::time::Duration::from_millis(250);
-#[cfg(not(feature = "browser"))]
-const RETRY_MOST: std::time::Duration = std::time::Duration::from_secs(10);
+/// The first wait before connecting again, and the longest: the desktop's
+/// lobby and the browser's (`fate-lobby-web`) back off the same way.
+pub const RETRY_FIRST: std::time::Duration = std::time::Duration::from_millis(250);
+/// See [`RETRY_FIRST`].
+pub const RETRY_MOST: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// The wait after `delay`: doubled, up to [`RETRY_MOST`].
-#[cfg(not(feature = "browser"))]
-fn next_delay(delay: std::time::Duration) -> std::time::Duration {
+pub fn next_delay(delay: std::time::Duration) -> std::time::Duration {
     (delay * 2).min(RETRY_MOST)
 }
 
@@ -352,6 +351,26 @@ impl SpacetimeLobby {
         let _ = self.conn.disconnect();
     }
 
+    /// Why the connection is gone, if the store went away or refused it.
+    /// `None` while it is up, and after [`Self::disconnect`], which is not a
+    /// loss to recover from.
+    pub fn lost(&self) -> Option<String> {
+        let inbox = self.inbox.lock().expect("lock");
+        inbox.lost.clone().filter(|_| !inbox.closed)
+    }
+
+    /// The browser's lobby is trying to connect again (`fate-lobby-web`
+    /// does it, since only the page can wait for a socket): the status
+    /// says so, with `failed` as the latest reason if an attempt failed.
+    #[cfg(feature = "browser")]
+    pub fn mark_reconnecting(&self, failed: Option<String>) {
+        let mut inbox = self.inbox.lock().expect("lock");
+        inbox.reconnecting = true;
+        if let Some(why) = failed {
+            inbox.lost = Some(why);
+        }
+    }
+
     /// The token to keep for next time, once the server has given it.
     pub fn token(&self) -> Option<String> {
         self.inbox.lock().expect("lock").token.clone()
@@ -360,11 +379,6 @@ impl SpacetimeLobby {
     /// The signed-in account, once `SignIn` has answered.
     pub fn account(&self) -> Option<AccountView> {
         self.inbox.lock().expect("lock").account.clone()
-    }
-
-    /// Why the connection failed, if it has.
-    pub fn lost(&self) -> Option<String> {
-        self.inbox.lock().expect("lock").lost.clone()
     }
 
     /// The display name the views hold, once they are in.
