@@ -224,6 +224,10 @@ pub struct Demo {
     model_waiting: std::collections::BTreeSet<Entity>,
     /// The impact-frame pass events trigger (FATE-49).
     impact_fx: fate_render::vfx::impact::ImpactFrame,
+    /// Interactive Photo Mode (free camera, focal length & f-stop sliders, hide HUD).
+    pub photo: fate_render::PhotoMode,
+    /// Last rendered camera pose (used to seed Photo Mode on entry).
+    pub last_camera: Camera,
     /// Real seconds of the frame being built.
     frame_dt: f32,
     /// Tracer effects (FATE-49), one per tracer round in flight, reused,
@@ -572,8 +576,16 @@ impl Demo {
                     let ndc = c.truncate() / c.w;
                     self.impact_fx
                         .trigger([ndc.x * 0.5 + 0.5, ndc.y * 0.5 + 0.5], None);
+                    r.trigger_ca_spike(0.012, 0.35);
                 }
             }
+            let in_spark = self
+                .app
+                .world
+                .get_resource::<fate_game::spark::SparkState>()
+                .and_then(|s| s.flying.as_ref())
+                .is_some();
+            r.post_mut().ca.wreck_boost = if in_spark { 0.008 } else { 0.0 };
             self.impact_fx.update(self.frame_dt);
             f.impact_frame(&self.impact_fx);
         }
