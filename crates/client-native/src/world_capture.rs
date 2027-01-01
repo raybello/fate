@@ -39,14 +39,14 @@ const GIF_H: u32 = 270;
 
 /// A view: where the pickup waits (on the road, facing `heading`), the point
 /// the camera orbits, from which flat direction and how far and high.
-struct View {
-    name: String,
-    car: Vec3,
-    heading: Vec2,
-    target: Vec3,
-    from: Vec2,
-    distance: f32,
-    pitch: f32,
+pub(crate) struct View {
+    pub(crate) name: String,
+    pub(crate) car: Vec3,
+    pub(crate) heading: Vec2,
+    pub(crate) target: Vec3,
+    pub(crate) from: Vec2,
+    pub(crate) distance: f32,
+    pub(crate) pitch: f32,
 }
 
 fn world(v: Vec3) -> WorldPos {
@@ -69,7 +69,13 @@ fn place_car(d: &mut Demo, at: Vec3, heading: Vec2) -> Result<()> {
 }
 
 /// Holds the pickup at `at` for `frames` frames while the ground loads.
-fn settle(r: &mut Renderer, d: &mut Demo, at: Vec3, heading: Vec2, frames: u32) -> Result<()> {
+pub(crate) fn settle(
+    r: &mut Renderer,
+    d: &mut Demo,
+    at: Vec3,
+    heading: Vec2,
+    frames: u32,
+) -> Result<()> {
     for k in 0..frames {
         if k < frames / 2 {
             place_car(d, at, heading)?;
@@ -82,7 +88,7 @@ fn settle(r: &mut Renderer, d: &mut Demo, at: Vec3, heading: Vec2, frames: u32) 
     Ok(())
 }
 
-fn aim(d: &mut Demo, v: &View) {
+pub(crate) fn aim(d: &mut Demo, v: &View) {
     let origin = *d.app.world.resource::<WorldOrigin>();
     d.focus = None;
     d.mode = CameraMode::Orbit;
@@ -127,7 +133,7 @@ fn shrink(img: &fate_render::Image) -> Vec<u8> {
 }
 
 /// The road's point nearest `p` and the road's direction there.
-fn on_road(g: &Generator, p: Vec2) -> Option<(Vec3, Vec2)> {
+pub(crate) fn on_road(g: &Generator, p: Vec2) -> Option<(Vec3, Vec2)> {
     let net = g.roads()?;
     let mut best: Option<(f32, Vec3, Vec2)> = None;
     for road in &net.roads {
