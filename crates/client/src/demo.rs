@@ -87,6 +87,8 @@ pub mod solo_meta;
 pub mod stats;
 #[path = "terrain_view.rs"]
 pub mod terrain_view;
+#[path = "trail_view.rs"]
+pub mod trail_view;
 #[path = "vfx_view.rs"]
 pub mod vfx_view;
 #[path = "weather_view.rs"]
@@ -190,6 +192,8 @@ pub struct Demo {
     /// The open world's ambient life (FATE-128): dust, leaves, birds and
     /// night glow, the client's alone.
     pub ambient: ambient_view::AmbientView,
+    /// Dust and mud behind the wheels (FATE-128 motion), the client's alone.
+    pub trails: trail_view::TrailView,
     /// The open world's weather (FATE-160): dust storms, rain and wet
     /// ground, the client's alone.
     pub weather: weather_view::WeatherView,

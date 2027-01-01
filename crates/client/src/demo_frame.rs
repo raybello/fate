@@ -150,6 +150,7 @@ impl Demo {
             self.look.frame(r, &self.app, eye, dt);
             self.ambient.dust_scale = self.look.dust;
             self.ambient.frame(r, &self.app, eye, dt);
+            self.trails.frame(r, &self.app, eye, dt as f32);
             let _p = fate_core::prof::span("ground decals and weather");
             self.decals.frame(r, &self.app, eye);
             self.weather

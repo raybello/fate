@@ -38,6 +38,7 @@ pub mod post;
 pub mod press;
 pub mod text;
 pub mod textures;
+pub mod trails;
 pub mod vfx;
 pub mod weather;
 pub mod wind;

@@ -1,8 +1,8 @@
 # The world in motion (FATE-128)
 
 The open world moves: trees and grass in the wind, grass and bushes bending
-under vehicles, and (in the next slice) dust, mud and tyre tracks behind
-them. All
+under vehicles, and dust and mud thrown up behind them (tyre tracks follow
+with the weather's ground decals). All
 of it is cosmetic. Nothing here reaches the simulation, so no golden replay
 moves, and two clients may see a gust at different moments.
 
@@ -123,7 +123,8 @@ fate-client-native --wind-capture docs/assets/img/world
 writes the GIFs and stills above, headless in `world.sandbox` at the High
 preset: the plains roadside with the most trees, in no wind, the breeze and
 the gale, and the grass beside it. It then drives the pickup through the
-grass for the press GIF and stills below and writes `press-gpu.json`.
+grass for the press GIF and stills below and writes `press-gpu.json`, then
+the dust and mud drives (`trail-*.gif`, `trail-gpu.json`).
 
 ## Vehicles in the grass
 
@@ -199,3 +200,66 @@ interleaved pairs):
 
 The tuning is a Rust constant, like the wind's, so the web build gains no
 RON parse; the shader loop and the CPU walk are all it adds to the wasm.
+
+## Wheel trails
+
+| Dust behind the pickup in the grass | The same drive on wet ground |
+| --- | --- |
+| ![](../assets/img/world/trail-dust.gif) | ![](../assets/img/world/trail-mud.gif) |
+
+**Per wheel.** Every frame the client (`trail_view.rs`) looks at each wheel
+on the ground within `reach_m` of the camera: its ground speed (from where
+it was last frame), its slip ($|\kappa| + |\tan\alpha|$, at most 2) and the
+surface its tyre reports. On dirt (which covers grass), sand and rock it
+sheds dust at
+
+$$\text{rate} = (v - v_\min)\ \text{per\_mps}\ (1 + \text{slip\_boost}\cdot\text{slip})$$
+
+particles a second, in bursts every `burst_s`. A puff starts at the contact
+patch, goes up at `lift_mps`, back against the wheel's motion and along the
+wind, grows from its birth size to its death size and
+fades; sizes scale from a third at a standstill to full at
+`full_speed_mps`. The colour is the surface's: brown on dirt, pale on sand,
+a faint grey on rock. Asphalt raises none.
+
+**Wet ground.** On mud, and on all soft ground once the weather state's
+soak passes a half (`TrailView::wet`, set from the weather state in a later slice; the
+capture sets it to 1), the wheels throw dark clods up and back instead,
+which fall under gravity.
+
+**Budget.** The total across every wheel is capped at `max_per_s` times the
+preset's VFX density (so Low makes 40 %); over it, all wheels thin out
+together. The particles live in the renderer's existing alpha pool (2,048
+to 16,384 by preset, 4,096 on WebGL2). Trails run in the open world.
+
+The ambient dust (`data/ambient.ron`) now drifts along the same wind as the
+trees.
+
+**Tyre tracks** on soft ground (a fading ring buffer of decals) come in a
+later slice, drawn through the weather work's instanced ground-decal pass
+(PR 343).
+
+### Parameters (`TrailParams::BUILTIN`, `crates/render/src/trails.rs`)
+
+| Field | Value | Meaning |
+| --- | --- | --- |
+| `reach_m` | 120 | Only wheels this close to the camera leave trails |
+| `burst_s` | 0.05 | Seconds between bursts |
+| `max_per_s` | 360 | Most particles a second in all (times the preset's VFX density) |
+| `full_speed_mps` | 18 | Puffs reach full size at this speed |
+| `dust.min_speed_mps`, `per_mps`, `slip_boost` | 2.5, 2.2, 2.5 | The rate above |
+| `dust.size_m`, `life_s` | 0.7 → 3.2 m, 1.4–3.0 s | Puff size at birth and death, lifetime |
+| `dust.rise`, `drag`, `lift_mps`, `behind`, `wind` | −0.08, 0.9, 0.8, 0.18, 0.5 | Motion: rise, drag, start up, back, with the wind |
+| `dust.dirt`, `sand`, `rock` | RGBA | Colour and opacity per surface |
+| `mud.min_speed_mps`, `per_mps`, `slip_boost` | 1.5, 6.0, 4.0 | The rate on wet ground |
+| `mud.size_m`, `life_s`, `lift_mps`, `behind`, `color` | 0.16 → 0.10 m, 0.5–0.9 s, 2.8, 0.35 | Clods |
+
+### Cost
+
+The CPU side is a walk over the vehicles' wheels and a few bursts a frame.
+The profilers' reference scenes have no vehicle moving on open-world dirt,
+so trails cost nothing there. At their worst, the pickup at full throttle
+through the grass (`--wind-capture`, High, 1280 × 720, Metal, trails on
+and off in alternating one-second blocks, each measured once its particles
+have built up): GPU p50 **8.47 ms on, 8.46 ms off**, with about 240 live
+dust particles.

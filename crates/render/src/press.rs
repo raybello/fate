@@ -59,6 +59,8 @@ pub struct PressParams {
 pub struct MotionParams {
     /// Foliage pressed by vehicles.
     pub press: PressParams,
+    /// Dust and mud behind wheels.
+    pub trails: crate::trails::TrailParams,
 }
 
 impl MotionParams {
@@ -74,6 +76,7 @@ impl MotionParams {
             push: 0.8,
             max_height_m: 2.5,
         },
+        trails: crate::trails::TrailParams::BUILTIN,
     };
 
     /// The compiled-in table, [`Self::BUILTIN`].
