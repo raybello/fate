@@ -107,7 +107,7 @@ side. Nine rows of seats and eleven piles of luggage are strewn around it.
 
 ![An orbit of the airliner at dusk](../assets/img/fate-128/landmarks/landmark-airliner_crashed.gif)
 
-*`fate-client-native --landmark-capture <dir>`: `world.sandbox` (seed 26), Medium, 11:30, 22:30 and an orbit at 19:36.*
+*`fate-client-native --landmark-capture <dir>`: `world.sandbox` (seed 26), Medium, clear weather, 11:30, 22:30 and an orbit at 19:36.*
 
 | Part | Species | At (u, v) | Turn | Sunk | Collider (half extents) |
 | --- | --- | --- | --- | --- | --- |
@@ -299,7 +299,7 @@ and three sections of torn-up track.
 
 ## Models
 
-The wrecks and the locomotive are the vehicle pack's models (Leafia dev, CC-BY-4.0, credited beside each), stripped, rolled and rusted by `tools/blender/rust_shell.py`, which also makes every material dielectric; the rolled tanker and boxcar are the upright models rolled by the same script. Every other part went through the asset pipeline: a Codex concept, TRELLIS.2, Blender (`optimize_glb.py`, then `tools/blender/split_yard.py` to fit, name and add a `COL_` box), and `fate-tools mesh-opt` LOD chains. Each has its `<id>.prompt.md`, preview and credit row in `assets/props/<id>/`. None has a moving part. Size is length × depth × height, base at y = 0.
+The wrecks and the locomotive are the vehicle pack's models (Leafia dev, CC-BY-4.0, credited beside each), stripped, rolled and rusted by `tools/blender/rust_shell.py`, which also makes every material dielectric; the rolled tanker and boxcar are the upright models rolled by the same script. Every other part went through the asset pipeline: a Codex concept, TRELLIS.2, Blender (`optimize_glb.py`, then `tools/blender/split_yard.py` to fit, name and add a `COL_` box), and `fate-tools mesh-opt` LOD chains and its material step (the metal-roughness texture baked into the factors and the dark base colours lifted; see [Assets and Blender](../guides/assets-and-blender.md#materials-metal-and-roughness-the-material-step)). The rust shells and the rolled cars have no metal-roughness texture, so the step leaves them as the script set them. Each has its `<id>.prompt.md`, preview and credit row in `assets/props/<id>/`. None has a moving part. Size is length × depth × height, base at y = 0.
 
 | Preview | Species | What | Size | Triangles (LOD 0) |
 | --- | --- | --- | --- | --- |
