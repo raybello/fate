@@ -117,6 +117,100 @@ With the 18 structures at their far version and every other model at its
 LOD3, the total is 54,730. The optimised files still import into Blender 5.3 with the same meshes,
 empties, triangles and UV layers.
 
+## Materials: metal and roughness (the material step)
+
+The game's lit shader reads a material's base colour texture and its
+scalar `metallicFactor` and `roughnessFactor`. It does not sample the
+metal-roughness or normal textures. The Codex + TRELLIS.2 pipeline writes
+its models with both factors left at glTF's default of 1 and the real values
+in a packed texture (blue: metal, green: roughness, red: occlusion). So in
+the game every such model was **fully metallic**: its diffuse light,
+`albedo × (1 − metal)`, was zero. Rocks, rust, wood, the landmark parts and
+the stray items rendered near black, while the Blender preview, which
+samples the texture, looked right.
+
+`fate-tools mesh-opt` now ends with the material step
+(`crates/tools/src/material_bake.rs`). Each material that has a
+metal-roughness texture gets:
+
+$$
+\text{roughness} = f_r \cdot \overline{G}, \qquad
+\text{metallic} = \min\left(f_m \cdot \overline{B},\ m_{max}\right)
+$$
+
+- $\overline{G}$ and $\overline{B}$ are the texture's mean green and blue (0 to 1).
+- $f_r$ and $f_m$ are the factors the file had (1 when absent).
+- $m_{max}$ is `mesh_opt.max_texture_metallic` in `data/asset_budgets.ron` (0.15): TRELLIS.2 paints metal onto rust, stone and wood.
+
+Then the **albedo lift**: the TRELLIS.2 base colours are about half as bright
+as the stone, rust and wood they show (a mean luminance of about 0.08 in
+linear light, where grey rock is about 0.2). A base colour image whose mean
+luminance $\bar{L}$ (linear light) is under `min_base_albedo` (0.18) is
+scaled in linear light by
+
+$$
+k = \min\left(\frac{0.18}{\bar{L}},\ k_{max}\right), \qquad k_{max} = \texttt{max\_albedo\_lift} = 2.5
+$$
+
+each channel clamped to 1, and re-encoded as JPEG quality 85, as the pipeline
+writes them. An image that several materials share is lifted once. Every
+other buffer view (geometry, LOD lists, the other textures) keeps its bytes;
+the binary chunk is repacked around the new image.
+
+`extras.fate_material` records the version, both means and the lift, so a
+second run changes nothing. Materials without that texture (the vehicle pack's, which
+set their own factors) are left alone, as are textures, meshes, nodes,
+`COL_*` and `ANCHOR_*`. `asset-check` fails on a material with a
+metal-roughness texture that has not been through the step.
+
+**Worked example:** `rock_boulder` had no factors, so it was read as metallic
+1. Its texture's mean blue is 0.47 and mean green 0.88, so it bakes to
+metallic $\min(0.47, 0.15) = 0.15$ and roughness 0.88. Its base colour's
+mean luminance was under $0.18 / 2.5 = 0.072$, so it got the full lift of 2.5.
+
+On 31 December 2026 the step changed 72 models: every TRELLIS.2 prop, two
+enemies and the crane. 34 materials had a texture mean metal over 0.15 and
+were capped. The lift raised 73 of the 79 TRELLIS.2 base colours, 34 of them by
+the full 2.5. The models grew from 173.1 to 176.7 MB (+2.1 %) from the
+re-encoded images. On 1 January 2027 it ran over the 16 landmark models from
+slice 2 (gas station, overpass, water tower, radio mast, plane crash and the
+ruins), which had gone in before the step.
+
+Each sheet shows noon and dusk. The top row is before the step, the middle row with the metal and roughness bake, the bottom row with the albedo lift as well. The
+pickup (vehicle pack, no metal-roughness texture) is the control and does
+not change. From `fate-client-native --dressing-capture <dir> --dressing-materials before|after|lift`.
+
+![A cliff face and a rock slab](../assets/img/world/fate-128-materials-cliff.jpg)
+
+![A boulder](../assets/img/world/fate-128-materials-boulder.jpg)
+
+![A stray drum](../assets/img/world/fate-128-materials-strays.jpg)
+
+![The roadside wreck](../assets/img/world/fate-128-materials-wreck.jpg)
+
+![The pickup, unchanged](../assets/img/world/fate-128-materials-pickup.jpg)
+
+Frame time, native release, headless 1280 × 720, mean of 60 frames including
+the readback. Only uniforms change, so frame time should not move. The
+boulder's first frames include loading.
+
+| View | Time | Before (ms) | Metal bake (ms) | With lift (ms) |
+| --- | --- | --- | --- | --- |
+| boulder | noon | 40.36 | 40.19 | 34.19 |
+| boulder | dusk | 16.01 | 18.94 | 14.32 |
+| cliff | noon | 26.81 | 19.78 | 17.92 |
+| cliff | dusk | 17.50 | 15.12 | 15.60 |
+| strays | noon | 21.19 | 18.25 | 17.20 |
+| strays | dusk | 16.49 | 15.21 | 14.29 |
+| wreck | noon | 21.93 | 16.18 | 16.46 |
+| wreck | dusk | 24.48 | 14.82 | 16.16 |
+| pickup | noon | 15.69 | 17.52 | 20.03 |
+| pickup | dusk | 15.46 | 13.65 | 14.66 |
+
+Still open:
+
+- The engine draws no normal maps.
+
 ## Processing another vehicle
 
 1. Find the mesh in `assets/source/inventory.md` (the previews are numbered

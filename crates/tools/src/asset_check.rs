@@ -449,6 +449,15 @@ fn review(
         ta += pair("acmr", 0) * pair("triangles", 0);
         aa += pair("acmr", 1) * pair("triangles", 1);
     }
+    for m in 0..doc["materials"].as_array().map_or(0, Vec::len) {
+        if crate::material_bake::needs_bake(&doc, m) && !crate::material_bake::baked(&doc, m) {
+            let name = doc["materials"][m]["name"].as_str().unwrap_or("?");
+            r.findings.push(format!(
+                "material {name} has a metal-roughness texture the engine does not read and has not been baked into its factors (version {}): run fate-tools mesh-opt",
+                crate::material_bake::VERSION
+            ));
+        }
+    }
     r.lods = crate::mesh_opt::lod_stats(&doc, steps.len());
     r.acmr = (
         ta / (r.triangles.0.max(1) as f64),

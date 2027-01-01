@@ -236,6 +236,10 @@ struct Args {
     /// fallen trees, rock clusters) before and after instead of the look.
     #[arg(long)]
     dressing_cover: bool,
+    /// With `--dressing-capture`: the import flow's material step, the same
+    /// in-world models at noon and dusk, labelled (`before`, `after`).
+    #[arg(long, value_name = "LABEL")]
+    dressing_materials: Option<String>,
     /// Capture each of the open world's landmarks by day and night and an
     /// orbit of each headless into this folder, then exit (FATE-128).
     #[arg(long, value_name = "DIR")]
@@ -1760,6 +1764,9 @@ fn main() -> Result<()> {
         return decals_capture::run(dir, args.frames.unwrap_or(60));
     }
     if let Some(dir) = &args.dressing_capture {
+        if let Some(label) = &args.dressing_materials {
+            return dressing_capture::run_materials(dir, label);
+        }
         return dressing_capture::run(dir, args.dressing_strays, args.dressing_cover);
     }
     if let Some(dir) = &args.landmark_capture {
