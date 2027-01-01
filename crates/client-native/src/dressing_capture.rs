@@ -234,3 +234,68 @@ pub fn run(out: &Path, strays: bool, cover: bool) -> Result<()> {
     print!("{report}");
     Ok(())
 }
+
+/// `--dressing-materials <label>` (FATE-128, the material step of the import
+/// flow): the same views of in-world models from the TRELLIS.2 pipeline (a
+/// boulder, a cliff face, stray items, the roadside wreck) and of the
+/// vehicle pack's pickup (whose materials the step leaves alone), at noon
+/// and dusk, as `materials-<view>-<time>-<label>.png`, with each shot's mean
+/// frame time in `materials-frames-<label>.txt`. Run once on the models
+/// before `fate-tools mesh-opt` bakes them and once after, with the same
+/// binary (models load from disk at run time).
+pub fn run_materials(out: &Path, label: &str) -> Result<()> {
+    std::fs::create_dir_all(out).with_context(|| format!("create {}", out.display()))?;
+    let mut cfg = RenderConfig::new(1280, 720);
+    cfg.vsync = false;
+    let mut r = pollster::block_on(Renderer::headless(cfg))?;
+    let mut d = Demo::with_mode(&mut r, "world.sandbox", 1, true).map_err(anyhow::Error::msg)?;
+    d.show_overlay = false;
+    for _ in 0..60 {
+        d.app
+            .world
+            .insert_resource(LiveInput(InputFrame::default()));
+        let _ = d.frame(&mut r, fate_core::DT_F64, "");
+    }
+    let g = d.app.world.resource::<Foliage>().generator.clone();
+    let mut views: Vec<View> = [
+        cover_view(&g, "boulder", "rock_boulder"),
+        cover_view(&g, "cliff", "rock_cliff_a"),
+        stray_view(&g, "strays", &["stray_drum", "stray_tyres"], None),
+        stray_view(&g, "wreck", &["wreck_roadside"], None),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if let Some(v) = road_view(&g, "pickup", Biome::Plains) {
+        // Close on the pickup itself.
+        views.push(View {
+            target: v.car + Vec3::Y * 1.0,
+            distance: 7.0,
+            pitch: 0.2,
+            ..v
+        });
+    }
+    let mut report = String::from("view time ms\n");
+    for v in &views {
+        for (when, hour) in [("noon", "12.0"), ("dusk", "17.3")] {
+            d.set_time(TimeOption::parse(hour).context("an hour")?);
+            settle(&mut r, &mut d, v.car, v.heading, 240)?;
+            aim(&mut d, v);
+            let t = Instant::now();
+            for _ in 0..TIMED {
+                let f = d.frame(&mut r, fate_core::DT_F64, "");
+                let _ = r.capture(f);
+            }
+            let ms = t.elapsed().as_secs_f64() * 1000.0 / f64::from(TIMED);
+            let f = d.frame(&mut r, fate_core::DT_F64, "");
+            let img = r.capture(f);
+            let path = out.join(format!("materials-{}-{when}-{label}.png", v.name));
+            crate::save_png(&path, &img)?;
+            println!("wrote {}", path.display());
+            let _ = writeln!(report, "{} {when} {ms:.2}", v.name);
+        }
+    }
+    std::fs::write(out.join(format!("materials-frames-{label}.txt")), &report)?;
+    print!("{report}");
+    Ok(())
+}
