@@ -9,9 +9,11 @@ use std::sync::Arc;
 
 use fate_core::{Mat4, Quat, Vec3, WorldOrigin};
 use fate_game::foliage::Foliage;
+use fate_render::lod::Dither;
 use fate_render::{Frame, GraphicsTable, InstanceGroupId, Renderer, StaticInstance};
 use fate_world::foliage::{FoliageCell, FoliageKind, FoliageParams, cell_of, scatter_cell};
 
+use super::impostor_view::{Impostor, Impostors};
 use super::showcase::UploadedModel;
 
 /// Most cells kept scattered.
@@ -25,9 +27,30 @@ struct CellDraw {
     origin: fate_core::IVec3,
     removed: usize,
     density: u32,
-    items: Vec<(u16, Mat4, [f32; 3], Vec3)>,
+    items: Vec<Item>,
     /// Retained GPU instance group for zero-copy interior cell submission.
     gpu_group: Option<InstanceGroupId>,
+}
+
+/// A standing instance: its species, transform (local), tint, place (world
+/// metres) and, for its impostor card, its yaw and scale.
+struct Item {
+    species: u16,
+    m: Mat4,
+    tint: [f32; 3],
+    p: Vec3,
+    yaw: f32,
+    scale: f32,
+}
+
+/// A far tree's card this frame.
+struct Card {
+    impostor: Arc<Impostor>,
+    pos: Vec3,
+    yaw: f32,
+    scale: f32,
+    tint: [f32; 3],
+    dither: Dither,
 }
 
 /// New cells scattered per frame at most, nearest first: a cell of 19
@@ -41,12 +64,17 @@ pub struct FoliageView {
     /// Cells ready to draw, rebuilt only when the origin shifts or a dig
     /// removes something in them.
     cells: BTreeMap<FoliageCell, CellDraw>,
-    /// This frame's boundary-cell draws: per species, transforms and tints.
-    batch: Vec<Vec<(Mat4, [f32; 3])>>,
+    /// Each tree species' impostor card (FATE-128 noon perf).
+    impostors: Impostors,
+    /// This frame's boundary-cell draws: per species, transforms, tints and dithers.
+    batch: Vec<Vec<(Mat4, [f32; 3], Dither)>>,
     /// This frame's interior-cell retained GPU instance groups.
     active_groups: Vec<InstanceGroupId>,
     /// Presentation-only scatter density multiplier (1 = normal, 5 = stress scene).
     pub density_scale: u32,
+    /// This frame's far trees as cards, and the camera they face.
+    cards: Vec<Card>,
+    eye: Vec3,
     /// Reusable cell sort scratch buffer.
     order: Vec<(f32, FoliageCell)>,
     /// Instances drawn last frame (for the stats).
@@ -59,9 +87,12 @@ impl Default for FoliageView {
         Self {
             models: (0..n).map(|_| None).collect(),
             cells: BTreeMap::new(),
+            impostors: Impostors::new(n),
             batch: vec![Vec::new(); n],
             active_groups: Vec::new(),
             density_scale: 1,
+            cards: Vec::new(),
+            eye: Vec3::ZERO,
             order: Vec::new(),
             drawn: 0,
         }
@@ -102,8 +133,23 @@ impl FoliageView {
                 }
             }
         }
-        let preset = GraphicsTable::builtin().preset(r.preset());
+        let table = GraphicsTable::builtin();
+        let preset = table.preset(r.preset());
         let far = preset.foliage_distance_m;
+        // Trees past `impostor_m` draw as their cards, dithered across
+        // `structure_fade` of it like a structure's far switch.
+        let imp_m = preset.impostor_m;
+        let imp_from = imp_m * (1.0 - table.structure_fade * 0.5);
+        let cards: Vec<Option<Arc<Impostor>>> = params
+            .species
+            .iter()
+            .enumerate()
+            .map(|(i, s)| {
+                (imp_m > 0.0 && s.kind == FoliageKind::Tree)
+                    .then(|| self.impostors.get(r, i, &s.model.0))
+                    .flatten()
+            })
+            .collect();
         let (bush_far, bush_keep) = (preset.bush_distance_m, preset.bush_density);
         // Roadside props (FATE-128) are drawn farther: pylons stand 18 m tall.
         let prop_far = preset.prop_distance_m.max(far);
@@ -125,6 +171,8 @@ impl FoliageView {
             v.clear();
         }
         self.active_groups.clear();
+        self.cards.clear();
+        self.eye = eye;
         self.drawn = 0;
         let density = self.density_scale.max(1);
         let half = params.cell_m * 0.5;
@@ -192,7 +240,14 @@ impl FoliageView {
                             Quat::from_rotation_y(f.yaw),
                             base_local,
                         );
-                        items.push((f.species, m, tint, p));
+                        items.push(Item {
+                            species: f.species,
+                            m,
+                            tint,
+                            p,
+                            yaw: f.yaw,
+                            scale: f.scale,
+                        });
                         // Presentation-only extra scatter copies when density_scale > 1.
                         for copy in 1..density {
                             let h_idx = i.wrapping_mul(31).wrapping_add(copy as usize * 1_000_003);
@@ -206,7 +261,14 @@ impl FoliageView {
                                 Quat::from_rotation_y(yaw),
                                 base_local + off,
                             );
-                            items.push((f.species, cm, tint, p + off));
+                            items.push(Item {
+                                species: f.species,
+                                m: cm,
+                                tint,
+                                p: p + off,
+                                yaw,
+                                scale: sc,
+                            });
                         }
                     }
                     self.cells.insert(
@@ -221,13 +283,18 @@ impl FoliageView {
                         },
                     );
                 }
-                let inside = dc + reach < bush_far.min(far);
+                let inside_lim = if imp_m > 0.0 {
+                    bush_far.min(far).min(imp_from)
+                } else {
+                    bush_far.min(far)
+                };
+                let inside = dc + reach < inside_lim;
                 if inside {
                     let c = self.cells.get_mut(&cell).expect("cell inserted");
                     if c.gpu_group.is_none() && !c.items.is_empty() {
                         let mut statics = Vec::with_capacity(c.items.len());
-                        for (species, m, tint, _) in &c.items {
-                            let si = *species as usize;
+                        for it in &c.items {
+                            let si = it.species as usize;
                             let Some(model) = &self.models[si] else {
                                 continue;
                             };
@@ -239,9 +306,9 @@ impl FoliageView {
                                 statics.push(StaticInstance {
                                     mesh,
                                     material: mat,
-                                    transform: *m,
+                                    transform: it.m,
                                     sway_m: s.sway_m,
-                                    tint: *tint,
+                                    tint: it.tint,
                                 });
                             }
                         }
@@ -255,18 +322,42 @@ impl FoliageView {
                     }
                 } else {
                     let c = &self.cells[&cell];
-                    for (species, m, tint, p) in &c.items {
-                        let d2 = (p.x - at.x).powi(2) + (p.z - at.z).powi(2);
+                    for it in &c.items {
+                        let si = it.species as usize;
+                        let mut dither = Dither::Solid;
+                        let d = ((it.p.x - at.x).powi(2) + (it.p.z - at.z).powi(2)).sqrt();
                         // Beyond the plants' distance only props are drawn.
-                        let lim = match params.species[*species as usize].kind {
+                        let lim = match params.species[si].kind {
                             FoliageKind::Bush => bush_far,
                             FoliageKind::Prop => prop_far,
                             _ => far,
                         };
-                        if d2 > lim * lim {
+                        if d > lim {
                             continue;
                         }
-                        self.batch[*species as usize].push((*m, *tint));
+                        if let Some(imp) = &cards[si] {
+                            let t = super::impostor_view::switch(d, imp_m, table.structure_fade);
+                            if t > 0.0 {
+                                self.cards.push(Card {
+                                    impostor: imp.clone(),
+                                    pos: it.m.w_axis.truncate(),
+                                    yaw: it.yaw,
+                                    scale: it.scale,
+                                    tint: it.tint,
+                                    dither: if t < 1.0 {
+                                        Dither::In(t)
+                                    } else {
+                                        Dither::Solid
+                                    },
+                                });
+                                self.drawn += 1;
+                                if t >= 1.0 {
+                                    continue;
+                                }
+                                dither = Dither::Out(t);
+                            }
+                        }
+                        self.batch[si].push((it.m, it.tint, dither));
                         self.drawn += 1;
                     }
                 }
@@ -288,11 +379,15 @@ impl FoliageView {
             let Some(draws) = model.draws.get(&s.model.1) else {
                 continue;
             };
-            for (t, tint) in transforms {
+            for (t, tint, dither) in transforms {
                 for (mesh, mat) in draws {
-                    f.draw_foliage(*mesh, *mat, *t, s.sway_m, *tint);
+                    f.draw_foliage_dithered(*mesh, *mat, *t, s.sway_m, *tint, *dither);
                 }
             }
+        }
+        for c in &self.cards {
+            c.impostor
+                .draw(f, c.pos, c.yaw, c.scale, self.eye, c.tint, c.dither);
         }
     }
 }
@@ -300,6 +395,9 @@ impl FoliageView {
 /// Grass cells built per frame at most (each about 300 generator samples,
 /// 2 to 3 ms).
 const GRASS_CELLS_PER_FRAME: usize = 1;
+
+/// Tufts smaller than this many pixels on screen are skipped.
+const GRASS_MIN_PX: f32 = 3.0;
 
 /// The open world's grass (FATE-128), the client's alone: tufts of crossed
 /// blades near the camera, on grass ground and off the roads, thinned and
@@ -398,6 +496,8 @@ impl GrassView {
         let at = origin.to_world(eye);
         let at = at.chunk.as_vec3() * fate_core::CHUNK_SIZE + at.local;
         let cell = |v: f32| (v / gp.cell_m).floor() as i64;
+        // Pixels per metre at 1 m for the default 60 degree view.
+        let px_per_m = r.size().1 as f32 / (2.0 * 30f32.to_radians().tan());
         let mut built = 0;
         for cz in cell(at.z - far)..=cell(at.z + far) {
             for cx in cell(at.x - far)..=cell(at.x + far) {
@@ -419,8 +519,14 @@ impl GrassView {
                         continue;
                     }
                     // Fade out over the last 30 % by shrinking.
-                    let fade = 1.0 - fate_world::noise::smoothstep(far * 0.7, far, d2.sqrt());
+                    let d = d2.sqrt();
+                    let fade = 1.0 - fate_world::noise::smoothstep(far * 0.7, far, d);
                     let h = t.height * fade;
+                    // A tuft shrunk under `GRASS_MIN_PX` on screen is not drawn
+                    // (FATE-128 noon perf).
+                    if h * px_per_m < GRASS_MIN_PX * d.max(1.0) {
+                        continue;
+                    }
                     let local = origin.to_local(fate_core::WorldPos::new(
                         fate_world::voxel::I64Vec3::ZERO,
                         t.pos,
