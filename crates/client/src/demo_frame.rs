@@ -64,9 +64,9 @@ impl Demo {
         // the same sun. Until the first time sync the lighting stays put.
         let hour = if let Some(net) = &self.net {
             let now_us = ((clock_ms() - net.start_ms) * 1000.0).max(0.0) as u64;
-            net.play
-                .server_tick(now_us)
-                .map(fate_render::day_night::Clock::server_hour)
+            let tick = net.play.server_tick(now_us);
+            self.weather_clock = tick.map(|t| t * fate_core::DT_F64);
+            tick.map(fate_render::day_night::Clock::server_hour)
         } else {
             self.lighting_clock.as_mut().map(|clock| clock.advance(dt))
         };
@@ -151,6 +151,12 @@ impl Demo {
             self.ambient.dust_scale = self.look.dust;
             self.ambient.frame(r, &self.app, eye, dt);
             self.trails.frame(r, &self.app, eye, dt as f32);
+            let _p = fate_core::prof::span("ground decals and weather");
+            self.decals.frame(r, &self.app, eye);
+            self.weather
+                .frame(r, &self.app, eye, dt, self.weather_clock);
+        } else {
+            r.weather = fate_render::WeatherLook::default();
         }
         drop(p);
     }

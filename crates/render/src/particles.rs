@@ -43,6 +43,9 @@ pub enum ParticleShape {
     Soft,
     /// A streak stretched along the velocity.
     Spark,
+    /// A thin line along the velocity (FATE-160: rain, blown grit): `size`
+    /// wide, and as long as 0.06 s of its motion plus its width.
+    Streak,
 }
 
 /// Which way particles reach the GPU.
@@ -123,7 +126,7 @@ pub(crate) struct ParticleRaw {
     pub color1: [f32; 4],
     /// size at birth, size at death, gravity, drag.
     pub size_phys: [f32; 4],
-    /// shape (0 soft, 1 spark), start rotation, spin, 1 when CPU-fed.
+    /// shape (0 soft, 1 spark, 2 streak), start rotation, spin, 1 when CPU-fed.
     pub misc: [f32; 4],
 }
 
@@ -184,6 +187,7 @@ pub(crate) fn spawn(b: &ParticleBurst, now: f32) -> impl Iterator<Item = Particl
                 match b.shape {
                     ParticleShape::Soft => 0.0,
                     ParticleShape::Spark => 1.0,
+                    ParticleShape::Streak => 2.0,
                 },
                 rng.next() * std::f32::consts::TAU,
                 spin,
