@@ -368,6 +368,7 @@ pub struct Frame {
     vfx: Vec<vfx::VfxDrawCmd>,
     impact: Option<vfx::impact::ImpactFrame>,
     ui: Option<(Vec<egui::ClippedPrimitive>, f32)>,
+    ui_reuse: Option<f32>,
     /// Draws queued now are see-through ([`Self::see_through`]).
     cut_scope: bool,
     /// The see-through circles: centre px (x, y), radius px, strength.
@@ -392,6 +393,7 @@ impl Frame {
             vfx: Vec::new(),
             impact: None,
             ui: None,
+            ui_reuse: None,
             cut_scope: false,
             cuts: [[0.0; 4]; 2],
         }
@@ -591,6 +593,13 @@ impl Frame {
     /// Apply the matching texture delta with [`Renderer::update_ui_textures`].
     pub fn ui(&mut self, primitives: Vec<egui::ClippedPrimitive>, pixels_per_point: f32) {
         self.ui = Some((primitives, pixels_per_point));
+        self.ui_reuse = None;
+    }
+
+    /// Reuses the UI meshes already uploaded to the GPU from the previous frame.
+    pub fn ui_reuse(&mut self, pixels_per_point: f32) {
+        self.ui = None;
+        self.ui_reuse = Some(pixels_per_point);
     }
 
     /// Runs the impact-frame pass this frame if `f` is mid-sequence.

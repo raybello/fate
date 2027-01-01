@@ -214,6 +214,8 @@ pub struct RoadsideLayout {
     clear: BTreeMap<FoliageCell, Vec<(Vec2, f32)>>,
     /// How many props of each species, for stats and tests.
     pub counts: BTreeMap<u16, usize>,
+    /// The landmarks ([`crate::landmarks`]), in kind order.
+    pub landmarks: Vec<crate::landmarks::LandmarkSite>,
 }
 
 impl RoadsideLayout {
@@ -336,8 +338,9 @@ impl<'a> Walk<'a> {
     }
 }
 
-struct Builder<'a> {
-    g: &'a Generator,
+/// Places props into a layout (and [`crate::landmarks`]).
+pub(crate) struct Builder<'a> {
+    pub(crate) g: &'a Generator,
     fp: &'a FoliageParams,
     out: RoadsideLayout,
     sea: f32,
@@ -353,7 +356,7 @@ impl Builder<'_> {
     }
 
     /// Dry, above the sea, not on the road surface or in a river.
-    fn dry(&self, x: f32, z: f32) -> bool {
+    pub(crate) fn dry(&self, x: f32, z: f32) -> bool {
         let c = self.g.column(x, z);
         c.height >= self.sea + 0.5 && c.water.is_none() && c.river < 0.2
     }
@@ -366,7 +369,7 @@ impl Builder<'_> {
 
     /// Places species `id` at `(x, z)` on the ground (or at `h`), turned by
     /// `yaw`. Returns whether it was placed.
-    fn put(&mut self, id: &str, x: f32, z: f32, h: Option<f32>, yaw: f32) -> bool {
+    pub(crate) fn put(&mut self, id: &str, x: f32, z: f32, h: Option<f32>, yaw: f32) -> bool {
         let Some(si) = self.species(id) else {
             return false;
         };
@@ -403,7 +406,7 @@ impl Builder<'_> {
     }
 
     /// Keeps a circle clear of trees and rocks.
-    fn clear(&mut self, c: Vec2, r: f32) {
+    pub(crate) fn clear(&mut self, c: Vec2, r: f32) {
         let (a, b) = (
             cell_of(self.fp, c.x - r, c.y - r),
             cell_of(self.fp, c.x + r, c.y + r),
@@ -417,7 +420,7 @@ impl Builder<'_> {
 
     /// Off the asphalt of every road (props beside one road must not stand
     /// on another).
-    fn off_roads(&self, net: &RoadNetwork, p: Vec2, margin: f32) -> bool {
+    pub(crate) fn off_roads(&self, net: &RoadNetwork, p: Vec2, margin: f32) -> bool {
         let half = net.params.width_m * 0.5 + net.params.shoulder_m;
         net.nearest(p).is_none_or(|h| h.dist > half + margin)
             && self.g.route_clearance(p) > 4.0 + margin
@@ -478,6 +481,9 @@ pub fn build(g: &Generator, p: &RoadsideParams, fp: &FoliageParams) -> RoadsideL
         fences(&mut b, net, &walk, &p.fences, &mut r);
     }
     outposts(&mut b, net, p);
+    // Landmarks last, so no roadside prop's draws move with them.
+    b.out.landmarks =
+        crate::landmarks::place(&mut b, net, crate::landmarks::LandmarkParams::builtin());
     b.out
 }
 
@@ -486,8 +492,11 @@ pub fn build(g: &Generator, p: &RoadsideParams, fp: &FoliageParams) -> RoadsideL
 fn power(b: &mut Builder, net: &RoadNetwork, p: &RoadsideParams) {
     let pp = &p.power;
     let g = b.g;
+    // The settlement's world position (a `WorldPos` keeps only the offset
+    // within its chunk in `local`).
     let settle = g.settlement();
-    let settle = Vec2::new(settle.local.x, settle.local.z);
+    let settle = settle.chunk.as_vec3() * fate_core::CHUNK_SIZE + settle.local;
+    let settle = Vec2::new(settle.x, settle.z);
     let town_r = g.params().town.radius_m;
     let pad_r = g.params().settlement.pad_radius_m;
     // The trunk: along the straight mission road, on its left, from the

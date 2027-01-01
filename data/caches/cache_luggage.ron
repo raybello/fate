@@ -1,0 +1,12 @@
+// A suitcase (FATE-128 world loot, part 2): strewn round a crash site, where
+// `caches.props` in data/world_areas.ron puts it. One charge. Drawn as its
+// piece until a model lands.
+(
+    version: 1,
+    id: "cache.luggage",
+    mesh: "assets/props/cache_luggage/cache_luggage.glb#cache_luggage",
+    salvage: Some((table: "salvage.luggage", charges: 1)),
+    pieces: [
+        (name: "case", half: (0.38, 0.13, 0.26), offset: (0.0, 0.13, 0.0), mass: 15.0, break_impulse: None, colour: (0.42, 0.26, 0.16)),
+    ],
+)
