@@ -152,6 +152,11 @@ pub struct CueMarker {
     pub confirm: bool,
     /// Glyph size, px at 1080p.
     pub size_px: f32,
+    /// Opacity, 0..1.
+    pub alpha: f32,
+    /// One of a group: its text gives way to the texts of single targets and
+    /// of nearer ones, stacking up to this many lines above its place.
+    pub stack_rows: Option<u8>,
 }
 
 /// A floating hit number.
@@ -376,18 +381,115 @@ pub fn draw(ctx: &egui::Context, s: &HudState, t: &Theme, icons: Icons<'_>) {
     toasts(&p, t, s, screen);
 }
 
+/// Where a cue marker's text goes.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+enum CueText {
+    /// Its own place.
+    Own,
+    /// One line, this many lines above its own place.
+    Up(u8),
+    /// No room: the glyph alone.
+    Hidden,
+}
+
+/// The order cue markers claim room for their text: single targets first,
+/// then the nearest of a group.
+fn cue_order(all: &[CueMarker]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..all.len()).collect();
+    order.sort_by(|a, b| {
+        let key = |i: &usize| (all[*i].stack_rows.is_some(), all[*i].dist_m);
+        let (a, b) = (key(a), key(b));
+        a.0.cmp(&b.0).then(a.1.total_cmp(&b.1))
+    });
+    order
+}
+
+/// Finds room for one marker's text among `taken` and claims it. `own` are
+/// the rects of its text in place, `line` its text as one line in the place
+/// of its label, and `row` a line's height.
+fn place_cue_text(
+    taken: &mut Vec<Rect>,
+    own: &[Rect],
+    line: Option<Rect>,
+    row: f32,
+    stack_rows: Option<u8>,
+) -> CueText {
+    let free = |taken: &[Rect], r: &Rect| !taken.iter().any(|x| x.intersects(*r));
+    // A single target always shows its text.
+    if stack_rows.is_none() || own.iter().all(|r| free(taken, r)) {
+        taken.extend_from_slice(own);
+        return CueText::Own;
+    }
+    if let Some(line) = line {
+        for k in 1..=stack_rows.unwrap_or(0) {
+            let r = line.translate(vec2(0.0, -row * f32::from(k)));
+            if free(taken, &r) {
+                taken.push(r);
+                return CueText::Up(k);
+            }
+        }
+    }
+    CueText::Hidden
+}
+
 /// The objective cue markers (FATE-158): on screen, a diamond over the
 /// target with its name and distance; off screen, an arrow at the edge
-/// pointing to it with the distance.
+/// pointing to it with the distance. Texts of a group do not overlap.
 fn cue_markers(p: &Painter, t: &Theme, s: &HudState, screen: Rect) {
-    for m in &s.cue_markers {
+    let order = cue_order(&s.cue_markers);
+    let mut taken = Vec::new();
+    let mut placed = vec![CueText::Own; s.cue_markers.len()];
+    // A text's room, with a gap to the next one along the line.
+    let size = |text: &str| {
+        p.layout_no_wrap(text.to_owned(), t.small(), Color32::WHITE)
+            .size()
+            + vec2(t.px(8.0), 0.0)
+    };
+    let row = size("0").y + t.px(1.0);
+    // Where things are: the glyph's centre and half size, and the anchors
+    // of the label and the distance.
+    let spots = |m: &CueMarker| {
         let c = pos2(
             screen.left() + m.at.0 * screen.width(),
             screen.top() + m.at.1 * screen.height(),
         );
-        let col = if m.confirm { t.good } else { t.cyan };
         let r = t.px(m.size_px) * 0.5;
-        let dist = format!("{:.0} m", m.dist_m);
+        let (label, dist) = match m.off_screen {
+            None => (
+                pos2(c.x, c.y - r - t.px(14.0)),
+                pos2(c.x, c.y + r * 2.2 + t.px(10.0)),
+            ),
+            Some(a) => (c, c - vec2(a.cos(), a.sin()) * r * 1.9),
+        };
+        (c, r, label, dist)
+    };
+    let metres = |m: &CueMarker| format!("{:.0} m", m.dist_m);
+    let one_line = |m: &CueMarker| format!("{} {}", m.label, metres(m));
+    for i in &order {
+        let m = &s.cue_markers[*i];
+        let (_, _, label, dist) = spots(m);
+        let far = Rect::from_center_size(dist, size(&metres(m)));
+        placed[*i] = if m.off_screen.is_some() {
+            place_cue_text(&mut taken, &[far], None, row, m.stack_rows)
+        } else {
+            place_cue_text(
+                &mut taken,
+                &[Rect::from_center_size(label, size(&m.label)), far],
+                Some(Rect::from_center_size(label, size(&one_line(m)))),
+                row,
+                m.stack_rows,
+            )
+        };
+    }
+    // The nearest on top.
+    for i in order.iter().rev() {
+        let m = &s.cue_markers[*i];
+        let (c, r, label, dist) = spots(m);
+        let col = Theme::fade(if m.confirm { t.good } else { t.cyan }, m.alpha);
+        let white = Theme::fade(t.text, m.alpha);
+        let write = |at: Pos2, text: String, colour: Color32| {
+            t.text(p, at, Align2::CENTER_CENTER, text, t.small(), colour);
+        };
         match m.off_screen {
             None => {
                 // A diamond with a drop line to the target.
@@ -399,7 +501,7 @@ fn cue_markers(p: &Painter, t: &Theme, s: &HudState, screen: Rect) {
                 ];
                 p.add(egui::Shape::convex_polygon(
                     pts.clone(),
-                    Theme::fade(t.panel, 0.6),
+                    Theme::fade(t.panel, 0.6 * m.alpha),
                     Stroke::NONE,
                 ));
                 p.add(egui::Shape::closed_line(pts, Stroke::new(t.px(2.0), col)));
@@ -408,22 +510,16 @@ fn cue_markers(p: &Painter, t: &Theme, s: &HudState, screen: Rect) {
                     [pos2(c.x, c.y + r), pos2(c.x, c.y + r * 2.2)],
                     Stroke::new(t.px(1.5), Theme::fade(col, 0.7)),
                 );
-                t.text(
-                    p,
-                    pos2(c.x, c.y - r - t.px(14.0)),
-                    Align2::CENTER_CENTER,
-                    &m.label,
-                    t.small(),
-                    col,
-                );
-                t.text(
-                    p,
-                    pos2(c.x, c.y + r * 2.2 + t.px(10.0)),
-                    Align2::CENTER_CENTER,
-                    dist,
-                    t.small(),
-                    t.text,
-                );
+                match placed[*i] {
+                    CueText::Own => {
+                        write(label, m.label.clone(), col);
+                        write(dist, metres(m), white);
+                    }
+                    CueText::Up(k) => {
+                        write(label - vec2(0.0, row * f32::from(k)), one_line(m), col);
+                    }
+                    CueText::Hidden => {}
+                }
             }
             Some(a) => {
                 // An arrow pointing off the edge, with the distance inside.
@@ -432,14 +528,9 @@ fn cue_markers(p: &Painter, t: &Theme, s: &HudState, screen: Rect) {
                 let tip = c + d * r * 1.4;
                 let pts = vec![tip, c - d * r * 0.6 + n * r, c - d * r * 0.6 - n * r];
                 p.add(egui::Shape::convex_polygon(pts, col, Stroke::NONE));
-                t.text(
-                    p,
-                    c - d * r * 1.9,
-                    Align2::CENTER_CENTER,
-                    dist,
-                    t.small(),
-                    t.text,
-                );
+                if placed[*i] == CueText::Own {
+                    write(dist, metres(m), white);
+                }
             }
         }
     }
@@ -1636,6 +1727,8 @@ pub fn demo_state(t: f32) -> HudState {
                 dist_m: 42.0,
                 confirm: false,
                 size_px: 16.0,
+                alpha: 1.0,
+                stack_rows: None,
             },
             CueMarker {
                 at: (0.97, 0.55),
@@ -1644,6 +1737,8 @@ pub fn demo_state(t: f32) -> HudState {
                 dist_m: 180.0,
                 confirm: false,
                 size_px: 20.0,
+                alpha: 1.0,
+                stack_rows: None,
             },
         ],
     }
@@ -1652,6 +1747,65 @@ pub fn demo_state(t: f32) -> HudState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_groups_texts_do_not_overlap() {
+        let at = |x: f32, y: f32, w: f32| Rect::from_center_size(pos2(x, y), vec2(w, 14.0));
+        let mut taken = Vec::new();
+        // Four of a group in one spot, two lines allowed: one in place, two
+        // stacked, one without text.
+        let got: Vec<CueText> = (0..4)
+            .map(|i| {
+                let x = 500.0 + i as f32 * 4.0;
+                place_cue_text(
+                    &mut taken,
+                    &[at(x, 300.0, 40.0), at(x, 340.0, 34.0)],
+                    Some(at(x, 300.0, 80.0)),
+                    15.0,
+                    Some(2),
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            [
+                CueText::Own,
+                CueText::Up(1),
+                CueText::Up(2),
+                CueText::Hidden
+            ]
+        );
+        for (i, a) in taken.iter().enumerate() {
+            assert!(taken[i + 1..].iter().all(|b| !a.intersects(*b)));
+        }
+        // One further along has room; a single target always shows.
+        let far = [at(700.0, 300.0, 40.0)];
+        assert_eq!(
+            place_cue_text(&mut taken, &far, None, 15.0, Some(2)),
+            CueText::Own
+        );
+        let single = [at(500.0, 300.0, 40.0)];
+        assert_eq!(
+            place_cue_text(&mut taken, &single, None, 15.0, None),
+            CueText::Own
+        );
+    }
+
+    #[test]
+    fn single_targets_then_the_nearest_claim_room_first() {
+        let m = |dist_m, stack_rows| CueMarker {
+            at: (0.5, 0.5),
+            off_screen: None,
+            label: "Enemy".into(),
+            dist_m,
+            confirm: false,
+            size_px: 16.0,
+            alpha: 1.0,
+            stack_rows,
+        };
+        let all = [m(90.0, Some(2)), m(30.0, Some(2)), m(120.0, None)];
+        assert_eq!(cue_order(&all), [2, 1, 0]);
+    }
 
     fn run(state: &HudState) -> usize {
         let ctx = egui::Context::default();

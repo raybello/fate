@@ -410,6 +410,15 @@ pub struct Renderer {
     water_instances: Stream,
     /// Ground decal instances (FATE-161).
     ground_decal_instances: Stream,
+    /// Reusable staging buffer for batched per-frame uniform and instance uploads.
+    frame_staging: Stream,
+    staging_cpu: Vec<u8>,
+    /// Reusable per-frame instance scratch buffers (avoids heap churn).
+    dent_scratch: Vec<[f32; 4]>,
+    inst_scratch: Vec<crate::InstanceRaw>,
+    tinst_scratch: Vec<crate::TerrainInstanceRaw>,
+    trinst_scratch: Vec<crate::TreadInstanceRaw>,
+    winst_scratch: Vec<crate::TerrainInstanceRaw>,
     rects: Stream,
     particle_bufs: [Stream; 2],
     pools: [ParticlePool; 2],
@@ -752,6 +761,13 @@ impl Renderer {
             terrain_instances: Stream::new(&device, "terrain instances", vertex),
             water_instances: Stream::new(&device, "water instances", vertex),
             ground_decal_instances: Stream::new(&device, "ground decal instances", vertex),
+            frame_staging: Stream::new(&device, "frame staging", wgpu::BufferUsages::COPY_SRC),
+            staging_cpu: Vec::new(),
+            dent_scratch: Vec::new(),
+            inst_scratch: Vec::new(),
+            tinst_scratch: Vec::new(),
+            trinst_scratch: Vec::new(),
+            winst_scratch: Vec::new(),
             rects: Stream::new(&device, "overlay", vertex),
             particle_bufs: [
                 Stream::new(&device, "particles additive", vertex),

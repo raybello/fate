@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use fate_game::activity::{self, ActivityDef};
 use fate_game::brawl::BrawlRun;
-use fate_meta::conformance::{FixtureRoller, catalog};
+use fate_meta::content::Content;
 use fate_meta::*;
 use fate_meta_memory::{ManualClock, MemoryConfig, MemoryStore, TestVerifier};
 use fate_server_activity::lifecycle::EndReason;
@@ -60,10 +60,18 @@ fn twelve_bots_play_a_match_and_the_store_takes_the_report() {
     let mut v = TestVerifier::default();
     v.register(SERVER, ServerRole::Activity, 0xa62);
     let v = Arc::new(v);
+    // The real content and loot tables, so the drops are the yard's own.
+    let rules = MetaRules::load(&MetaRules::repo_data_dir()).expect("rules");
+    let content = Content::load(&MetaRules::repo_data_dir(), &rules).expect("content");
+    let table = content
+        .loot
+        .table("activity.scrapyard_brawl")
+        .expect("the brawl's loot table");
+    let drops = table.file.drops.clone();
     let store = MemoryStore::new(MemoryConfig {
-        rules: Arc::new(MetaRules::load(&MetaRules::repo_data_dir()).expect("rules")),
-        catalog: Arc::new(catalog()),
-        roller: Arc::new(FixtureRoller),
+        rules: Arc::new(rules),
+        catalog: Arc::new(content.catalog),
+        roller: Arc::new(content.loot),
         verifier: v.clone(),
         clock: Arc::new(ManualClock::new(1_798_372_800_000)),
         seed: 62,
@@ -170,6 +178,27 @@ fn twelve_bots_play_a_match_and_the_store_takes_the_report() {
     let auth = v.sign(SERVER, &signing::report_match_result(&sent));
     let receipts = block_on(store.report_match_result(&auth, sent.clone())).expect("taken");
     assert_eq!(receipts.len(), PLAYERS);
+
+    // Everybody gets the yard's drops: one, and one more for each per_drop
+    // of contribution, at most max. The parts are Scrap-Born; a material
+    // drawn twice comes as one line.
+    let scrap_born = Some(OriginId::of("origin.scrap_born"));
+    for r in &receipts {
+        let line = sent
+            .players
+            .iter()
+            .find(|p| p.account == r.account)
+            .expect("a line");
+        let n = drops.count(line.contribution) as usize;
+        let got = r.items.len() + r.materials.len();
+        assert!((1..=n).contains(&got), "{n} drops: {r:?}");
+        if r.materials.is_empty() {
+            assert_eq!(r.items.len(), n, "{r:?}");
+        }
+        for item in &r.items {
+            assert_eq!(item.origin, scrap_born, "{item:?}");
+        }
+    }
 
     // Whoever's own vehicle was wrecked finds it wrecked in their garage.
     let mut lost = 0;

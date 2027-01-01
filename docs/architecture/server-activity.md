@@ -141,7 +141,8 @@ score, connected), and the rules add team scores, kills and deaths, roles,
 the quota, the wave clock, the kill feed and their own fields. `NetLink`
 sends the record reliably when it changes ([Net protocol: Activity
 state](net-protocol.md#activity-state-protocol-4)). `WreckRules` fills team
-scores, kills, deaths and the last six wrecks.
+scores, kills, deaths and the last six wrecks. `BrawlRules` adds the hold
+zone's clock ([Scrapyard Brawl](../design/activities/scrapyard-brawl.md#what-the-hud-gets)).
 
 ### Dropping and coming back
 

@@ -8,9 +8,11 @@ nav:
   - Physics and vehicles: physics-and-vehicles.md
   - World: world.md
   - World generation: world-generation.md
+  - World landmarks: world-landmarks.md
   - Multiplayer: multiplayer.md
   - Loot sandbox: loot-sandbox.md
   - Loot tables and tiers: loot.md
+  - World loot: world-loot.md
   - Crafting: crafting.md
   - Progression: progression.md
   - Economy safety: economy-safety.md
