@@ -119,5 +119,5 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     // Clouds over everything in the sky.
     let cl = clouds(dir);
     c = c * (1.0 - cl.a) + cl.rgb;
-    return vec4<f32>(c, 1.0);
+    return vec4<f32>(c, 65000.0);
 }

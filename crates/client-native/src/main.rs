@@ -1295,6 +1295,24 @@ impl ApplicationHandler for Client {
                 if down && (name.eq_ignore_ascii_case("l") || name.eq_ignore_ascii_case("k")) {
                     r.demo.load_cargo(name.eq_ignore_ascii_case("k"));
                 }
+                if down && name == "F8" {
+                    r.demo.toggle_photo_mode();
+                }
+                if down && r.demo.photo.active && name.eq_ignore_ascii_case("h") {
+                    r.demo.photo.hide_hud = !r.demo.photo.hide_hud;
+                }
+                if r.demo.photo.active && down {
+                    let step = 0.08;
+                    match name.to_ascii_lowercase().as_str() {
+                        "w" => r.demo.photo.move_local(1.0, 0.0, 0.0, step),
+                        "s" => r.demo.photo.move_local(-1.0, 0.0, 0.0, step),
+                        "d" => r.demo.photo.move_local(0.0, 1.0, 0.0, step),
+                        "a" => r.demo.photo.move_local(0.0, -1.0, 0.0, step),
+                        "e" => r.demo.photo.move_local(0.0, 0.0, 1.0, step),
+                        "q" => r.demo.photo.move_local(0.0, 0.0, -1.0, step),
+                        _ => {}
+                    }
+                }
                 if down
                     && name.eq_ignore_ascii_case("p")
                     && let Some(s) = r.demo.showcase.as_mut()
@@ -1342,11 +1360,14 @@ impl ApplicationHandler for Client {
                     r.ui.pointer_moved(position.x as f32, position.y as f32);
                     if r.dragging && !r.ui.menu.is_open() {
                         if let Some(p) = r.drag {
-                            r.demo.mode = CameraMode::Orbit;
-                            r.demo.orbit.rotate(
-                                -(position.x - p.x) as f32 * 0.005,
-                                (position.y - p.y) as f32 * 0.005,
-                            );
+                            let dx = -(position.x - p.x) as f32 * 0.005;
+                            let dy = (position.y - p.y) as f32 * 0.005;
+                            if r.demo.photo.active {
+                                r.demo.photo.rotate(dx, -dy);
+                            } else {
+                                r.demo.mode = CameraMode::Orbit;
+                                r.demo.orbit.rotate(dx, dy);
+                            }
                         }
                         r.drag = Some(position);
                     }
