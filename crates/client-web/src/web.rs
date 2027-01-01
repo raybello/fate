@@ -58,13 +58,27 @@ struct Loop {
     locked: bool,
     /// Smoothed main-thread time of our frame callback, ms.
     cpu_ms: f64,
-    /// Per frame, newest last: formatted `interval/cpu` ms pairs, at most
+    /// Per frame, newest last: `(interval_ms, cpu_ms, triangles)` tuples, at most
     /// `FRAME_LOG` frames (FATE-37: the frame-interval chart of the VFX prewarm).
-    frame_log: std::collections::VecDeque<String>,
+    frame_log: std::collections::VecDeque<(f32, f32, u64, f32, u32)>,
     /// Reusable buffer for joining `frame_log` into `data-frame-log`.
     frame_log_buf: String,
     /// Frames drawn.
     frames: u64,
+    /// Cached `window.performance` handle (avoids per-frame JS lookups).
+    perf: Option<web_sys::Performance>,
+    /// Cached `window.__fateFrameMs` JS array (avoids per-frame Reflect lookups).
+    frame_ms_arr: Option<js_sys::Array>,
+    /// Cached DOM attribute states so we never poll or rewrite unchanged values.
+    last_audio: Option<bool>,
+    last_inventory_g: Option<u64>,
+    first_frame_logged: bool,
+    vfx_warm_logged: bool,
+    detail_logged: bool,
+    scene_logged: bool,
+    models_logged: bool,
+    /// Smoothed per-phase main-thread times, ms: `[demo, ui, render, detail, glue]`.
+    phase_ms: [f64; 5],
     /// Sound (FATE-39).
     audio: crate::web_audio::WebAudio,
     /// The save store (IndexedDB): while it opens the scene does not step,
@@ -244,6 +258,16 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
         frame_log: std::collections::VecDeque::new(),
         frame_log_buf: String::new(),
         frames: 0,
+        perf: window.performance(),
+        frame_ms_arr: None,
+        last_audio: None,
+        last_inventory_g: None,
+        first_frame_logged: false,
+        vfx_warm_logged: false,
+        detail_logged: false,
+        scene_logged: false,
+        models_logged: false,
+        phase_ms: [0.0; 5],
         audio,
         save: SaveState::Ready,
         save_wait_from: 0.0,
@@ -545,14 +569,10 @@ fn run_frames(
 /// Frames kept in `data-frame-log`.
 const FRAME_LOG: usize = 3600;
 
-/// Milliseconds since navigation.
-fn now_since_nav(win: &web_sys::Window) -> f64 {
-    win.performance().map_or(0.0, |p| p.now())
-}
-
 /// One frame: input, the demo, the UI, present.
 fn frame(win: &web_sys::Window, canvas: &web_sys::HtmlCanvasElement, s: &mut Loop, now_ms: f64) {
-    let t0 = win.performance().map_or(0.0, |p| p.now());
+    let perf_now = |s: &Loop| s.perf.as_ref().map_or(0.0, web_sys::Performance::now);
+    let t0 = perf_now(s);
     crate::demo::begin_frame_budget(t0);
     crate::demo::hold_streaming(s.settling > 0 || s.save == SaveState::Attaching);
     s.settling = s.settling.saturating_sub(1);
@@ -584,22 +604,21 @@ fn frame(win: &web_sys::Window, canvas: &web_sys::HtmlCanvasElement, s: &mut Loo
         .set_volumes(v.master_volume, v.effects_volume, v.music_volume);
     // For tests: whether Web Audio has started (it needs a user gesture).
     let running = s.audio.running();
-    if canvas.get_attribute("data-audio").as_deref()
-        != Some(if running { "running" } else { "waiting" })
-    {
+    if s.last_audio != Some(running) {
+        s.last_audio = Some(running);
         let _ = canvas.set_attribute("data-audio", if running { "running" } else { "waiting" });
     }
     // A store that has not opened in time: play without saves.
-    if s.save == SaveState::Pending && now_since_nav(win) - s.save_wait_from > SAVE_WAIT_MS {
+    if s.save == SaveState::Pending && perf_now(s) - s.save_wait_from > SAVE_WAIT_MS {
         s.save = SaveState::Unavailable;
         s.ui.notice(SAVES_OFF);
         let _ = canvas.set_attribute("data-save", "unavailable");
     }
     let was_paused = s.demo.paused;
-    let t = now_since_nav(win);
-    if (s.rehearsal.as_ref()).is_some_and(|(r, until)| r.done() || t > *until) {
+    let t_before_demo = perf_now(s);
+    if (s.rehearsal.as_ref()).is_some_and(|(r, until)| r.done() || t_before_demo > *until) {
         s.rehearsal = None;
-        let _ = canvas.set_attribute("data-rehearsed-ms", &format!("{t:.0}"));
+        let _ = canvas.set_attribute("data-rehearsed-ms", &format!("{t_before_demo:.0}"));
     }
     s.demo.paused = (s.demo.playing() && s.ui.menu.is_open())
         || matches!(s.save, SaveState::Pending | SaveState::Attaching)
@@ -610,7 +629,9 @@ fn frame(win: &web_sys::Window, canvas: &web_sys::HtmlCanvasElement, s: &mut Loo
         crate::demo::hold_streaming(true);
     }
     let mut f = s.demo.frame(&mut s.renderer, dt, &s.status);
+    let t_after_demo = perf_now(s);
     let req = s.ui.end(&mut s.renderer, &mut f, &mut s.demo);
+    let t_after_ui = perf_now(s);
     // The lock needs a click to take (see `mousedown`); a menu gives it back.
     if !req.capture_cursor
         && s.locked
@@ -619,6 +640,7 @@ fn frame(win: &web_sys::Window, canvas: &web_sys::HtmlCanvasElement, s: &mut Loo
         d.exit_pointer_lock();
     }
     s.renderer.end_frame(f);
+    let t_after_render = perf_now(s);
     // The queue found a match (FATE-60): the page reloads into it.
     if let Some((addr, token)) = &req.connect
         && !s.switching
@@ -676,109 +698,138 @@ fn frame(win: &web_sys::Window, canvas: &web_sys::HtmlCanvasElement, s: &mut Loo
             save_feedback(win, canvas, s, note).unwrap_or_else(|e| format!("not saved ({e:?})"));
         s.ui.feedback_saved(&place);
     }
-    // For tests and budgets: what a frame costs, independent of how often the
-    // browser schedules it (a background window runs at a few fps).
     // FATE-124: the terrain textures' detail, built a band per frame after
     // the first one; `data-terrain-detail-ms` says when it was all in.
-    // Nothing runs after `end_frame`, so detail can use headroom up to 11.5 ms
-    // (leaving > 5 ms for browser/compositor work) instead of waiting for all
-    // pre-render streaming to finish.
-    let detail_elapsed = win.performance().map_or(0.0, |p| p.now()) - t0;
-    let detail_budget = (11.5 - detail_elapsed).clamp(0.0, 2.5);
+    // Keep within the 6.0 ms ceiling so steady frames stay under 8 ms CPU.
+    let detail_elapsed = t_after_render - t0;
+    let detail_budget = (6.0 - detail_elapsed).clamp(0.0, 1.0);
     let detail_done = s
         .renderer
         .pump_terrain_detail(crate::demo::clock_ms, detail_budget);
-    let spent = win.performance().map_or(0.0, |p| p.now()) - t0;
+    let since_nav = perf_now(s);
+    let spent = since_nav - t0;
+    let phases = [
+        t_after_demo - t_before_demo,
+        t_after_ui - t_after_demo,
+        t_after_render - t_after_ui,
+        since_nav - t_after_render,
+        (t_before_demo - t0).max(0.0),
+    ];
+    for (acc, v) in s.phase_ms.iter_mut().zip(phases) {
+        *acc = if s.frames == 0 {
+            v
+        } else {
+            *acc * 0.95 + v * 0.05
+        };
+    }
     // For load and hitch reports: `data-frame-log` lists the last frames as
     // `interval/cpu/triangles` (ms, ms, both main and shadow passes),
-    // refreshed every 60 frames.
+    // refreshed every 60 frames without per-frame String allocations.
     if s.frame_log.len() == FRAME_LOG {
         s.frame_log.pop_front();
     }
     let st = s.renderer.stats();
     let tris = st.triangles + st.shadow_triangles;
     let gpu_ms = st.gpu_total_ms().unwrap_or(0.0);
-    s.frame_log.push_back(format!(
-        "{:.1}/{:.1}/{tris}/{gpu_ms:.2}/{}",
-        (dt * 1e3) as f32,
-        spent as f32,
-        st.draw_calls
-    ));
+    s.frame_log
+        .push_back(((dt * 1e3) as f32, spent as f32, tris, gpu_ms, st.draw_calls));
     s.frames += 1;
+    s.cpu_ms = if s.cpu_ms == 0.0 {
+        spent
+    } else {
+        s.cpu_ms * 0.95 + spent * 0.05
+    };
     if s.frames.is_multiple_of(60) {
+        use std::fmt::Write as _;
         s.frame_log_buf.clear();
-        for (idx, entry) in s.frame_log.iter().enumerate() {
+        for (idx, &(interval, cpu, t, gpu, draws)) in s.frame_log.iter().enumerate() {
             if idx > 0 {
                 s.frame_log_buf.push(',');
             }
-            s.frame_log_buf.push_str(entry);
+            let _ = write!(
+                s.frame_log_buf,
+                "{interval:.1}/{cpu:.1}/{t}/{gpu:.2}/{draws}"
+            );
         }
         let _ = canvas.set_attribute("data-frame-log", &s.frame_log_buf);
         // FATE-131: frames so far, so a profiler polling the log can stitch
         // a run longer than the log.
         let _ = canvas.set_attribute("data-frames", &s.frames.to_string());
         let _ = canvas.set_attribute("data-instances", &st.instances.to_string());
+        let _ = canvas.set_attribute(
+            "data-cpu-phases",
+            &format!(
+                "demo={:.2},ui={:.2},render={:.2},detail={:.2},glue={:.2}",
+                s.phase_ms[0], s.phase_ms[1], s.phase_ms[2], s.phase_ms[3], s.phase_ms[4]
+            ),
+        );
     }
-    s.cpu_ms = if s.cpu_ms == 0.0 {
-        spent
-    } else {
-        s.cpu_ms * 0.95 + spent * 0.05
-    };
-    let _ = canvas.set_attribute("data-cpu-ms", &format!("{:.2}", s.cpu_ms));
+    if s.frames == 1 || s.frames.is_multiple_of(15) {
+        let _ = canvas.set_attribute("data-cpu-ms", &format!("{:.2}", s.cpu_ms));
+        if let Some(g) = st.gpu_total_ms() {
+            let _ = canvas.set_attribute("data-gpu-ms", &format!("{g:.2}"));
+        }
+    }
     // For load-time reports (FATE-119): milliseconds since navigation when
     // the first frame was presented, and when the last vehicle model that a
     // scene asked for arrived.
-    let since_nav = win.performance().map_or(0.0, |p| p.now());
-    if !canvas.has_attribute("data-first-frame-ms") {
+    if !s.first_frame_logged {
+        s.first_frame_logged = true;
         let _ = canvas.set_attribute("data-first-frame-ms", &format!("{since_nav:.0}"));
     }
     // FATE-37: when the VFX prewarm finished, and its longest frame.
-    if let Some(t) = s.demo.vfx_warm_done_ms
-        && !canvas.has_attribute("data-vfx-warm-ms")
+    if !s.vfx_warm_logged
+        && let Some(t) = s.demo.vfx_warm_done_ms
     {
+        s.vfx_warm_logged = true;
         let _ = canvas.set_attribute("data-vfx-warm-ms", &format!("{t:.0}"));
         let _ = canvas.set_attribute(
             "data-vfx-warm-max-ms",
             &format!("{:.2}", s.demo.vfx_warm_max_ms),
         );
     }
-    if detail_done && !s.loading && !canvas.has_attribute("data-terrain-detail-ms") {
+    if detail_done && !s.loading && !s.detail_logged {
+        s.detail_logged = true;
         let _ = canvas.set_attribute("data-terrain-detail-ms", &format!("{since_nav:.0}"));
     }
     // When each frame ran and what it cost, the first 1,800 frames, for
     // load-time reports.
-    log_frame_ms(win, since_nav, spent);
+    log_frame_ms(win, &mut s.frame_ms_arr, since_nav, spent);
     // The first with the scene in it.
-    if !s.loading && !canvas.has_attribute("data-scene-ms") {
+    if !s.loading && !s.scene_logged {
+        s.scene_logged = true;
         let _ = canvas.set_attribute("data-scene-ms", &format!("{since_nav:.0}"));
     }
     if !s.loading
-        && !canvas.has_attribute("data-models-ms")
+        && !s.models_logged
         && crate::demo::assets::pending_models() + crate::demo::showcase::preparing() == 0
     {
+        s.models_logged = true;
         let _ = canvas.set_attribute("data-models-ms", &format!("{since_nav:.0}"));
     }
-    if let Some(g) = s.renderer.stats().gpu_total_ms() {
-        let _ = canvas.set_attribute("data-gpu-ms", &format!("{g:.2}"));
-    }
     // For tests and screenshots: grams held, when the scene has an inventory.
-    if let Some(g) = s.demo.inventory_grams() {
+    if let Some(g) = s.demo.inventory_grams()
+        && s.last_inventory_g != Some(g)
+    {
+        s.last_inventory_g = Some(g);
         let _ = canvas.set_attribute("data-inventory-g", &g.to_string());
     }
 }
 
 /// Appends `[ms since navigation, frame cost ms]` to `window.__fateFrameMs`,
 /// up to 1,800 frames.
-fn log_frame_ms(win: &web_sys::Window, at: f64, ms: f64) {
-    let key = JsValue::from_str("__fateFrameMs");
-    let arr = match js_sys::Reflect::get(win, &key) {
-        Ok(v) if v.is_object() => v.unchecked_into::<js_sys::Array>(),
-        _ => {
-            let a = js_sys::Array::new();
-            let _ = js_sys::Reflect::set(win, &key, &a);
-            a
+fn log_frame_ms(win: &web_sys::Window, cache: &mut Option<js_sys::Array>, at: f64, ms: f64) {
+    let arr = cache.get_or_insert_with(|| {
+        let key = JsValue::from_str("__fateFrameMs");
+        match js_sys::Reflect::get(win, &key) {
+            Ok(v) if v.is_object() => v.unchecked_into::<js_sys::Array>(),
+            _ => {
+                let a = js_sys::Array::new();
+                let _ = js_sys::Reflect::set(win, &key, &a);
+                a
+            }
         }
-    };
+    });
     if arr.length() < 1800 {
         let pair = js_sys::Array::of2(&JsValue::from_f64(at), &JsValue::from_f64(ms));
         arr.push(&pair);

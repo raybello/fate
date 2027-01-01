@@ -103,6 +103,8 @@ fn install_areas(app: &mut App, world_seed: u64, frame: fate_sim::BodyHandle) {
         &pois,
         world_areas::worldgen_ground(&g),
     );
+    // Each landmark's own loot (FATE-128, data/landmarks.ron).
+    caches.extend(world_caches::place_landmarks(f, &g));
     // The trunks, lockers and luggage on the world's props.
     caches.extend(world_caches::place_on_props(
         f,

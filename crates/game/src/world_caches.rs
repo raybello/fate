@@ -422,6 +422,56 @@ pub fn generator_props(g: &fate_world::worldgen::Generator) -> Vec<PropSite> {
         .collect()
 }
 
+/// The stream id of landmark cache ids.
+const LANDMARK_CACHE_STREAM: u64 = 0x1a4d_cac4_0128;
+
+/// The loot caches of a generated world's landmarks (FATE-128,
+/// `data/landmarks.ron`): each landmark's own caches at their spots in its
+/// frame, rolling its own table (no tier suffix: a landmark's loot is its
+/// story). A spot whose cache prefab is not one of `f`'s kinds, or on wet
+/// ground, is left out. Pure in the seed, like [`place`]; ids come from
+/// their own stream, so they never meet [`place`]'s.
+pub fn place_landmarks(f: &AreasFile, g: &fate_world::worldgen::Generator) -> Vec<CachePlacement> {
+    let lp = fate_world::landmarks::LandmarkParams::builtin();
+    let origin = fate_core::WorldOrigin::default();
+    let settle = origin.to_local(g.settlement());
+    let layout = fate_world::roadside::layout(g);
+    let mut out = Vec::new();
+    for (si, site) in layout.landmarks.iter().enumerate() {
+        let def = &lp.kinds[site.kind];
+        for (li, loot) in def.loot.iter().enumerate() {
+            let Some(kind) = f.caches.kinds.iter().position(|k| k.prefab == loot.cache) else {
+                continue;
+            };
+            let q = site.to_world(&loot.at);
+            let c = g.column(q.x, q.y);
+            if c.water.is_some() {
+                continue;
+            }
+            let pos = origin.to_local(fate_core::WorldPos::new(
+                fate_world::voxel::I64Vec3::ZERO,
+                Vec3::new(q.x, c.height, q.y),
+            ));
+            let mut r = rng::stream(
+                g.seed ^ ((si as u64) << 40 | (li as u64) << 24),
+                LANDMARK_CACHE_STREAM,
+            );
+            let (id, yaw) = (r.next_u64(), r.next_u64());
+            let d = Vec3::new(pos.x - settle.x, 0.0, pos.z - settle.z).length();
+            out.push(CachePlacement {
+                id,
+                kind,
+                table: loot.table.clone(),
+                pos,
+                yaw: uniform(yaw, 0.0, core::f32::consts::TAU),
+                seed: id,
+                tier: f.tier(d),
+            });
+        }
+    }
+    out
+}
+
 /// A cache in the world: its placement id and kind, for the looted set and
 /// the clients' moving parts.
 #[derive(Component, Clone, Debug, PartialEq)]

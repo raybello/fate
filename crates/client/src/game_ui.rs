@@ -137,6 +137,10 @@ pub struct GameUi {
     pub online: Option<super::online::Online>,
     /// The roster is open as the online vehicle picker.
     online_pick: bool,
+    /// Fingerprint of the last HUD-only egui pass; when unchanged and no
+    /// interactive screen or animation is open, egui layout/tessellation and
+    /// GPU vertex uploads are skipped.
+    hud_cache_key: Option<u64>,
 }
 
 /// The damage silhouette, its texture and the health it shows.
@@ -237,6 +241,7 @@ impl GameUi {
             dt: 0.0,
             online: None,
             online_pick: false,
+            hud_cache_key: None,
         }
     }
 
@@ -846,6 +851,53 @@ impl GameUi {
                 self.notice(&text);
             }
         }
+        let can_reuse = !self.menu.is_open()
+            && self.garage.is_none()
+            && self.roster.is_none()
+            && self.workbench.is_none()
+            && self.map.is_none()
+            && self.feedback.is_none()
+            && self.feedback_toast.is_none()
+            && self.replay.is_none()
+            && self.events.is_empty()
+            && raw.events.is_empty()
+            && !self.demo_hud
+            && self.activity_preview.is_none()
+            && self.reticle_preview.is_none()
+            && cinema.letterbox < 0.05
+            && !self.damage.waiting
+            && self.hud.damage_flash <= 0.0
+            && self.hud.hits.is_empty()
+            && self.hud.nameplates.is_empty()
+            && self.hud.cue_markers.is_empty()
+            && self.hud.toasts.is_empty()
+            && self.hud.feed.is_empty()
+            && !show_cinema_active(&cinema);
+        let cache_key = can_reuse.then(|| {
+            hud_fingerprint(
+                w,
+                h,
+                ppp,
+                show_hud,
+                self.icons.len(),
+                &self.hud,
+                self.activity.as_ref(),
+            )
+        });
+        if cache_key.is_some() && cache_key == self.hud_cache_key {
+            if demo.take_mission_finished()
+                && let Some(next) = self.next_mission(demo.scenario())
+            {
+                self.notice("Mission complete. Next mission loading…");
+                self.requests.scene = Some(next);
+            }
+            f.ui_reuse(ppp);
+            self.input.end_frame();
+            self.requests.capture_cursor = self.playing() && demo.playing();
+            self.requests.feedback = self.pending_feedback.take();
+            return std::mem::take(&mut self.requests);
+        }
+        self.hud_cache_key = cache_key;
         #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
         let mut replay_events = Vec::new();
         let mut out = ctx.run_pass(raw, |ctx| {
@@ -1341,6 +1393,142 @@ fn apply_reticle_preview(hud: &mut hud::HudState, tag: &str) {
         }
         _ => {}
     }
+}
+
+/// Whether cinema overlays (letterbox, subtitle, skip, or hint) are active.
+fn show_cinema_active(c: &fate_ui::cinema::CinemaState) -> bool {
+    c.letterbox > 0.001 || c.subtitle.is_some() || c.skip.is_some() || c.hint.is_some()
+}
+
+/// Computes a fast, allocation-free fingerprint of the visible HUD and
+/// activity HUD state so unchanged frames skip egui layout/tessellation.
+fn hud_fingerprint(
+    w: u32,
+    h: u32,
+    ppp: f32,
+    show_hud: bool,
+    icons_len: usize,
+    hud: &hud::HudState,
+    activity: Option<&fate_ui::activity::ActivityHud>,
+) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut s = std::collections::hash_map::DefaultHasher::new();
+    w.hash(&mut s);
+    h.hash(&mut s);
+    ppp.to_bits().hash(&mut s);
+    show_hud.hash(&mut s);
+    icons_len.hash(&mut s);
+    if !show_hud {
+        return s.finish();
+    }
+    let q = |v: f32, scale: f32| (v * scale).round() as i32;
+    q(hud.speed_kmh, 1.0).hash(&mut s);
+    hud.gear.hash(&mut s);
+    q(hud.rpm, 0.02).hash(&mut s);
+    q(hud.rpm_max, 0.02).hash(&mut s);
+    q(hud.charge, 200.0).hash(&mut s);
+    q(hud.heat, 200.0).hash(&mut s);
+    hud.limp.hash(&mut s);
+    hud.cell_empty.hash(&mut s);
+    q(hud.charge_kwh, 10.0).hash(&mut s);
+    hud.range_km.map(|r| q(r, 1.0)).hash(&mut s);
+    hud.charging.hash(&mut s);
+    q(hud.heading, 100.0).hash(&mut s);
+    q(hud.radar_range, 1.0).hash(&mut s);
+    hud.blips.len().hash(&mut s);
+    for b in &hud.blips {
+        q(b.dx, 2.0).hash(&mut s);
+        q(b.dz, 2.0).hash(&mut s);
+        std::mem::discriminant(&b.kind).hash(&mut s);
+    }
+    hud.objective.hash(&mut s);
+    hud.waypoint
+        .map(|(b, d)| (q(b, 100.0), q(d, 1.0)))
+        .hash(&mut s);
+    q(hud.integrity, 200.0).hash(&mut s);
+    q(hud.shield, 200.0).hash(&mut s);
+    hud.parts.len().hash(&mut s);
+    for p in &hud.parts {
+        p.name.hash(&mut s);
+        q(p.frac, 100.0).hash(&mut s);
+    }
+    hud.part_nodes.len().hash(&mut s);
+    hud.silhouette_model.hash(&mut s);
+    q(hud.super_charge, 200.0).hash(&mut s);
+    for a in &hud.abilities {
+        a.name.hash(&mut s);
+        q(a.charge, 100.0).hash(&mut s);
+    }
+    hud.active_weapon.hash(&mut s);
+    hud.weapons.len().hash(&mut s);
+    for wep in &hud.weapons {
+        wep.name.hash(&mut s);
+        wep.mag.hash(&mut s);
+        wep.reserve.hash(&mut s);
+        q(wep.heat, 100.0).hash(&mut s);
+        wep.reload.map(|v| q(v, 100.0)).hash(&mut s);
+    }
+    hud.boss
+        .as_ref()
+        .map(|b| (&b.name, q(b.frac, 200.0), b.segments, b.elite))
+        .hash(&mut s);
+    hud.reticle.id.hash(&mut s);
+    q(hud.reticle.spread_rad, 200.0).hash(&mut s);
+    q(hud.reticle.heat, 100.0).hash(&mut s);
+    hud.reticle.reload.map(|v| q(v, 100.0)).hash(&mut s);
+    hud.reticle.overheat_lock.hash(&mut s);
+    hud.reticle.locked.hash(&mut s);
+    hud.reticle.aligned.hash(&mut s);
+    hud.reticle.blocked.hash(&mut s);
+    hud.prompt
+        .as_ref()
+        .map(|p| {
+            (
+                &p.verb,
+                &p.target,
+                &p.button,
+                q(p.progress, 100.0),
+                q(p.cooldown, 10.0),
+                p.press,
+            )
+        })
+        .hash(&mut s);
+    hud.scavenge.map(|v| q(v, 100.0)).hash(&mut s);
+    if let Some(a) = activity {
+        1u8.hash(&mut s);
+        a.title.hash(&mut s);
+        (a.phase as u8).hash(&mut s);
+        a.seconds_left.map(|t| t.ceil() as i32).hash(&mut s);
+        a.to_win.hash(&mut s);
+        a.quota.hash(&mut s);
+        a.my_score.hash(&mut s);
+        a.board_open.hash(&mut s);
+        a.result.hash(&mut s);
+        a.result_good.hash(&mut s);
+        a.teams.len().hash(&mut s);
+        for t in &a.teams {
+            t.score.hash(&mut s);
+        }
+        a.feed.len().hash(&mut s);
+        if a.board_open {
+            for r in &a.board {
+                r.score.hash(&mut s);
+                r.kills.hash(&mut s);
+                r.deaths.hash(&mut s);
+            }
+        }
+        if let Some(w) = &a.wave {
+            w.started.hash(&mut s);
+            w.next_in_s.map(|v| v.ceil() as i32).hash(&mut s);
+            w.alive.hash(&mut s);
+            w.warning.hash(&mut s);
+            if w.warning {
+                // Warning pulses with time: redraw at ~15 Hz while pulsing.
+                q(a.time, 15.0).hash(&mut s);
+            }
+        }
+    }
+    s.finish()
 }
 
 /// The icon PNGs compiled in, by id.

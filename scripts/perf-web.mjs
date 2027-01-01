@@ -58,6 +58,8 @@ const SCENES = [
   ["night", "world.sandbox", 30, "time=0"],
   // Scrapyard Brawl, 12 bots in the yard (FATE-62).
   ["brawl", "test.brawl.bots12", 30],
+  // Scrapyard Brawl activity scene, 12 vehicles (web CPU budget).
+  ["scrapyard_brawl", "activity.scrapyard_brawl", 30],
 ];
 
 // The starts `--startup` measures: the playtest build's title menu over
@@ -83,6 +85,8 @@ const backend = opt("--backend", "webgpu");
 const joinAddr = opt("--join", null);
 const joinHash = opt("--join-hash", null);
 const pick = opt("--scenes", null)?.split(",");
+// Write `{ "<name>_cpu_p95_ms": ... }` JSON for `fate-tools budget-check`.
+const summaryPath = opt("--summary", null);
 // With a `--features perf` build: aggregate the page's performance.measure
 // entries (the profiling spans) per name, and write them to <scene>.spans.json.
 const measures = args.includes("--measures");
@@ -192,6 +196,29 @@ for (const [name, scene, sceneSeconds, sceneQuery] of activeScenes) {
   await page.close();
 }
 writeFileSync(join(out, "index.json"), JSON.stringify(index, null, 1));
+if (summaryPath) {
+  const pct = (arr, q) => {
+    if (!arr.length) return 0;
+    const s = [...arr].sort((a, b) => a - b);
+    const k = (s.length - 1) * (q / 100);
+    const lo = Math.floor(k), hi = Math.ceil(k);
+    return s[lo] + (s[hi] - s[lo]) * (k - lo);
+  };
+  const summary = {};
+  for (const item of index) {
+    const raw = readdirSync(out).includes(`${item.name}.json`)
+      ? (await import("node:fs")).readFileSync(join(out, `${item.name}.json`), "utf8")
+      : "";
+    const rows = raw.split("\n").filter(Boolean).map((l) => JSON.parse(l));
+    // Skip first 30 frames (load / shader warm-up) matching scripts/perf-report.py.
+    const steady = rows.length > 30 ? rows.slice(30) : rows;
+    const cpus = steady.map((r) => r.cpu_ms);
+    summary[`${item.name}_cpu_p50_ms`] = +pct(cpus, 50).toFixed(2);
+    summary[`${item.name}_cpu_p95_ms`] = +pct(cpus, 95).toFixed(2);
+    summary[`${item.name}_cpu_p99_ms`] = +pct(cpus, 99).toFixed(2);
+  }
+  writeFileSync(summaryPath, JSON.stringify(summary, null, 2) + "\n");
+}
 await browser.close();
 
 // One start: the page's own frame times, from the menu's first frame until

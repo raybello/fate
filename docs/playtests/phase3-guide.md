@@ -14,12 +14,11 @@ flowchart LR
     H -->|playtest-host.sh down| N
 ```
 
-!!! warning "Before the first session with remote browser testers"
-    **Play online**, both activities, the match summaries and `--min-players` are on `main`. One
-    piece is not: the clients do not read the tunnel's `ws_url=` and `wt=0` yet
-    ([ADR 0018](../adr/0018-playtest-public-access.md)). #313 adds it. Without it, browser testers
-    who come through `--public` sign in and queue, but cannot join the match. Testers on the
-    host's network or a VPN are not affected.
+!!! note "Remote browser testers"
+    **Play online**, both activities, the match summaries, `--min-players` and the clients' use of
+    the tunnel's `ws_url=` and `wt=0` ([ADR 0018](../adr/0018-playtest-public-access.md), #313) are
+    all on `main`, so testers who come through `--public` can join a match as well as those on the
+    host's network or a VPN.
 
 ## Get the game
 
