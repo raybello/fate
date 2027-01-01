@@ -267,7 +267,7 @@ impl Demo {
     /// attached parts and any vehicle coupled to it (a trailer, its
     /// tractor), or the possessed machine's bodies. Also the entities that
     /// draw see-through.
-    pub(crate) fn own_body(
+    pub fn own_body(
         &self,
         root: fate_core::Vec3,
         alpha: f32,

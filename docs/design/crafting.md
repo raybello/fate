@@ -165,7 +165,7 @@ FATE-136. The player crafts at the camp workbench. Interact opens the
 screen within `workbench_radius_m` of it. The garage screen's Inventory tab
 also opens it (AbilitySurge, R or D-pad right) wherever parts can be worked
 on. `fate_ui::workbench` draws it from a plain `WorkbenchView`.
-`crates/client-web/src/workbench_view.rs` builds that view from the game and
+`crates/client/src/workbench_view.rs` builds that view from the game and
 the store, for both clients, and carries out the screen's events.
 
 ![The workbench: the Uncommon armour sheet's pattern offer, its perk and cost](../assets/img/fate-136/workbench-offer.png)
